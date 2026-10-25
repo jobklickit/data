@@ -1,0 +1,669 @@
+{
+  "tested_at": "2026-10-24T08:32:50.185721+00:00",
+  "scope": "10 synthetic diagnostic cases; used for rule debugging, not a held-out benchmark",
+  "timing_note": "Network latency was not measured; replay validation timings are omitted.",
+  "conservative_total_reservation_usd": "0.07",
+  "actual_reported_cost_usd": "0.002745295",
+  "unavailable_candidate": {
+    "model": "google/gemma-3-4b-it",
+    "status": "HTTP 404 under required structured-output, privacy, and price constraints"
+  },
+  "local_rules": {
+    "extractor": "local-rules",
+    "fixture_fingerprint": "f986eae12063d7b65c5b3cebde2cf5bd87bbb39d4cfc135335c8c16b450d2ca2",
+    "taxonomy_fingerprint": "6566b1d353866baea943054e1924f6d0dc98c63b9466065c9587ddb166d54b7f",
+    "cases": 10,
+    "failed_cases": 0,
+    "micro_metrics": {
+      "true_positive_pairs": 26,
+      "false_positive_pairs": 0,
+      "false_negative_pairs": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "false_positive_unknowns": 0,
+      "unknown_label_count": 554,
+      "unknown_false_positive_rate": 0.0
+    },
+    "scoring_note": "Exact final code/status pairs; unspecified labels are unknown, never absent. Failures count as missed known facts. Evidence validity does not prove entailment.",
+    "scope_note": "Ten synthetic examples diagnose errors; they cannot establish the best model.",
+    "results": [
+      {
+        "id": "apprenticeship_negations",
+        "error_type": null,
+        "true_positive_pairs": 5,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 53,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "degree_alternatives",
+        "error_type": null,
+        "true_positive_pairs": 2,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 56,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "sustainability_marketing",
+        "error_type": null,
+        "true_positive_pairs": 0,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": null,
+        "recall": null,
+        "unknown_label_count": 58,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "english_posting_not_requirement",
+        "error_type": null,
+        "true_positive_pairs": 1,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 57,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "explicit_english_fixed_term",
+        "error_type": null,
+        "true_positive_pairs": 3,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 55,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "tasks_are_not_employee_benefits",
+        "error_type": null,
+        "true_positive_pairs": 3,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 55,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "hybrid_is_not_fully_remote",
+        "error_type": null,
+        "true_positive_pairs": 4,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 54,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "visa_support_not_business_travel",
+        "error_type": null,
+        "true_positive_pairs": 2,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 56,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "travel_car_and_no_sponsorship",
+        "error_type": null,
+        "true_positive_pairs": 4,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 54,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      },
+      {
+        "id": "contradictions_and_preferred_degree",
+        "error_type": null,
+        "true_positive_pairs": 2,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "unknown_label_count": 56,
+        "false_positive_unknowns": 0,
+        "unknown_false_positive_rate": 0.0,
+        "incorrect_observations": [],
+        "missed_observations": []
+      }
+    ]
+  },
+  "models": [
+    {
+      "extractor": "qwen/qwen3.5-9b",
+      "fixture_fingerprint": "f986eae12063d7b65c5b3cebde2cf5bd87bbb39d4cfc135335c8c16b450d2ca2",
+      "taxonomy_fingerprint": "6566b1d353866baea943054e1924f6d0dc98c63b9466065c9587ddb166d54b7f",
+      "cases": 10,
+      "failed_cases": 1,
+      "micro_metrics": {
+        "true_positive_pairs": 24,
+        "false_positive_pairs": 8,
+        "false_negative_pairs": 2,
+        "precision": 0.75,
+        "recall": 0.9230769230769231,
+        "false_positive_unknowns": 8,
+        "unknown_label_count": 554,
+        "unknown_false_positive_rate": 0.01444043321299639
+      },
+      "scoring_note": "Exact final code/status pairs; unspecified labels are unknown, never absent. Failures count as missed known facts. Evidence validity does not prove entailment.",
+      "scope_note": "Ten synthetic examples diagnose errors; they cannot establish the best model.",
+      "results": [
+        {
+          "id": "apprenticeship_negations",
+          "error_type": null,
+          "true_positive_pairs": 4,
+          "false_positive_pairs": 1,
+          "false_negative_pairs": 1,
+          "precision": 0.8,
+          "recall": 0.8,
+          "unknown_label_count": 53,
+          "false_positive_unknowns": 1,
+          "unknown_false_positive_rate": 0.018867924528301886,
+          "incorrect_observations": [
+            {
+              "code": "education.none_required",
+              "observed": "present",
+              "expected": "unknown"
+            }
+          ],
+          "missed_observations": [
+            {
+              "code": "education.university",
+              "expected": "absent"
+            }
+          ]
+        },
+        {
+          "id": "degree_alternatives",
+          "error_type": null,
+          "true_positive_pairs": 2,
+          "false_positive_pairs": 3,
+          "false_negative_pairs": 0,
+          "precision": 0.4,
+          "recall": 1.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 3,
+          "unknown_false_positive_rate": 0.05357142857142857,
+          "incorrect_observations": [
+            {
+              "code": "career.entry",
+              "observed": "present",
+              "expected": "unknown"
+            },
+            {
+              "code": "education.university",
+              "observed": "present",
+              "expected": "unknown"
+            },
+            {
+              "code": "education.vocational",
+              "observed": "present",
+              "expected": "unknown"
+            }
+          ],
+          "missed_observations": []
+        },
+        {
+          "id": "sustainability_marketing",
+          "error_type": null,
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 2,
+          "false_negative_pairs": 0,
+          "precision": 0.0,
+          "recall": null,
+          "unknown_label_count": 58,
+          "false_positive_unknowns": 2,
+          "unknown_false_positive_rate": 0.034482758620689655,
+          "incorrect_observations": [
+            {
+              "code": "benefit.sustainability",
+              "observed": "present",
+              "expected": "unknown"
+            },
+            {
+              "code": "extra.green_job",
+              "observed": "present",
+              "expected": "unknown"
+            }
+          ],
+          "missed_observations": []
+        },
+        {
+          "id": "english_posting_not_requirement",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 1,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 57,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "contract.internship",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "explicit_english_fixed_term",
+          "error_type": null,
+          "true_positive_pairs": 3,
+          "false_positive_pairs": 1,
+          "false_negative_pairs": 0,
+          "precision": 0.75,
+          "recall": 1.0,
+          "unknown_label_count": 55,
+          "false_positive_unknowns": 1,
+          "unknown_false_positive_rate": 0.01818181818181818,
+          "incorrect_observations": [
+            {
+              "code": "contract.permanent",
+              "observed": "absent",
+              "expected": "unknown"
+            }
+          ],
+          "missed_observations": []
+        },
+        {
+          "id": "tasks_are_not_employee_benefits",
+          "error_type": null,
+          "true_positive_pairs": 3,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "unknown_label_count": 55,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": []
+        },
+        {
+          "id": "hybrid_is_not_fully_remote",
+          "error_type": null,
+          "true_positive_pairs": 4,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "unknown_label_count": 54,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": []
+        },
+        {
+          "id": "visa_support_not_business_travel",
+          "error_type": null,
+          "true_positive_pairs": 2,
+          "false_positive_pairs": 1,
+          "false_negative_pairs": 0,
+          "precision": 0.6666666666666666,
+          "recall": 1.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 1,
+          "unknown_false_positive_rate": 0.017857142857142856,
+          "incorrect_observations": [
+            {
+              "code": "flex.homeoffice",
+              "observed": "absent",
+              "expected": "unknown"
+            }
+          ],
+          "missed_observations": []
+        },
+        {
+          "id": "travel_car_and_no_sponsorship",
+          "error_type": null,
+          "true_positive_pairs": 4,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "unknown_label_count": 54,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": []
+        },
+        {
+          "id": "contradictions_and_preferred_degree",
+          "error_type": null,
+          "true_positive_pairs": 2,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": []
+        }
+      ],
+      "reported_cost_usd": "0.00171836",
+      "latency_measured": false
+    },
+    {
+      "extractor": "qwen/qwen3.5-flash-02-23",
+      "fixture_fingerprint": "f986eae12063d7b65c5b3cebde2cf5bd87bbb39d4cfc135335c8c16b450d2ca2",
+      "taxonomy_fingerprint": "6566b1d353866baea943054e1924f6d0dc98c63b9466065c9587ddb166d54b7f",
+      "cases": 10,
+      "failed_cases": 10,
+      "micro_metrics": {
+        "true_positive_pairs": 0,
+        "false_positive_pairs": 0,
+        "false_negative_pairs": 26,
+        "precision": null,
+        "recall": 0.0,
+        "false_positive_unknowns": 0,
+        "unknown_label_count": 554,
+        "unknown_false_positive_rate": 0.0
+      },
+      "scoring_note": "Exact final code/status pairs; unspecified labels are unknown, never absent. Failures count as missed known facts. Evidence validity does not prove entailment.",
+      "scope_note": "Ten synthetic examples diagnose errors; they cannot establish the best model.",
+      "results": [
+        {
+          "id": "apprenticeship_negations",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 5,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 53,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "benefit.public_transport",
+              "expected": "present"
+            },
+            {
+              "code": "career.entry",
+              "expected": "present"
+            },
+            {
+              "code": "contract.apprenticeship",
+              "expected": "present"
+            },
+            {
+              "code": "education.university",
+              "expected": "absent"
+            },
+            {
+              "code": "extra.travel",
+              "expected": "absent"
+            }
+          ]
+        },
+        {
+          "id": "degree_alternatives",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 2,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "extra.career_changer",
+              "expected": "present"
+            },
+            {
+              "code": "hours.part_time",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "sustainability_marketing",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 0,
+          "precision": null,
+          "recall": null,
+          "unknown_label_count": 58,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": []
+        },
+        {
+          "id": "english_posting_not_requirement",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 1,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 57,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "contract.internship",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "explicit_english_fixed_term",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 3,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 55,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "contract.fixed_term",
+              "expected": "present"
+            },
+            {
+              "code": "language.english_only",
+              "expected": "present"
+            },
+            {
+              "code": "language.german_only",
+              "expected": "absent"
+            }
+          ]
+        },
+        {
+          "id": "tasks_are_not_employee_benefits",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 3,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 55,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "benefit.snacks_drinks",
+              "expected": "present"
+            },
+            {
+              "code": "benefit.training",
+              "expected": "present"
+            },
+            {
+              "code": "career.junior",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "hybrid_is_not_fully_remote",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 4,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 54,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "contract.working_student",
+              "expected": "present"
+            },
+            {
+              "code": "flex.homeoffice",
+              "expected": "present"
+            },
+            {
+              "code": "flex.remote",
+              "expected": "absent"
+            },
+            {
+              "code": "hours.part_time",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "visa_support_not_business_travel",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 2,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "contract.permanent",
+              "expected": "present"
+            },
+            {
+              "code": "extra.visa_sponsorship",
+              "expected": "present"
+            }
+          ]
+        },
+        {
+          "id": "travel_car_and_no_sponsorship",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 4,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 54,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "benefit.company_car",
+              "expected": "present"
+            },
+            {
+              "code": "education.vocational",
+              "expected": "present"
+            },
+            {
+              "code": "extra.travel",
+              "expected": "present"
+            },
+            {
+              "code": "extra.visa_sponsorship",
+              "expected": "absent"
+            }
+          ]
+        },
+        {
+          "id": "contradictions_and_preferred_degree",
+          "error_type": "ExtractionError",
+          "true_positive_pairs": 0,
+          "false_positive_pairs": 0,
+          "false_negative_pairs": 2,
+          "precision": null,
+          "recall": 0.0,
+          "unknown_label_count": 56,
+          "false_positive_unknowns": 0,
+          "unknown_false_positive_rate": 0.0,
+          "incorrect_observations": [],
+          "missed_observations": [
+            {
+              "code": "education.phd",
+              "expected": "absent"
+            },
+            {
+              "code": "flex.homeoffice",
+              "expected": "conflicting"
+            }
+          ]
+        }
+      ],
+      "reported_cost_usd": "0.001026935",
+      "latency_measured": false
+    }
+  ],
+  "annotation_audit_note": "Independent review found ambiguous target labels: unbefristet logically excludes fixed-term; Festanstellung conflates employee status and indefinite duration; ticket support overlaps financial/commuting benefits; training overlaps career development. False-positive metrics denote disagreements with these draft labels, not proven hallucinations. Tighten the ontology and independently relabel before ranking models."
+}

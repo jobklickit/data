@@ -1,0 +1,159 @@
+import json
+from dataclasses import asdict
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from jobsearch.sources.schemaorg import parse_document, parse_job_postings
+
+FIXTURES = Path(__file__).parent / "fixtures" / "schemaorg"
+NOW = datetime(2026, 10, 24, tzinfo=UTC)
+URL = "https://example.org/karriere/jobs/42"
+
+
+def document(node):
+    return ('<script type="application/ld+json">' + json.dumps(node) + "</script>").encode()
+
+
+def posting(**changes):
+    return {
+        "@type": "JobPosting",
+        "title": "IT Praktikum",
+        "description": "Computer einrichten.",
+        "url": URL,
+        **changes,
+    }
+
+
+def test_graph_arrays_references_addresses_salary_and_explicit_expiry():
+    parsed = parse_document((FIXTURES / "graph.html").read_bytes(), URL, "Registry", now=NOW)
+    assert parsed.recognized and parsed.complete
+    assert parsed.expired_count == 1 and parsed.expired_source_ids == ["old-1"]
+    assert len(parsed.jobs) == 1
+    job = parsed.jobs[0]
+    assert job.source_job_id == "it-42"
+    assert job.company_name == "Beispiel Technik GmbH"
+    assert job.canonical_url == URL
+    assert job.apply_url == "https://example.org/bewerben/42"
+    assert job.posted_at == datetime(2026, 10, 20, tzinfo=UTC)
+    assert job.salary_min == Decimal("1100.25") and job.salary_max == Decimal("1350.75")
+    assert job.salary_currency == "EUR" and job.salary_period == "month"
+    assert job.valid_through == datetime(2035, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+    assert [loc.city for loc in job.locations] == ["Stuttgart", "Karlsruhe"]
+    assert job.locations[0].street_address == "Beispielstraße 1"
+    assert job.locations[0].country == "DE" and job.locations[0].lat == 48.7758
+    assert "Synthetic Contact" not in str(asdict(job))
+    assert "personal@example.org" not in str(asdict(job))
+
+
+def test_native_microdata_fallback_keeps_nested_scopes_and_canonical():
+    jobs = parse_job_postings((FIXTURES / "microdata.html").read_bytes(), URL, "Registry")
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job.source_job_id == "lager-99" and job.company_name == "Beispiel Lager"
+    assert job.canonical_url == "https://example.org/karriere/99"
+    assert job.locations[0].city == "Mannheim" and job.locations[0].postal_code == "68159"
+    assert job.salary_min == Decimal("14.50") and job.salary_period == "hour"
+
+
+def test_malformed_json_does_not_hide_valid_microdata_but_stays_incomplete():
+    body = (
+        b'<script type="application/ld+json">{broken</script>'
+        + (FIXTURES / "microdata.html").read_bytes()
+    )
+    parsed = parse_document(body, URL, "Registry", now=NOW)
+    assert len(parsed.jobs) == 1 and parsed.recognized and not parsed.complete
+
+
+@pytest.mark.parametrize(
+    "node",
+    [
+        posting(title=""),
+        posting(description=""),
+        posting(validThrough="not-a-date"),
+        posting(url="https://linkedin.com/jobs/1"),
+        posting(datePosted="bad"),
+    ],
+)
+def test_invalid_or_unsafe_postings_cannot_certify_enumeration(node):
+    parsed = parse_document(document(node), URL, "Registry", now=NOW)
+    assert parsed.recognized and not parsed.complete and not parsed.jobs
+    assert parsed.expired_source_ids == []
+
+
+def test_empty_js_shell_is_not_a_verified_empty_board():
+    parsed = parse_document(b'<div id="app"></div><script src="jobs.js"></script>', URL, "Registry")
+    assert not parsed.recognized and not parsed.complete and not parsed.jobs
+
+
+def test_duplicate_fallback_identity_with_different_jobs_is_uncertain():
+    first, second = posting(title="Ausbildung IT"), posting(title="Praktikum IT")
+    parsed = parse_document(document([first, second]), URL, "Registry", now=NOW)
+    assert len(parsed.jobs) == 1 and not parsed.complete
+
+
+def test_remote_country_restriction_retains_no_invented_coordinates():
+    parsed = parse_document(
+        document(
+            posting(
+                jobLocationType="TELECOMMUTE",
+                applicantLocationRequirements={"@type": "Country", "name": "Germany"},
+            )
+        ),
+        URL,
+        "Registry",
+        now=NOW,
+    )
+    job = parsed.jobs[0]
+    assert "remote" in job.remote_hint
+    assert job.locations[0].city == "Deutschland" and job.locations[0].country == "DE"
+    assert job.locations[0].lat is None and job.locations[0].street_address is None
+
+
+def test_expiration_date_includes_the_entire_named_day():
+    body = document(posting(validThrough="2026-10-24"))
+    assert len(parse_document(body, URL, "Registry", now=NOW).jobs) == 1
+    parsed = parse_document(body, URL, "Registry", now=datetime(2026, 10, 25, tzinfo=UTC))
+    assert parsed.jobs == [] and parsed.expired_source_ids == [URL]
+
+
+@pytest.mark.parametrize(
+    "salary",
+    [
+        {"currency": "EUR", "value": {"minValue": 20, "maxValue": 10}},
+        {"currency": "EUR", "value": -1},
+        {"currency": "EUR", "value": "NaN"},
+        {"currency": "EUR", "value": True},
+    ],
+)
+def test_invalid_salary_does_not_invent_pay_or_drop_valid_job(salary):
+    job = parse_document(document(posting(baseSalary=salary)), URL, "Registry", now=NOW).jobs[0]
+    assert job.salary_min is None and job.salary_max is None
+
+
+def test_estimated_salary_is_not_presented_as_employer_base_salary():
+    job = parse_document(
+        document(posting(estimatedSalary={"currency": "EUR", "value": 99999})),
+        URL,
+        "Registry",
+        now=NOW,
+    ).jobs[0]
+    assert job.salary_min is None
+
+
+def test_large_structured_listing_is_bounded_and_explicitly_incomplete():
+    nodes = [
+        posting(identifier=str(i), url=f"https://example.org/karriere/{i}") for i in range(2001)
+    ]
+    parsed = parse_document(document(nodes), URL, "Registry", now=NOW)
+    assert len(parsed.jobs) == 2000
+    assert not parsed.complete and "structured_record_budget" in parsed.warnings
+
+
+def test_current_posting_wins_over_an_expired_copy_of_the_same_source_id():
+    nodes = [posting(identifier="42"), posting(identifier="42", validThrough="2000-01-01")]
+    parsed = parse_document(document(nodes), URL, "Registry", now=NOW)
+    assert len(parsed.jobs) == 1 and parsed.expired_count == 1
+    assert parsed.expired_source_ids == []

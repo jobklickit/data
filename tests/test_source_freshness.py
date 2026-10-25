@@ -1,0 +1,211 @@
+"""Regression checks for partial crawls, scoped freshness and JSON-safe salaries."""
+
+import asyncio
+import json
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import Select, Update
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
+
+from jobsearch.db.models import Company, CrawlRun, Job, JobSource
+from jobsearch.ingestion.normalize import normalize
+from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
+from jobsearch.sources.base import CrawlResult, Location, SourceJob
+
+
+def employer():
+    return Company(
+        id=7,
+        name="Beispiel GmbH",
+        ats_type="generic",
+        board_url="https://careers.example.org/jobs",
+        discovery_source="test",
+    )
+
+
+def salary_posting():
+    return SourceJob(
+        "42",
+        "Ausbildung Fachinformatik",
+        "Beispiel GmbH",
+        "Netzwerke einrichten und Geräte warten.",
+        "https://careers.example.org/jobs/42",
+        locations=[Location("Berlin", country="DE")],
+        posted_at=datetime(2026, 10, 20, tzinfo=UTC),
+        salary_min=Decimal("1150.25"),
+        salary_max=Decimal("1450.75"),
+        salary_currency="EUR",
+        salary_period="month",
+    )
+
+
+def test_salary_snapshot_is_json_safe_without_losing_decimal_amounts():
+    normalized = normalize(salary_posting(), "generic", [Location("Berlin", country="DE")])
+    restored = json.loads(json.dumps(normalized.snapshot()))
+    assert normalized.fields["salary_min"] == Decimal("1150.25")
+    assert restored["fields"]["salary_min"] == "1150.25"
+    assert restored["fields"]["salary_max"] == "1450.75"
+    assert restored["fields"]["salary_period"] == "month"
+
+
+def test_surviving_source_keeps_job_open_and_restores_money_from_json_snapshot():
+    normalized = normalize(salary_posting(), "generic", [Location("Berlin", country="DE")])
+    job = Job(id=uuid4(), **normalized.fields)
+    job.salary_min = job.salary_max = None
+    job.closed_at = datetime.now(UTC)
+    surviving = JobSource(
+        company_id=8,
+        source_job_id="42",
+        job_id=job.id,
+        canonical_url=normalized.fields["canonical_url"],
+        snapshot=json.loads(json.dumps(normalized.snapshot())),
+        last_seen_at=datetime.now(UTC),
+        closed_at=None,
+    )
+    db = Mock(spec=Session)
+    db.get.return_value = job
+    db.scalar.return_value = True  # Rule observations already match this content version.
+    db.execute.side_effect = lambda statement: (
+        [(surviving, "generic")] if isinstance(statement, Select) else Mock()
+    )
+
+    refresh_canonical(db, job.id)
+
+    assert job.closed_at is None
+    assert job.canonical_url == surviving.canonical_url
+    assert isinstance(job.salary_min, Decimal) and job.salary_min == Decimal("1150.25")
+    assert isinstance(job.salary_max, Decimal) and job.salary_max == Decimal("1450.75")
+    membership_query = db.execute.call_args_list[0].args[0]
+    sql = str(membership_query.compile(dialect=postgresql.dialect()))
+    assert "job_sources.closed_at IS NULL" in sql
+
+
+def test_explicit_expiration_during_partial_crawl_is_scoped_to_board_and_source_id():
+    company = employer()
+    run = CrawlRun(id=11, company_id=company.id, scope=company.board_url)
+    db = Mock(spec=Session)
+    db.scalars.return_value = []
+
+    persist(db, company, run, CrawlResult([], complete=False, closed_source_ids=["expired"]))
+
+    source_updates = [
+        call.args[0]
+        for call in db.execute.call_args_list
+        if isinstance(call.args[0], Update) and call.args[0].table.name == "job_sources"
+    ]
+    assert len(source_updates) == 1
+    compiled = source_updates[0].compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "job_sources.company_id =" in sql
+    assert "job_sources.source_job_id IN" in sql
+    assert company.id in compiled.params.values()
+    assert ["expired"] in compiled.params.values()
+    assert run.complete is False
+
+
+def test_unchanged_board_requires_a_complete_snapshot_of_the_same_scope():
+    company = employer()
+    run = CrawlRun(id=11, company_id=company.id, scope=company.board_url)
+    db = Mock(spec=Session)
+    db.scalar.side_effect = [True, 0]
+    db.scalars.return_value = []
+
+    persist(db, company, run, CrawlResult([], complete=True, unchanged=True))
+
+    snapshot_query = db.scalar.call_args_list[0].args[0]
+    compiled = snapshot_query.compile(dialect=postgresql.dialect())
+    assert "crawl_runs.scope =" in str(compiled)
+    assert company.board_url in compiled.params.values()
+
+
+def test_already_closed_job_retains_its_original_closure_time():
+    original = datetime(2026, 10, 1, tzinfo=UTC)
+    job = Job(id=uuid4(), closed_at=original)
+    db = Mock(spec=Session)
+    db.get.return_value = job
+    db.execute.return_value = []
+
+    refresh_canonical(db, job.id)
+
+    assert job.closed_at == original
+
+
+def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonical():
+    normalized = normalize(salary_posting(), "generic", [Location("Berlin", country="DE")])
+    jobs = {uuid4(): Job(**normalized.fields), uuid4(): Job(**normalized.fields)}
+    for job_id, job in jobs.items():
+        job.id = job_id
+    sole_id, shared_id = jobs
+
+    def source(company, job_id, expiry):
+        snapshot = normalized.snapshot()
+        snapshot["valid_through"] = expiry
+        return JobSource(
+            company_id=company,
+            source_job_id=str(company),
+            job_id=job_id,
+            snapshot=snapshot,
+            canonical_url=normalized.fields["canonical_url"],
+            last_seen_at=datetime.now(UTC),
+            closed_at=None,
+        )
+
+    sources = [
+        source(7, sole_id, "2000-01-01T00:00:00+00:00"),
+        source(8, shared_id, "2000-01-01T00:00:00+00:00"),
+        source(9, shared_id, "2999-01-01T00:00:00+00:00"),
+        source(10, shared_id, "unparseable legacy date"),
+    ]
+    db = Mock(spec=Session)
+    db.scalars.return_value = sources
+    db.get.side_effect = lambda model, key: jobs[key]
+    db.scalar.return_value = True
+
+    def execute(statement):
+        if not isinstance(statement, Select):
+            return Mock()
+        job_id = next(value for value in statement.compile().params.values() if value in jobs)
+        return [(s, "generic") for s in sources if s.job_id == job_id and s.closed_at is None]
+
+    db.execute.side_effect = execute
+    assert expire_stored_sources(db) == 2
+    assert all(s.closed_at is not None for s in sources[:2])
+    assert all(s.closed_at is None for s in sources[2:])
+    assert jobs[sole_id].closed_at is not None
+    assert jobs[shared_id].closed_at is None
+    assert jobs[shared_id].canonical_url == sources[2].canonical_url
+
+
+def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    events = []
+    db = Mock(spec=Session)
+    db.execute.return_value = []
+
+    @contextmanager
+    def database():
+        yield db
+        events.append("committed")
+
+    class Unavailable(Exception):
+        pass
+
+    def unavailable_client(*args, **kwargs):
+        events.append("HTTP client")
+        raise Unavailable
+
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(module, "expire_stored_sources", lambda db: events.append("expiry") or 0)
+    monkeypatch.setattr(module, "PoliteClient", unavailable_client)
+    with pytest.raises(Unavailable):
+        asyncio.run(module.crawl_all())
+    assert events == ["expiry", "committed", "HTTP client"]

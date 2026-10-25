@@ -1,0 +1,225 @@
+"""Schema source of truth. Generate changes with Alembic autogenerate."""
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+from pgvector.sqlalchemy import VECTOR
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Computed,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Index,
+    MetaData,
+    Numeric,
+    String,
+    Text,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from jobsearch.config import settings
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(column_0_label)s",
+            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+
+
+class Company(Base):
+    __tablename__ = "companies"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    ats_type: Mapped[str] = mapped_column(String(30))
+    board_url: Mapped[str] = mapped_column(Text, unique=True)
+    discovery_source: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    last_crawl_status: Mapped[str | None] = mapped_column(Text)
+    last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CrawlRun(Base):
+    __tablename__ = "crawl_runs"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"))
+    scope: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(default="running")
+    complete: Mapped[bool] = mapped_column(default=False)
+    seen_count: Mapped[int] = mapped_column(default=0)
+    error_code: Mapped[str | None]
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    source: Mapped[str]
+    source_job_id: Mapped[str]
+    company_name: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    description_text: Mapped[str] = mapped_column(Text)
+    snippet: Mapped[str] = mapped_column(Text)
+    canonical_url: Mapped[str] = mapped_column(Text)
+    apply_url: Mapped[str | None] = mapped_column(Text)
+    location_text: Mapped[str] = mapped_column(Text)
+    remote_type: Mapped[str]
+    employment_type: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    offer_type: Mapped[str]
+    entry_level: Mapped[bool]
+    classification_evidence: Mapped[str] = mapped_column(Text)
+    salary_min: Mapped[Decimal | None] = mapped_column(Numeric)
+    salary_max: Mapped[Decimal | None] = mapped_column(Numeric)
+    salary_currency: Mapped[str | None]
+    salary_period: Mapped[str | None]
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_staffing_agency: Mapped[bool | None]
+    exact_hash: Mapped[str] = mapped_column(index=True)
+    content_hash: Mapped[str]
+    search_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('german', title), 'A') || "
+            "setweight(to_tsvector('german', company_name || ' ' || location_text), 'B') || "
+            "setweight(to_tsvector('german', offer_type || ' ' || description_text), 'C')",
+            persisted=True,
+        ),
+    )
+    __table_args__ = (
+        CheckConstraint(
+            "remote_type IN ('onsite','hybrid','remote','unknown')", name="remote_type"
+        ),
+        CheckConstraint(
+            "offer_type IN ('job','ausbildung','dual','praktikum','werkstudent','trainee')",
+            name="offer_type",
+        ),
+        Index(
+            "ix_jobs_fts",
+            "search_vector",
+            postgresql_using="gin",
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+        Index(
+            "ix_jobs_open_filters",
+            "offer_type",
+            "posted_at",
+            postgresql_where=text("closed_at IS NULL"),
+        ),
+    )
+
+
+class JobSource(Base):
+    __tablename__ = "job_sources"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    source_job_id: Mapped[str] = mapped_column(primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id"), index=True)
+    canonical_url: Mapped[str] = mapped_column(Text)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_id: Mapped[int | None] = mapped_column(ForeignKey("crawl_runs.id"))
+
+
+class JobLocation(Base):
+    __tablename__ = "job_locations"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    city: Mapped[str] = mapped_column(Text)
+    postal_code: Mapped[str | None]
+    country: Mapped[str]
+    region: Mapped[str | None]
+    lat: Mapped[float | None]
+    lon: Mapped[float | None]
+    precision: Mapped[str]
+    __table_args__ = (
+        CheckConstraint("lat BETWEEN -90 AND 90", name="latitude"),
+        CheckConstraint("lon BETWEEN -180 AND 180", name="longitude"),
+        CheckConstraint("(lat IS NULL) = (lon IS NULL)", name="coordinate_pair"),
+        Index("ix_job_locations_coordinates", "lat", "lon"),
+    )
+
+
+class EmbeddingModel(Base):
+    __tablename__ = "embedding_models"
+    model_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    dimensions: Mapped[int]
+
+
+class JobEmbedding(Base):
+    __tablename__ = "job_embeddings"
+    job_id: Mapped[UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
+    )
+    model_key: Mapped[str] = mapped_column(
+        ForeignKey("embedding_models.model_key"), primary_key=True
+    )
+    content_hash: Mapped[str]
+    embedding: Mapped[Any] = mapped_column(VECTOR(settings().embedding_dimensions))
+    __table_args__ = (
+        Index(
+            "ix_job_embeddings_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+
+class HttpResource(Base):
+    __tablename__ = "http_resources"
+    url: Mapped[str] = mapped_column(Text, primary_key=True)
+    etag: Mapped[str | None] = mapped_column(Text)
+    last_modified: Mapped[str | None] = mapped_column(Text)
+
+
+class Place(Base):
+    __tablename__ = "places"
+    postal_code: Mapped[str] = mapped_column(primary_key=True)
+    city: Mapped[str] = mapped_column(Text, primary_key=True)
+    city_key: Mapped[str] = mapped_column(Text, Computed("lower(city)", persisted=True), index=True)
+    region: Mapped[str | None]
+    lat: Mapped[float]
+    lon: Mapped[float]
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    key_hash: Mapped[str] = mapped_column(unique=True)
+    label: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requests_per_minute: Mapped[int]
+    __table_args__ = (CheckConstraint("requests_per_minute > 0", name="positive_limit"),)
+
+
+class RateLimitBucket(Base):
+    __tablename__ = "rate_limit_buckets"
+    identity: Mapped[str] = mapped_column(primary_key=True)
+    minute: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    count: Mapped[int]

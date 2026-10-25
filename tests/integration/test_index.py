@@ -1,0 +1,507 @@
+"""Opt-in PostgreSQL/pgvector tests. Only a fresh random schema is created and dropped."""
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from jobsearch.config import settings
+from jobsearch.db.models import (
+    Base,
+    Company,
+    CrawlRun,
+    EmbeddingModel,
+    Job,
+    JobEmbedding,
+    JobLocation,
+    JobSource,
+    Place,
+)
+from jobsearch.ingestion.normalize import normalize
+from jobsearch.ingestion.store import persist
+from jobsearch.search import SearchFilters, search
+from jobsearch.sources.base import CrawlResult, Location, SourceJob
+from jobsearch.stats import index_summary
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def db():
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set TEST_DATABASE_URL to enable PostgreSQL/pgvector integration tests")
+    parsed = make_url(url)
+    if parsed.get_backend_name() != "postgresql":
+        pytest.fail("TEST_DATABASE_URL must point to PostgreSQL with pgvector installed")
+    engine = create_engine(parsed.set(drivername="postgresql+psycopg"))
+    schema = "test_jobsearch_" + uuid4().hex
+    # Provision only our random schema; never drop existing application tables or databases.
+    with engine.begin() as connection:
+        version = connection.exec_driver_sql("SHOW server_version_num").scalar_one()
+        if int(version) < 160000:
+            pytest.fail("Integration tests require PostgreSQL 16 or later")
+        connection.execute(CreateSchema(schema))
+    try:
+        with engine.connect() as connection, connection.begin():
+            connection.execute(text(f'SET LOCAL search_path TO "{schema}", public'))
+            config = Config(str(Path(__file__).parents[2] / "alembic.ini"))
+            config.attributes["connection"] = connection
+            config.attributes["version_table_schema"] = schema
+            command.upgrade(config, "head")
+            # The generated revisions, not create_all(), must create every table.
+            assert set(Base.metadata.tables) <= set(
+                inspect(connection).get_table_names(schema=schema)
+            )
+            with Session(connection, join_transaction_mode="create_savepoint") as transaction:
+                yield transaction
+    finally:
+        with engine.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True))
+        engine.dispose()
+
+
+def add_job(
+    db,
+    source_id="one",
+    title="Ausbildung Fachinformatik",
+    description="Netzwerke lernen.",
+    offer="ausbildung",
+    closed=False,
+):
+    raw = SourceJob(
+        source_id, title, "Beispiel GmbH", description, f"https://example.org/jobs/{source_id}"
+    )
+    normalized = normalize(raw, "personio", [Location("Berlin", country="DE")])
+    normalized.fields["offer_type"] = offer
+    normalized.fields["employment_type"] = ["full_time"]
+    job = Job(id=uuid4(), **normalized.fields)
+    if closed:
+        job.closed_at = datetime.now(UTC)
+    db.add(job)
+    db.flush()
+    return job
+
+
+def add_embedding(db, job, vector):
+    db.add(
+        JobEmbedding(
+            job_id=job.id,
+            model_key=settings().model_key,
+            content_hash=job.content_hash,
+            embedding=vector,
+        )
+    )
+    db.flush()
+
+
+def test_keyword_search_uses_real_german_fts_and_excludes_closed_jobs(db):
+    good = add_job(db, title="Ausbildung IT", description="Computer installieren und reparieren.")
+    add_job(db, source_id="closed", description="Computer installieren.", closed=True)
+    add_job(
+        db, source_id="unrelated", title="Ausbildung Gartenbau", description="Pflanzen pflegen."
+    )
+    encoder = MagicMock()
+    result = search(db, encoder, SearchFilters(q="Computer"), mode="keyword")
+    assert [row["id"] for row in result["results"]] == [good.id]
+    encoder.query.assert_not_called()
+    assert "description_text" not in result["results"][0]
+
+
+def test_vector_branch_can_retrieve_a_job_without_the_keyword(db):
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+    semantic = add_job(db, description="Netzwerke konfigurieren und Geräte warten.")
+    lexical = add_job(db, source_id="lexical", title="Computer Verkauf", description="Computer.")
+    stale = add_job(db, source_id="stale", description="Alte Beschreibung.")
+    basis = [1.0] + [0.0] * (config.embedding_dimensions - 1)
+    orthogonal = [0.0, 1.0] + [0.0] * (config.embedding_dimensions - 2)
+    add_embedding(db, semantic, basis)
+    add_embedding(db, lexical, orthogonal)
+    add_embedding(db, stale, basis)
+    stale.content_hash = "changed-since-embedding"
+    db.flush()
+    encoder = MagicMock()
+    encoder.query.return_value = basis
+    keyword = search(db, encoder, SearchFilters(q="Computer"), mode="keyword")
+    vector = search(db, encoder, SearchFilters(q="Computer"), mode="vector")
+    hybrid = search(db, encoder, SearchFilters(q="Computer"), mode="hybrid")
+    assert [row["id"] for row in keyword["results"]] == [lexical.id]
+    assert vector["results"][0]["id"] == semantic.id
+    assert semantic.id in {row["id"] for row in hybrid["results"]}
+    assert stale.id not in {row["id"] for row in vector["results"]}
+
+
+def test_radius_and_employment_filters_apply_before_ranking(db):
+    berlin = add_job(db)
+    distant = add_job(db, source_id="distant")
+    db.add(Place(postal_code="10115", city="Berlin", region="Berlin", lat=52.52, lon=13.405))
+    for job, lat, lon in [(berlin, 52.52, 13.405), (distant, 48.78, 9.18)]:
+        db.add(
+            JobLocation(
+                job_id=job.id,
+                city="Berlin" if job == berlin else "Stuttgart",
+                country="DE",
+                lat=lat,
+                lon=lon,
+                precision="source",
+            )
+        )
+    db.flush()
+    result = search(
+        db,
+        MagicMock(),
+        SearchFilters(location="10115", radius_km=5, employment_type="full_time"),
+        mode="keyword",
+    )
+    assert [row["id"] for row in result["results"]] == [berlin.id]
+
+
+def make_company(db, source="personio", suffix="one"):
+    company = Company(
+        name="Beispiel GmbH",
+        ats_type=source,
+        board_url=f"https://example.org/boards/{suffix}",
+        discovery_source="test",
+    )
+    db.add(company)
+    db.flush()
+    return company
+
+
+def run(db, company, jobs, complete=True):
+    crawl = CrawlRun(company_id=company.id, scope=company.board_url)
+    db.add(crawl)
+    db.flush()
+    persist(db, company, crawl, CrawlResult(jobs, complete=complete))
+    db.flush()
+
+
+def source_job(source_id="one", board="one"):
+    return SourceJob(
+        source_id,
+        "Ausbildung Fachinformatik",
+        "Beispiel GmbH",
+        "Netzwerke lernen.",
+        f"https://example.org/{board}/{source_id}",
+        locations=[Location("Berlin", country="DE")],
+    )
+
+
+def test_partial_crawls_do_not_close_jobs_but_complete_disappearance_does(db):
+    company = make_company(db)
+    run(db, company, [source_job()])
+    job = db.scalar(select(Job))
+    assert job is not None
+    run(db, company, [], complete=False)
+    assert job.closed_at is None
+    run(db, company, [], complete=True)
+    assert job.closed_at is not None
+
+
+def test_cross_source_dedup_survives_loss_of_one_source(db):
+    first = make_company(db, suffix="first")
+    second = make_company(db, source="greenhouse", suffix="second")
+    run(db, first, [source_job(board="first")])
+    run(db, second, [source_job(board="second")])
+    jobs = list(db.scalars(select(Job)))
+    assert len(jobs) == 1
+    assert len(list(db.scalars(select(JobSource)))) == 2
+    run(db, first, [])
+    assert jobs[0].closed_at is None
+    assert jobs[0].canonical_url == "https://example.org/second/one"
+    run(db, second, [])
+    assert jobs[0].closed_at is not None
+
+
+def test_public_counts_do_not_inflate_multilocation_jobs_or_include_closed_embeddings(db):
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+    current = add_job(db)
+    stale = add_job(db, source_id="stale")
+    stale.company_name = "Anderer Arbeitgeber"
+    add_job(db, source_id="missing")
+    closed = add_job(db, source_id="closed", closed=True)
+    vector = [1.0] + [0.0] * (config.embedding_dimensions - 1)
+    for job in [current, stale, closed]:
+        add_embedding(db, job, vector)
+    stale.content_hash = "changed-after-embedding"
+    for job, city, lat in [
+        (current, "Berlin", 52.52),
+        (current, "Potsdam", 52.4),
+        (closed, "Berlin", 52.52),
+    ]:
+        db.add(
+            JobLocation(
+                job_id=job.id, city=city, country="DE", lat=lat, lon=13.4, precision="source"
+            )
+        )
+    make_company(db, suffix="enabled-one")
+    make_company(db, suffix="enabled-two")
+    make_company(db, suffix="disabled").enabled = False
+    db.flush()
+
+    counts = index_summary(db)
+    assert counts["total_jobs"] == 4
+    assert counts["open_jobs"] == 3
+    assert counts["closed_jobs"] == 1
+    assert counts["employer_names"] == 2
+    assert counts["enabled_boards"] == 2
+    assert counts["located_jobs"] == 1
+    assert counts["valid_embeddings"] == 1
+    assert counts["missing_embeddings"] == 1
+    assert counts["stale_embeddings"] == 1
+    assert counts["pending_embeddings"] == 2
+
+
+def test_last_seen_sort_and_salary_filters_apply_to_open_retrieval_candidates(db):
+    from datetime import timedelta
+
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+    old = add_job(db, source_id="old")
+    old.last_seen_at = datetime.now(UTC) - timedelta(days=10)
+    recent = add_job(db, source_id="recent")
+    recent.last_seen_at = datetime.now(UTC) - timedelta(hours=1)
+    recent.salary_min, recent.salary_currency, recent.salary_period = 1150, "EUR", "month"
+    closed = add_job(db, source_id="closed", closed=True)
+    closed.salary_min = 100_000
+    vector = [1.0] + [0.0] * (config.embedding_dimensions - 1)
+    for job in [old, recent, closed]:
+        add_embedding(db, job, vector)
+    db.flush()
+    encoder = MagicMock()
+    encoder.query.return_value = vector
+    ordered = search(db, encoder, SearchFilters(q="Computer", sort="last_seen"), mode="vector")
+    assert [hit["id"] for hit in ordered["results"]] == [recent.id, old.id]
+    filtered = search(
+        db, encoder, SearchFilters(q="Computer", seen_days=7, salary_known=True), mode="vector"
+    )
+    assert [hit["id"] for hit in filtered["results"]] == [recent.id]
+
+
+def test_work_model_choices_match_any_selected_mode_and_leave_unknowns_out(db):
+    ids = {}
+    for mode in ["onsite", "hybrid", "remote", "unknown"]:
+        job = add_job(db, source_id=mode)
+        job.remote_type = mode
+        ids[mode] = job.id
+    db.flush()
+    matches = search(db, MagicMock(), SearchFilters(remote_modes=["hybrid", "remote"]))
+    assert {hit["id"] for hit in matches["results"]} == {ids["hybrid"], ids["remote"]}
+    combined = search(db, MagicMock(), SearchFilters(remote="onsite", remote_modes=["remote"]))
+    assert {hit["id"] for hit in combined["results"]} == {ids["onsite"], ids["remote"]}
+
+
+def add_office(db, job, city, region, lat=None, lon=None):
+    db.add(
+        JobLocation(
+            job_id=job.id,
+            city=city,
+            country="DE",
+            region=region,
+            lat=lat,
+            lon=lon,
+            precision="source" if lat is not None else "unknown",
+        )
+    )
+
+
+def hit_ids(db, filters):
+    return {hit["id"] for hit in search(db, MagicMock(), filters)["results"]}
+
+
+def test_bw_or_fully_remote_keeps_literal_keywords_outside_the_geography_union(db):
+    bw = add_job(db, source_id="bw", description="Python Computer reparieren.")
+    bw.remote_type = "onsite"
+    add_office(db, bw, "Stuttgart", "Baden-Württemberg", 48.78, 9.18)
+    remote = add_job(db, source_id="remote", description="Python Computer reparieren.")
+    remote.remote_type = "remote"
+    add_office(db, remote, "Berlin", "DE-BE", 52.52, 13.4)
+    hybrid = add_job(db, source_id="hybrid", description="Python Computer reparieren.")
+    hybrid.remote_type = "hybrid"
+    add_office(db, hybrid, "Berlin", "BE", 52.52, 13.4)
+    unrelated = add_job(db, source_id="garden", description="Pflanzen pflegen.")
+    unrelated.remote_type = "remote"
+    senior = add_job(db, source_id="senior", title="Senior Python", description="Python.")
+    senior.remote_type = "remote"
+    db.flush()
+    filters = SearchFilters(
+        regions=["BW"],
+        include_remote_anywhere=True,
+        required_text=["python"],
+        excluded_text=["senior"],
+    )
+    assert hit_ids(db, filters) == {bw.id, remote.id}
+    # Coordinates and regions are a union, while an explicit work-model filter remains AND.
+    city_union = SearchFilters(regions=["BW"], locations=["52.52, 13.4"], location_radii=[5])
+    assert hit_ids(db, city_union) == {bw.id, remote.id, hybrid.id}
+
+
+def test_workplace_region_exclusions_and_whole_job_exclusions_have_distinct_semantics(db):
+    multi = add_job(db, source_id="multi")
+    add_office(db, multi, "Stuttgart", "BW", 48.78, 9.18)
+    add_office(db, multi, "Berlin", "Land Berlin", 52.52, 13.4)
+    remote = add_job(db, source_id="remote")
+    remote.remote_type = "remote"
+    add_office(db, remote, "Berlin", "BE", 52.52, 13.4)
+    db.flush()
+    options = dict(regions=["DE-BW"], excluded_regions=["Berlin"], include_remote_anywhere=True)
+    assert hit_ids(db, SearchFilters.model_validate(options)) == {multi.id, remote.id}
+    assert (
+        hit_ids(db, SearchFilters.model_validate({**options, "exclude_location_mode": "job"}))
+        == set()
+    )
+
+
+def test_workplace_radius_exclusion_applies_to_the_same_matching_office(db):
+    multi = add_job(db, source_id="multi")
+    add_office(db, multi, "Stuttgart", "DE-BW", 48.78, 9.18)
+    add_office(db, multi, "Berlin", "DE-BE", 52.52, 13.4)
+    outside_exclusion = add_job(db, source_id="outside-inner-circle")
+    add_office(db, outside_exclusion, "Nearby", "DE-BW", 48.84, 9.18)
+    unknown = add_job(db, source_id="unknown-coordinates")
+    add_office(db, unknown, "BW town", "Baden-Württemberg")
+    unlocated = add_job(db, source_id="unlocated")
+    db.flush()
+    excluded = dict(excluded_locations=["48.78, 9.18"], excluded_location_radii=[5])
+    assert hit_ids(db, SearchFilters.model_validate({**excluded, "regions": ["BW"]})) == {
+        outside_exclusion.id,
+        unknown.id,
+    }
+    # Berlin must not rescue the multi-office job: it is outside the positive circle.
+    assert hit_ids(
+        db,
+        SearchFilters.model_validate(
+            {**excluded, "locations": ["48.78, 9.18"], "location_radii": [10]}
+        ),
+    ) == {outside_exclusion.id}
+    # Without a positive filter, Berlin is eligible and missing coordinates are retained.
+    assert hit_ids(db, SearchFilters.model_validate(excluded)) == {
+        multi.id,
+        outside_exclusion.id,
+        unknown.id,
+        unlocated.id,
+    }
+    assert hit_ids(
+        db, SearchFilters.model_validate({**excluded, "exclude_location_mode": "job"})
+    ) == {
+        outside_exclusion.id,
+        unknown.id,
+        unlocated.id,
+    }
+
+
+def test_located_only_is_an_independent_coordinate_requirement_even_for_remote_anywhere(db):
+    mapped = add_job(db, source_id="mapped")
+    add_office(db, mapped, "Berlin", "DE-BE", 52.52, 13.4)
+    mapped.remote_type = "remote"
+    no_point = add_job(db, source_id="remote-without-point")
+    no_point.remote_type = "remote"
+    add_office(db, no_point, "Deutschland", None)
+    unlocated = add_job(db, source_id="without-location")
+    db.flush()
+    assert hit_ids(db, SearchFilters()) == {mapped.id, no_point.id, unlocated.id}
+    assert hit_ids(db, SearchFilters(include_remote_anywhere=True)) == {mapped.id, no_point.id}
+    assert hit_ids(db, SearchFilters(regions=["BW"], include_remote_anywhere=True)) == {
+        mapped.id,
+        no_point.id,
+    }
+    assert hit_ids(
+        db, SearchFilters(regions=["BW"], include_remote_anywhere=True, located_only=True)
+    ) == {mapped.id}
+
+
+def test_literal_text_scope_wildcards_and_negated_mentions_are_not_semantic_inferences(db):
+    title = add_job(
+        db,
+        source_id="title",
+        title="Python Ausbildung",
+        description="Keine Reisen erforderlich. 100% Praxis.",
+    )
+    description = add_job(
+        db, source_id="description", title="IT Support", description="PYTHON mit 1000 Praxistests."
+    )
+    underscore = add_job(db, source_id="underscore", title="Test", description="100_Test")
+    db.flush()
+    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="both")) == {
+        title.id,
+        description.id,
+    }
+    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="title")) == {title.id}
+    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="description")) == {
+        description.id
+    }
+    assert hit_ids(db, SearchFilters(required_text=["100%"], text_scope="description")) == {
+        title.id
+    }
+    assert hit_ids(db, SearchFilters(required_text=["100_"], text_scope="description")) == {
+        underscore.id
+    }
+    assert hit_ids(db, SearchFilters(excluded_text=["reisen"], text_scope="description")) == {
+        description.id,
+        underscore.id,
+    }
+
+
+def test_plural_offers_and_working_hours_are_or_groups_and_preserve_geography_and_text(db):
+    training = add_job(db, source_id="training", offer="ausbildung", description="Python.")
+    training.employment_type = ["full_time"]
+    add_office(db, training, "Stuttgart", "BW", 48.78, 9.18)
+    internship = add_job(db, source_id="internship", offer="praktikum", description="Python.")
+    internship.employment_type = ["part_time"]
+    add_office(db, internship, "Stuttgart", "BW", 48.78, 9.18)
+    remote = add_job(db, source_id="remote", offer="praktikum", description="Python.")
+    remote.remote_type = "remote"
+    remote.employment_type = ["part_time"]
+    add_office(db, remote, "Berlin", "BE", 52.52, 13.4)
+    outside = add_job(db, source_id="outside", offer="praktikum", description="Python.")
+    outside.employment_type = ["part_time"]
+    add_office(db, outside, "Berlin", "BE", 52.52, 13.4)
+    wrong_text = add_job(db, source_id="garden", offer="praktikum", description="Gartenbau.")
+    wrong_text.employment_type = ["part_time"]
+    add_office(db, wrong_text, "Stuttgart", "BW", 48.78, 9.18)
+    wrong_offer = add_job(db, source_id="other", offer="job", description="Python.")
+    add_office(db, wrong_offer, "Stuttgart", "BW", 48.78, 9.18)
+    no_hours = add_job(db, source_id="no-hours", offer="praktikum", description="Python.")
+    no_hours.employment_type = []
+    add_office(db, no_hours, "Stuttgart", "BW", 48.78, 9.18)
+    db.flush()
+    values = dict(
+        offer_type="ausbildung",
+        offer_types=["praktikum"],
+        employment_type="full_time",
+        employment_types=["part_time"],
+        regions=["BW"],
+        include_remote_anywhere=True,
+        required_text=["python"],
+    )
+    assert hit_ids(db, SearchFilters.model_validate(values)) == {
+        training.id,
+        internship.id,
+        remote.id,
+    }
+    plural_only = {
+        **values,
+        "offer_type": None,
+        "offer_types": ["ausbildung", "praktikum"],
+        "employment_type": None,
+        "employment_types": ["full_time", "part_time"],
+    }
+    assert hit_ids(db, SearchFilters.model_validate(plural_only)) == {
+        training.id,
+        internship.id,
+        remote.id,
+    }

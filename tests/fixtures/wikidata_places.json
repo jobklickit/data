@@ -1,0 +1,1641 @@
+{
+  "entities": {
+    "Q64": {
+      "id": "Q64",
+      "lastrevid": 2559997546,
+      "labels": {
+        "en": {
+          "language": "en",
+          "value": "Berlin"
+        },
+        "de": {
+          "language": "de",
+          "value": "Berlin"
+        }
+      },
+      "aliases": {
+        "de": [
+          {
+            "language": "de",
+            "value": "Stadt Berlin"
+          },
+          {
+            "language": "de",
+            "value": "Berlin, Deutschland"
+          },
+          {
+            "language": "de",
+            "value": "Bundeshauptstadt Berlin"
+          },
+          {
+            "language": "de",
+            "value": "Land Berlin"
+          },
+          {
+            "language": "de",
+            "value": "DE-BE"
+          },
+          {
+            "language": "de",
+            "value": "Berlin (Deutschland)"
+          },
+          {
+            "language": "de",
+            "value": "BE"
+          },
+          {
+            "language": "de",
+            "value": "Bln"
+          },
+          {
+            "language": "de",
+            "value": "Bln."
+          }
+        ],
+        "en": [
+          {
+            "language": "en",
+            "value": "Berlin, Germany"
+          },
+          {
+            "language": "en",
+            "value": "DE-BE"
+          }
+        ]
+      },
+      "claims": {
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "cbecd66e53ccbfe51c6b0bc8cbb5bfd32edfff7b",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 148499,
+                  "id": "Q148499"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "df1d515c2cb1834d59f6b026cc03daa9c138c865",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1618-08-26T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "2912edfbd81c95cdc517af31e8f77ad9ae13a548",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 157367,
+                  "id": "Q157367"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "97de441315c1b2f6416fdee08ad01698e6b49151",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1701-01-17T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "cb8e50fc215dbcbe2bf20ec5f426b169e9b63f80",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1618-08-27T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "103e000b44dd78a79bd677b7cbc02a2eaa6db934",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 27306,
+                  "id": "Q27306"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "d4a49b8f54b086bc5ef76f1143ea87de1cfe44a3",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1871-01-17T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "31c85619c5d5abd924bd7abec07bab20505bd064",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1701-01-18T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "a9e553a54f3929abc4751a96d438e772ec3873e4",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 150981,
+                  "id": "Q150981"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "6a445c1c5932b2924b847b0e38ed245b5d03088d",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1867-07-01T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "3440d3f048d1186ca62cee80f0dc1c2cd0c4bea9",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1870-12-30T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "f07e6efb1952c0a8e1aeab32299b781d428cf237",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 43287,
+                  "id": "Q43287"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "71af7d944c66332e444ccd87f3b9b6b756eb2400",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1871-01-01T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "62c108e6152372c2aa1304bd496befb974e500f2",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1918-11-28T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "8bcc5ae2d75fae003719baaa6ead1f85aad55a3e",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 41304,
+                  "id": "Q41304"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "7b0165c93967684c11b4e9ee761555cdca1889e0",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1918-11-28T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "cd311bb659336f08d6fe8c884e493ba6f3a69f29",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1933-01-29T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "06f100f42eca9d3df6297b1648c73462578ce58a",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 7318,
+                  "id": "Q7318"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "9af8f84c7b3f41c93290514bce1944b4f4df9747",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1933-01-30T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "e97a0d9633f8f5b16c461743a9657548c79b8381",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1945-05-08T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "c82feddccef337a70a9cf525991e76dfccf1b1f9",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 55300,
+                  "id": "Q55300"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "c5775e63f9b4a91520d0784b9f89aca2b497e8d5",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1949-10-06T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "3399290b5371068849b04304ef5866f3a1fc9659",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1945-05-08T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P518": [
+                {
+                  "snaktype": "value",
+                  "property": "P518",
+                  "hash": "af6dcf11ef8a78302609dfac16d21b07aa8f9f2b",
+                  "datavalue": {
+                    "value": {
+                      "entity-type": "item",
+                      "numeric-id": 56037,
+                      "id": "Q56037"
+                    },
+                    "type": "wikibase-entityid"
+                  },
+                  "datatype": "wikibase-item"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "69134fce674a39f3382130caf84f51e58518fb88",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 16957,
+                  "id": "Q16957"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "57c79b0a475f1529c43a42ad1c80dea59b72bc1a",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1990-10-02T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "ccca986aff0eafccd43f2a7e8cf4f22cf381e62b",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1949-10-07T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P518": [
+                {
+                  "snaktype": "value",
+                  "property": "P518",
+                  "hash": "af6dcf11ef8a78302609dfac16d21b07aa8f9f2b",
+                  "datavalue": {
+                    "value": {
+                      "entity-type": "item",
+                      "numeric-id": 56037,
+                      "id": "Q56037"
+                    },
+                    "type": "wikibase-entityid"
+                  },
+                  "datatype": "wikibase-item"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "ef7247b704f4ec0a7df39e83306bb388fea17d5f",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 183,
+                  "id": "Q183"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "13eff71ba054ad192e12acddfd4ee6725bc28ba9",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1990-10-03T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "preferred"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "3912570fabcfa6f9f41e1c53907ee233225c7211",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 713750,
+                  "id": "Q713750"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "2ed93c5224a3e784bd15d1eb7c47b4e8ad916a12",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1949-05-23T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "d84514396c7fa4ea506385907fab6b80084ec18a",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1990-10-03T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P518": [
+                {
+                  "snaktype": "value",
+                  "property": "P518",
+                  "hash": "83ad5b002dbb885e65ca4004f59f33870cc882c7",
+                  "datavalue": {
+                    "value": {
+                      "entity-type": "item",
+                      "numeric-id": 56036,
+                      "id": "Q56036"
+                    },
+                    "type": "wikibase-entityid"
+                  },
+                  "datatype": "wikibase-item"
+                }
+              ],
+              "P5102": [
+                {
+                  "snaktype": "value",
+                  "property": "P5102",
+                  "hash": "670e4147d2cba75d1a76e1ae4936599e9a69ac33",
+                  "datavalue": {
+                    "value": {
+                      "entity-type": "item",
+                      "numeric-id": 712144,
+                      "id": "Q712144"
+                    },
+                    "type": "wikibase-entityid"
+                  },
+                  "datatype": "wikibase-item"
+                }
+              ]
+            },
+            "rank": "normal"
+          }
+        ],
+        "P625": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P625",
+              "hash": "68da775d307656393d376a0c6eb0d8777d02a57a",
+              "datavalue": {
+                "value": {
+                  "latitude": 52.516666666667,
+                  "longitude": 13.383333333333,
+                  "altitude": null,
+                  "precision": 0.016666666666667,
+                  "globe": "http://www.wikidata.org/entity/Q2"
+                },
+                "type": "globecoordinate"
+              },
+              "datatype": "globe-coordinate"
+            },
+            "rank": "normal"
+          }
+        ],
+        "P281": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "8afb5a56c0f5104f3ce15b8c0abbb9be70ab81c5",
+              "datavalue": {
+                "value": "10115–14199",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          }
+        ]
+      }
+    },
+    "Q1022": {
+      "id": "Q1022",
+      "lastrevid": 2550423669,
+      "labels": {
+        "de": {
+          "language": "de",
+          "value": "Stuttgart"
+        },
+        "en": {
+          "language": "en",
+          "value": "Stuttgart"
+        },
+        "mul": {
+          "language": "mul",
+          "value": "Stuttgart"
+        }
+      },
+      "aliases": {
+        "de": [
+          {
+            "language": "de",
+            "value": "Stutengarten"
+          },
+          {
+            "language": "de",
+            "value": "Landeshauptstadt Stuttgart"
+          },
+          {
+            "language": "de",
+            "value": "Schduágórd"
+          },
+          {
+            "language": "de",
+            "value": "Stadt Stuttgart"
+          },
+          {
+            "language": "de",
+            "value": "Stadtkreis Stuttgart"
+          },
+          {
+            "language": "de",
+            "value": "LHS"
+          },
+          {
+            "language": "de",
+            "value": "Stuotgarten"
+          }
+        ]
+      },
+      "claims": {
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "ef7247b704f4ec0a7df39e83306bb388fea17d5f",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 183,
+                  "id": "Q183"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "3399290b5371068849b04304ef5866f3a1fc9659",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1945-05-08T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "preferred"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "06f100f42eca9d3df6297b1648c73462578ce58a",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 7318,
+                  "id": "Q7318"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "9af8f84c7b3f41c93290514bce1944b4f4df9747",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1933-01-30T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "e97a0d9633f8f5b16c461743a9657548c79b8381",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1945-05-08T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "8bcc5ae2d75fae003719baaa6ead1f85aad55a3e",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 41304,
+                  "id": "Q41304"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "0084a8e65eff597afb5b65b6cea3a2ea4e95f665",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1919-11-09T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "cd311bb659336f08d6fe8c884e493ba6f3a69f29",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1933-01-29T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "f07e6efb1952c0a8e1aeab32299b781d428cf237",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 43287,
+                  "id": "Q43287"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "dd4bac3f0b2163892a60bf02a5c7675704e7f8e0",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1871-01-18T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "94da3f60e2c394e1867136e0a07ac0b70208caca",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1919-11-08T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "405b31e3fb66c98b1760d1e36e3df6bdc948201e",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 159631,
+                  "id": "Q159631"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "d4a49b8f54b086bc5ef76f1143ea87de1cfe44a3",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1871-01-17T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "622023116cf3dbe5c2b04c5173984663a40a9b36",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1805-12-26T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "47feef36a68ac4eb60813ca594fc93e88aa48f3c",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 2172530,
+                  "id": "Q2172530"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P580": [
+                {
+                  "snaktype": "value",
+                  "property": "P580",
+                  "hash": "c05a83bd19db45e3ba4e3d5703dc0589b33cf188",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1803-00-00T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 9,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ],
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "d69666fc5a8dac11fa2d0b616a62d62eaaa79bfd",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1805-12-25T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 11,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "hash": "ea8a89d04af786f09062ddafae8178080e9287c7",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 2227570,
+                  "id": "Q2227570"
+                },
+                "type": "wikibase-entityid"
+              },
+              "datatype": "wikibase-item"
+            },
+            "qualifiers": {
+              "P582": [
+                {
+                  "snaktype": "value",
+                  "property": "P582",
+                  "hash": "62afc8bf721fe550ec837f5fbb156691e2be2eac",
+                  "datavalue": {
+                    "value": {
+                      "time": "+1802-00-00T00:00:00Z",
+                      "timezone": 0,
+                      "before": 0,
+                      "after": 0,
+                      "precision": 9,
+                      "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                    },
+                    "type": "time"
+                  },
+                  "datatype": "time"
+                }
+              ]
+            },
+            "rank": "normal"
+          }
+        ],
+        "P625": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P625",
+              "hash": "bef3cea271cc13c4eee76ded151bc8891fe1c39b",
+              "datavalue": {
+                "value": {
+                  "latitude": 48.7775,
+                  "longitude": 9.18,
+                  "altitude": null,
+                  "precision": 0.0002777777777777778,
+                  "globe": "http://www.wikidata.org/entity/Q2"
+                },
+                "type": "globecoordinate"
+              },
+              "datatype": "globe-coordinate"
+            },
+            "rank": "normal"
+          }
+        ],
+        "P281": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "c33b88620a055674210f544b657955e5e020f927",
+              "datavalue": {
+                "value": "70173",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "1852f6a0429a361b4e643bd48f6b9182da227a71",
+              "datavalue": {
+                "value": "70174",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "08061b17aaa98a014a13a58548372825afc1511e",
+              "datavalue": {
+                "value": "70176",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "c834d3036915a1b075b58477e77a4a4259e016dd",
+              "datavalue": {
+                "value": "70178",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "8d4f437460808aa37dc71940ceec38523b7b29fa",
+              "datavalue": {
+                "value": "70180",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "058224b0f35c86a28c986f94945172e95451cada",
+              "datavalue": {
+                "value": "70182",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "41b531bfd6d4b2647fa8f2b3e4d4a685bd8f1215",
+              "datavalue": {
+                "value": "70184",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "79fdd462e967dd9bad4746ee205df8895013f8fc",
+              "datavalue": {
+                "value": "70186",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "aa40b172390dfa729af00535fe8551bec6247ad4",
+              "datavalue": {
+                "value": "70188",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "418864235a2082d8843debc79ea47265abd27ac7",
+              "datavalue": {
+                "value": "70190",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "b28a9dca850bccff9c195d5cbda69ed1f97951cc",
+              "datavalue": {
+                "value": "70191",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "e595f8f498aba9b0fb550bf8ceb93704f792d2e2",
+              "datavalue": {
+                "value": "70192",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "42d86edd8e308ad165f007f56ea71a95e57fb099",
+              "datavalue": {
+                "value": "70193",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "2234412aa8d9945c778b8c9521e30edecb2a4e1c",
+              "datavalue": {
+                "value": "70195",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "7f2ada7b2e7a52028941897664220ef01bf08874",
+              "datavalue": {
+                "value": "70197",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "90affa1ad12ecbcab92cdc7e2f248ff4660c5d08",
+              "datavalue": {
+                "value": "70199",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "da4cee6777ffbac4b7ad68d4af0e92d9e64dc488",
+              "datavalue": {
+                "value": "70327",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "b0a96d1a7d60250a9f3ae2b0ced5f9aa3be16a63",
+              "datavalue": {
+                "value": "70329",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "015f4775cec87165b62e405b900dee0bf2d14af0",
+              "datavalue": {
+                "value": "70372",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "97334ef303d0cd170dc39c8fd6966da5f9e99724",
+              "datavalue": {
+                "value": "70374",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "023805a0c16e89a445889d9aefdf0d5a42410111",
+              "datavalue": {
+                "value": "70378",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "fc6b766497789f95176ef45ed270c1a78cd7a3ee",
+              "datavalue": {
+                "value": "70435",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "c99e6953a719134f9b9c9dddc1de3481e9b396e5",
+              "datavalue": {
+                "value": "70437",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "69b8cab5d68eafade56e52f861365d3e15ea7771",
+              "datavalue": {
+                "value": "70439",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "8c84bce165dfbd9d01b57f33d9e73d31f77ccb20",
+              "datavalue": {
+                "value": "70376",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "3c01ed64f5d25d550dff5f3657c4736c0a8ca075",
+              "datavalue": {
+                "value": "70469",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "a4071f8eecee7261d3d9e7f308353ed6665bb2fc",
+              "datavalue": {
+                "value": "70499",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "87c3fd3fc926dd5b4bbcd50784022468db0bfdb2",
+              "datavalue": {
+                "value": "70563",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "f30b25abe223dad5f1944a8d679201319138344c",
+              "datavalue": {
+                "value": "70565",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "5c729db6fcbcaecfa7f2cd3b2d02ade5e1d3ae8c",
+              "datavalue": {
+                "value": "70567",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "81fd814fb1d656925c2a4cbfe3e0ee5453823b34",
+              "datavalue": {
+                "value": "70569",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "667fcedad47d74e8268ef499758b5e37ce24b2a6",
+              "datavalue": {
+                "value": "70597",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "af300ed46dc48c750b18fee39c5771924cffd701",
+              "datavalue": {
+                "value": "70599",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P281",
+              "hash": "e9baec01908b6c517e4143bc99a7cb36aa54be84",
+              "datavalue": {
+                "value": "70619",
+                "type": "string"
+              },
+              "datatype": "string"
+            },
+            "rank": "normal"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,206 @@
+<script module lang="ts">
+  type Point = [number, number] | { lat: number; lng: number };
+  interface MapObject {
+    attributionControl: { setPrefix(value: boolean): void };
+    fitBounds(bounds: Point[], options?: Record<string, unknown>): void;
+    invalidateSize(options?: Record<string, unknown>): void;
+    remove(): void;
+  }
+  interface LayerGroup { addTo(map: MapObject): LayerGroup; clearLayers(): void }
+  interface Layer {
+    addTo(target: MapObject | LayerGroup): Layer;
+    bindPopup(content: HTMLElement): Layer;
+    bindTooltip(content: HTMLElement): Layer;
+    on(name: string, handler: () => void): Layer;
+    getBounds(): { getSouthWest(): Point; getNorthEast(): Point };
+  }
+  interface Leaflet {
+    map(node: HTMLElement, options: Record<string, unknown>): MapObject;
+    layerGroup(): LayerGroup;
+    tileLayer(url: string, options: Record<string, unknown>): Layer;
+    marker(point: Point, options: Record<string, unknown>): Layer;
+    circle(point: Point, options: Record<string, unknown>): Layer;
+    circleMarker(point: Point, options: Record<string, unknown>): Layer;
+    Icon: { Default: { imagePath: string } };
+  }
+  let consentGranted = false;
+  let leafletReady: Promise<Leaflet> | undefined;
+  let stylesheetLoaded = false;
+  let styleRequest: Promise<void> | undefined;
+  let scriptRequest: Promise<void> | undefined;
+  function leaflet(): Leaflet | undefined { return (window as Window & { L?: Leaflet }).L; }
+  function loadLeaflet(): Promise<Leaflet> {
+    if (leafletReady) return leafletReady;
+    leafletReady = Promise.all([
+      stylesheetLoaded ? Promise.resolve() : (styleRequest ??= new Promise<void>((resolve, reject) => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = '/static/vendor/leaflet/leaflet.css';
+        link.onload = () => { stylesheetLoaded = true; resolve(); };
+        link.onerror = () => { link.remove(); styleRequest = undefined; reject(new Error('Map styles unavailable')); };
+        document.head.append(link);
+      })),
+      leaflet() ? Promise.resolve() : (scriptRequest ??= new Promise<void>((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/static/vendor/leaflet/leaflet.js';
+        script.onload = () => resolve();
+        script.onerror = () => { script.remove(); scriptRequest = undefined; reject(new Error('Map library unavailable')); };
+        document.head.append(script);
+      })),
+    ]).then(() => {
+      const result = leaflet();
+      if (!result) throw new Error('Map library unavailable');
+      return result;
+    }).catch(error => { leafletReady = undefined; throw error; });
+    return leafletReady;
+  }
+</script>
+
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import type { MapArea, MapPoint } from '../lib/types';
+  import { safeOriginalUrl } from '../lib/bookmarks';
+  let { points, areas, regions = [], excludedRegions = [], regionLabels = {}, includeRemoteAnywhere = false, selected = '', error = null }:
+    { points: MapPoint[]; areas: MapArea[]; regions?: string[]; excludedRegions?: string[]; regionLabels?: Record<string, string>; includeRemoteAnywhere?: boolean; selected?: string; error?: string | null } = $props();
+  let expanded = $state(consentGranted);
+  let ready = $state(false);
+  let loading = $state(false);
+  let status = $state('');
+  let canvas: HTMLDivElement;
+  let map: MapObject | undefined;
+  let layers: LayerGroup | undefined;
+  let observer: ResizeObserver | undefined;
+  let disposed = true;
+  let frame: number | undefined;
+  const valid = (point: { lat: number; lon: number }) => Number.isFinite(point.lat) && Number.isFinite(point.lon) && Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180;
+
+  function popup(point: MapPoint): HTMLElement {
+    const node = document.createElement('div');
+    for (const [className, value] of [
+      ['job-map-popup-title', point.title], ['job-map-popup-company', point.company_name],
+      ['job-map-popup-place', point.location_text],
+      ['job-map-popup-note', point.precision === 'unknown' ? 'Ungefähre Lage' : 'Kartenpunkt; Adresse nicht verifiziert'],
+    ]) {
+      const paragraph = document.createElement('p');
+      paragraph.className = className;
+      paragraph.textContent = value;
+      node.append(paragraph);
+    }
+    const url = safeOriginalUrl(point.canonical_url);
+    if (url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Originalanzeige öffnen';
+      node.append(link);
+    }
+    return node;
+  }
+  function update(snapshot: { points: MapPoint[]; areas: MapArea[]; selected: string }) {
+    const L = leaflet();
+    if (!map || !layers || !L || disposed) return;
+    layers.clearLayers();
+    const visiblePoints = snapshot.points.slice(0, 200).filter(valid);
+    const visibleAreas = snapshot.areas.slice(0, 60).filter(area => valid(area) && area.radius_km >= 1 && area.radius_km <= 500);
+    const pointBounds: Point[] = [];
+    for (const point of visiblePoints) {
+      const centre: Point = [point.lat, point.lon];
+      pointBounds.push(centre);
+      L.marker(centre, { title: point.title, alt: 'Stellenstandort', keyboard: true, zIndexOffset: point.id === snapshot.selected ? 1000 : 0 })
+        .bindPopup(popup(point)).addTo(layers);
+    }
+    const areaBounds: Point[] = [];
+    for (const area of visibleAreas) {
+      const centre: Point = [area.lat, area.lon];
+      const color = area.excluded ? '#a00000' : '#000080';
+      const label = document.createElement('span');
+      label.textContent = `${area.excluded ? 'Ausgeschlossen' : 'Suchgebiet'}: ${area.label} · ${area.radius_km} km`;
+      const circle = L.circle(centre, { radius: area.radius_km * 1000, color, weight: 2, dashArray: area.excluded ? '6 4' : null, fillColor: color, fillOpacity: .08 })
+        .bindTooltip(label).addTo(layers);
+      const clone = document.createElement('span');
+      clone.textContent = label.textContent;
+      L.circleMarker(centre, { radius: 5, weight: 2, color, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(clone).addTo(layers);
+      areaBounds.push(circle.getBounds().getSouthWest(), circle.getBounds().getNorthEast());
+    }
+    map.invalidateSize({ pan: false });
+    if (areaBounds.length) map.fitBounds(areaBounds, { padding: [14, 14], maxZoom: 13, animate: false });
+    else if (pointBounds.length) map.fitBounds(pointBounds, { padding: [18, 18], maxZoom: 12, animate: false });
+    else map.fitBounds([[47.25, 5.8], [55.1, 15.1]], { animate: false });
+    const included = visibleAreas.filter(area => !area.excluded).length;
+    status = `${included} Suchgebiete · ${visibleAreas.length - included} ausgeschlossene Gebiete · ${visiblePoints.length} Kartenpunkte der angezeigten Stellen.`;
+  }
+  async function openMap() {
+    if (loading || ready || error) return;
+    consentGranted = true;
+    expanded = true;
+    loading = true;
+    status = 'Karte wird geladen …';
+    try {
+      const L = await loadLeaflet();
+      if (disposed || error) return;
+      ready = true;
+      await tick();
+      if (disposed || error || !canvas.isConnected) return;
+      L.Icon.Default.imagePath = '/static/vendor/leaflet/images/';
+      map = L.map(canvas, { scrollWheelZoom: false, keyboard: true, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, minZoom: 3, maxZoom: 17 });
+      map.attributionControl.setPrefix(false);
+      let reported = false;
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+        referrerPolicy: 'origin', updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, maxZoom: 17,
+      }).on('tileerror', () => {
+        if (!disposed && !reported) status = 'Einige Kartenkacheln fehlen. Stellenliste und Suchgebiete bleiben verfügbar.';
+        reported = true;
+      }).addTo(map);
+      layers = L.layerGroup().addTo(map);
+      observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (canvas.offsetWidth && canvas.offsetHeight) map?.invalidateSize({ pan: false }); }) : undefined;
+      observer?.observe(canvas);
+      update({ points, areas, selected });
+    } catch {
+      ready = false;
+      map?.remove();
+      map = undefined;
+      observer?.disconnect();
+      if (!disposed) status = 'Karte konnte nicht geladen werden. Bitte erneut versuchen.';
+    } finally { if (!disposed) loading = false; }
+  }
+  $effect(() => {
+    const snapshot = { points, areas, selected };
+    if (!ready || !map) return;
+    if (error) layers?.clearLayers();
+    else update(snapshot);
+  });
+  $effect(() => {
+    if (expanded && ready) {
+      frame = requestAnimationFrame(() => { if (!disposed) map?.invalidateSize({ pan: false }); });
+      return () => { if (frame !== undefined) cancelAnimationFrame(frame); };
+    }
+  });
+  onMount(() => {
+    disposed = false;
+    if (consentGranted && !error) void openMap();
+    return () => { disposed = true; observer?.disconnect(); map?.remove(); map = undefined; };
+  });
+</script>
+
+<details class="job-map-panel" bind:open={expanded}>
+  <summary>Karte · Suchgebiete</summary>
+  {#if regions.length || excludedRegions.length || includeRemoteAnywhere}
+    <p class="hint map-filter-summary">
+      {#if regions.length}Bundesländer: {regions.map(code => regionLabels[code] || code).join(', ')}.{/if}
+      {#if excludedRegions.length}Ausgeschlossen: {excludedRegions.map(code => regionLabels[code] || code).join(', ')}.{/if}
+      {#if includeRemoteAnywhere}Zusätzlich vollständig remote, unabhängig vom Arbeitsort.{/if}
+      {#if regions.length || excludedRegions.length}Landesgrenzen werden nicht eingezeichnet.{/if}
+    </p>
+  {/if}
+  {#if error}<p class="hint">Karte nicht verfügbar, bis die Ortsangaben korrigiert sind.</p>{/if}
+  <p class="map-attribution" hidden={!ready || !!error}>&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>
+  <div class="map-introduction" hidden={ready || !!error}>
+    <p class="hint">Beim Öffnen lädt dein Browser Kartenkacheln von OpenStreetMap. Dabei werden IP-Adresse und Kartenausschnitt übertragen.</p>
+    <button class="btn" type="button" disabled={loading} onclick={() => void openMap()}>{loading ? 'Karte wird geladen …' : 'Karte öffnen'}</button>
+  </div>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (Leaflet provides keyboard navigation inside this labelled map region.) -->
+  <div class="job-map-canvas" bind:this={canvas} tabindex="0" role="region" aria-label="Karte mit Stellen und Suchgebieten" aria-live="off" hidden={!ready || !!error}></div>
+  <p class="hint map-status" role="status" aria-live="polite">{status}</p>
+  <p class="hint map-precision" hidden={!ready || !!error}>Blau: Suchgebiete. Rot gestrichelt: ausgeschlossene Gebiete. Kreise zeigen Luftlinie, keine Fahrzeit. Kartenpunkte sind teilweise ungefähre Orts- oder PLZ-Punkte und zeigen die bekannten Arbeitsorte der angezeigten Stellen.</p>
+</details>

@@ -1,0 +1,577 @@
+import math
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import Session
+
+from jobsearch.attributes import TAXONOMY
+from jobsearch.config import settings
+from jobsearch.db.attributes import JobAttribute
+from jobsearch.db.models import Job, JobEmbedding, JobLocation
+from jobsearch.embeddings import Encoder
+from jobsearch.ingestion.geocode import lookup_places, region_code, unique_points
+
+Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
+RemoteMode = Literal["remote", "hybrid", "onsite"]
+EmploymentType = Literal["full_time", "part_time"]
+Radius = Annotated[int, Field(ge=1, le=500)]
+LocationText = Annotated[str, Field(max_length=100)]
+REGION_LABELS = {
+    "DE-BW": "Baden-Württemberg",
+    "DE-BY": "Bayern",
+    "DE-BE": "Berlin",
+    "DE-BB": "Brandenburg",
+    "DE-HB": "Bremen",
+    "DE-HH": "Hamburg",
+    "DE-HE": "Hessen",
+    "DE-MV": "Mecklenburg-Vorpommern",
+    "DE-NI": "Niedersachsen",
+    "DE-NW": "Nordrhein-Westfalen",
+    "DE-RP": "Rheinland-Pfalz",
+    "DE-SL": "Saarland",
+    "DE-SN": "Sachsen",
+    "DE-ST": "Sachsen-Anhalt",
+    "DE-SH": "Schleswig-Holstein",
+    "DE-TH": "Thüringen",
+}
+SortOrder = Literal[
+    "relevance",
+    "last_seen",
+    "title_asc",
+    "title_desc",
+    "company_asc",
+    "company_desc",
+    "location_asc",
+    "location_desc",
+    "remote_asc",
+    "remote_desc",
+    "salary_asc",
+    "salary_desc",
+]
+
+
+class SearchFilters(BaseModel):
+    q: str = Field(default="", max_length=300)
+    location: str = Field(default="", max_length=100)
+    latitude: float | None = Field(None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: float | None = Field(None, ge=-180, le=180, allow_inf_nan=False)
+    radius_km: int = Field(25, ge=1, le=500)
+    locations: list[LocationText] = Field(default_factory=list, max_length=5)
+    location_radii: list[Radius] = Field(default_factory=list, max_length=5)
+    excluded_locations: list[LocationText] = Field(default_factory=list, max_length=5)
+    excluded_location_radii: list[Radius] = Field(default_factory=list, max_length=5)
+    regions: list[str] = Field(default_factory=list, max_length=16)
+    excluded_regions: list[str] = Field(default_factory=list, max_length=16)
+    include_remote_anywhere: bool = False
+    exclude_location_mode: Literal["workplace", "job"] = "workplace"
+    located_only: bool = False
+    required_text: list[LocationText] = Field(default_factory=list, max_length=10)
+    excluded_text: list[LocationText] = Field(default_factory=list, max_length=10)
+    text_scope: Literal["both", "title", "description"] = "both"
+    offer_type: Offer | None = None
+    offer_types: list[Offer] = Field(default_factory=list, max_length=6)
+    entry_level: bool = False
+    remote: RemoteMode | None = None
+    remote_modes: list[RemoteMode] = Field(default_factory=list, max_length=3)
+    employment_type: EmploymentType | None = None
+    employment_types: list[EmploymentType] = Field(default_factory=list, max_length=2)
+    posted_days: int | None = Field(None, ge=1, le=365)
+    seen_days: int | None = Field(None, ge=1, le=365)
+    salary_known: bool = False
+    sort: SortOrder = "relevance"
+    exclude_staffing: bool = False
+    page: int = Field(1, ge=1, le=10)
+    attributes: list[str] = Field(default_factory=list, max_length=20)
+    attributes_absent: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("offer_types", "employment_types", mode="before")
+    @classmethod
+    def bounded_choices(cls, values, info: ValidationInfo):
+        maximum = 6 if info.field_name == "offer_types" else 2
+        if not isinstance(values, (list, tuple)) or len(values) > maximum:
+            raise ValueError("Zu viele Auswahlwerte für Angebotsart oder Arbeitszeit")
+        return [
+            value.strip() if isinstance(value, str) else value
+            for value in values
+            if not isinstance(value, str) or value.strip()
+        ]
+
+    @field_validator("offer_types", "employment_types")
+    @classmethod
+    def distinct_choices(cls, values):
+        return list(dict.fromkeys(values))
+
+    @model_validator(mode="before")
+    @classmethod
+    def paired_locations(cls, values):
+        if not isinstance(values, dict):
+            return values
+        values = dict(values)
+        for names, radii in (
+            ("locations", "location_radii"),
+            ("excluded_locations", "excluded_location_radii"),
+        ):
+            places, distances = values.get(names, []), values.get(radii, [])
+            if not isinstance(places, (list, tuple)) or not isinstance(distances, (list, tuple)):
+                raise ValueError("Orte und Umkreise als Listen angeben")
+            if len(places) > 5 or len(distances) > 5:
+                raise ValueError("Höchstens fünf zusätzliche Orte pro Zustand")
+            if distances and len(places) != len(distances):
+                raise ValueError("Für jeden Ort genau einen Umkreis angeben")
+            paired = []
+            for index, place in enumerate(places):
+                if isinstance(place, str) and not place.strip():
+                    continue
+                radius = distances[index] if distances else values.get("radius_km", 25)
+                if radius is None or radius == "":
+                    radius = values.get("radius_km", 25)
+                paired.append((place.strip() if isinstance(place, str) else place, radius))
+            values[names] = [place for place, _ in paired]
+            values[radii] = [radius for _, radius in paired]
+        return values
+
+    @field_validator("required_text", "excluded_text", mode="before")
+    @classmethod
+    def literal_terms(cls, values):
+        if not isinstance(values, (list, tuple)) or len(values) > 10:
+            raise ValueError("Höchstens zehn Textfilter pro Zustand")
+        return [
+            value.strip() if isinstance(value, str) else value
+            for value in values
+            if value != "" and (not isinstance(value, str) or value.strip())
+        ]
+
+    @field_validator("regions", "excluded_regions")
+    @classmethod
+    def known_regions(cls, values):
+        result = []
+        for value in values:
+            if not value.strip():
+                continue
+            canonical = region_code(value.strip())
+            if canonical not in REGION_LABELS:
+                raise ValueError("Unbekanntes deutsches Bundesland")
+            result.append(canonical)
+        return list(dict.fromkeys(result))
+
+    @field_validator("locations", "excluded_locations")
+    @classmethod
+    def valid_location_coordinates(cls, values):
+        for value in values:
+            coordinate_values(value)
+        return values
+
+    @field_validator("attributes", "attributes_absent")
+    @classmethod
+    def known_attributes(cls, values):
+        if any(value not in TAXONOMY for value in values):
+            raise ValueError("Unbekannter Attributfilter")
+        return list(dict.fromkeys(values))
+
+    @field_validator(
+        "offer_type",
+        "remote",
+        "employment_type",
+        "posted_days",
+        "seen_days",
+        "latitude",
+        "longitude",
+        mode="before",
+    )
+    @classmethod
+    def empty_filter(cls, value):
+        return None if value == "" else value
+
+    @model_validator(mode="after")
+    def coordinate_pair(self):
+        self.location = self.location.strip()
+        coordinates = coordinate_values(self.location)
+        if coordinates is not None:
+            latitude, longitude = coordinates
+            self.latitude, self.longitude, self.location = latitude, longitude, ""
+        if self.location.strip():
+            self.latitude = self.longitude = None
+            return self
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Breiten- und Längengrad gemeinsam angeben")
+        return self
+
+
+class UnknownLocation(ValueError):
+    pass
+
+
+def coordinate_values(value: str) -> tuple[float, float] | None:
+    match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*", value)
+    if match is None:
+        return None
+    latitude, longitude = (float(item) for item in match.groups())
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not -90 <= latitude <= 90
+        or not -180 <= longitude <= 180
+    ):
+        raise ValueError("Ungültige Standortkoordinaten")
+    return latitude, longitude
+
+
+def resolve_location(db: Session, value: str) -> tuple[float, float]:
+    coordinates = coordinate_values(value)
+    if coordinates is not None:
+        return coordinates
+    rows = (
+        lookup_places(db, postal_code=value) if value.isdigit() else lookup_places(db, city=value)
+    )
+    if not rows or len({region_code(p.region) for p in rows}) != 1:
+        raise UnknownLocation(
+            f"Ort „{value}“ nicht eindeutig gefunden. Bitte eine Postleitzahl eingeben."
+        )
+    rows = unique_points(rows)
+    return sum(p.lat for p in rows) / len(rows), sum(p.lon for p in rows) / len(rows)
+
+
+def search_origin(db: Session, filters: SearchFilters) -> tuple[float, float] | None:
+    if filters.latitude is not None and filters.longitude is not None:
+        return filters.latitude, filters.longitude
+    return resolve_location(db, filters.location) if filters.location else None
+
+
+def search_areas(db: Session, filters: SearchFilters) -> list[dict]:
+    areas = []
+    cache = {}
+
+    def add(label: str, radius: int, excluded: bool):
+        key = label.lower()
+        if key not in cache:
+            cache[key] = resolve_location(db, label)
+        lat, lon = cache[key]
+        areas.append(dict(lat=lat, lon=lon, radius_km=radius, label=label, excluded=excluded))
+
+    if filters.latitude is not None and filters.longitude is not None:
+        areas.append(
+            dict(
+                lat=filters.latitude,
+                lon=filters.longitude,
+                radius_km=filters.radius_km,
+                label=f"{filters.latitude}, {filters.longitude}",
+                excluded=False,
+            )
+        )
+    elif filters.location:
+        add(filters.location, filters.radius_km, False)
+    for excluded, places, radii in (
+        (False, filters.locations, filters.location_radii),
+        (True, filters.excluded_locations, filters.excluded_location_radii),
+    ):
+        for place, radius in zip(places, radii, strict=True):
+            add(place, radius, excluded)
+    return areas
+
+
+def radius_condition(area: dict):
+    lat, lon, radius = area["lat"], area["lon"], area["radius_km"]
+    latitude_delta = radius / 110
+    maximum_latitude = min(90, abs(lat) + latitude_delta)
+    longitude_delta = radius / (110 * max(0.01, math.cos(math.radians(maximum_latitude))))
+    a = func.power(func.sin(func.radians(JobLocation.lat - lat) / 2), 2) + func.cos(
+        func.radians(lat)
+    ) * func.cos(func.radians(JobLocation.lat)) * func.power(
+        func.sin(func.radians(JobLocation.lon - lon) / 2), 2
+    )
+    distance = 6371 * 2 * func.asin(func.sqrt(func.least(1.0, a)))
+    return and_(
+        JobLocation.lat.is_not(None),
+        JobLocation.lon.is_not(None),
+        JobLocation.lat.between(lat - latitude_delta, lat + latitude_delta),
+        JobLocation.lon.between(lon - longitude_delta, lon + longitude_delta),
+        distance <= radius,
+    )
+
+
+def canonical_region():
+    aliases = {
+        "Bavaria": "DE-BY",
+        "Land Berlin": "DE-BE",
+        "Hesse": "DE-HE",
+        "Mecklenburg-Western Pomerania": "DE-MV",
+        "Lower Saxony": "DE-NI",
+        "North Rhine-Westphalia": "DE-NW",
+        "Rhineland-Palatinate": "DE-RP",
+        "Saxony": "DE-SN",
+        "Saxony-Anhalt": "DE-ST",
+        "Thuringia": "DE-TH",
+    }
+    for code, name in REGION_LABELS.items():
+        aliases.update({code: code, code[3:]: code, name: code})
+
+    def key(value):
+        value = value.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+        return re.sub(r"[^a-z]", "", value)
+
+    expression = func.lower(JobLocation.region)
+    for source, target in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
+        expression = func.replace(expression, source, target)
+    expression = func.regexp_replace(expression, "[^a-z]", "", "g")
+    return case({key(value): code for value, code in aliases.items()}, value=expression, else_=None)
+
+
+def geography_conditions(db: Session, filters: SearchFilters) -> list:
+    areas = search_areas(db, filters)
+    included = [radius_condition(area) for area in areas if not area["excluded"]]
+    excluded = [radius_condition(area) for area in areas if area["excluded"]]
+    if filters.regions or filters.excluded_regions:
+        region = canonical_region()
+        if filters.regions:
+            included.append(func.coalesce(region.in_(filters.regions), False))
+        if filters.excluded_regions:
+            excluded.append(func.coalesce(region.in_(filters.excluded_regions), False))
+    where = []
+    office = [JobLocation.job_id == Job.id]
+    if included:
+        office.append(or_(*included))
+    if excluded and filters.exclude_location_mode == "workplace":
+        office.append(~or_(*excluded))
+    if filters.include_remote_anywhere and not included:
+        where.append(Job.remote_type == "remote")
+    elif included or (excluded and filters.exclude_location_mode == "workplace"):
+        eligible = select(JobLocation.id).where(*office).exists()
+        choices = [eligible]
+        if not included:
+            choices.append(~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists())
+        if filters.include_remote_anywhere:
+            choices.append(Job.remote_type == "remote")
+        where.append(or_(*choices))
+    if excluded and filters.exclude_location_mode == "job":
+        where.append(
+            ~select(JobLocation.id).where(JobLocation.job_id == Job.id, or_(*excluded)).exists()
+        )
+    if filters.located_only:
+        where.append(
+            select(JobLocation.id)
+            .where(
+                JobLocation.job_id == Job.id,
+                JobLocation.lat.is_not(None),
+                JobLocation.lon.is_not(None),
+            )
+            .exists()
+        )
+    return where
+
+
+def sort_order(value: SortOrder) -> list:
+    if value in {"relevance", "last_seen"}:
+        return [Job.last_seen_at.desc(), Job.id]
+    column, direction = value.rsplit("_", 1)
+    if column == "salary":
+        amount = func.coalesce(Job.salary_min, Job.salary_max)
+        ordered = amount.desc() if direction == "desc" else amount.asc()
+        return [
+            amount.is_(None),
+            Job.salary_currency.asc().nulls_last(),
+            Job.salary_period.asc().nulls_last(),
+            ordered.nulls_last(),
+            Job.id,
+        ]
+    if column == "remote":
+        expression = case(
+            {"hybrid": 0, "remote": 1, "onsite": 2}, value=Job.remote_type, else_=None
+        )
+    else:
+        expression = func.nullif(
+            func.lower(
+                {"title": Job.title, "company": Job.company_name, "location": Job.location_text}[
+                    column
+                ]
+            ),
+            "",
+        )
+    ordered = expression.desc() if direction == "desc" else expression.asc()
+    return [ordered.nulls_last(), Job.id]
+
+
+def conditions(db: Session, filters: SearchFilters) -> list:
+    where = [Job.closed_at.is_(None)]
+    offers = set(filters.offer_types)
+    if filters.offer_type:
+        offers.add(filters.offer_type)
+    if offers:
+        where.append(Job.offer_type.in_(sorted(offers)))
+    if filters.entry_level:
+        where.append(Job.entry_level.is_(True))
+    if filters.remote_modes:
+        modes = set(filters.remote_modes)
+        if filters.remote:
+            modes.add(filters.remote)
+        where.append(Job.remote_type.in_(sorted(modes)))
+    elif filters.remote:
+        where.append(Job.remote_type == filters.remote)
+    employment = set(filters.employment_types)
+    if filters.employment_type:
+        employment.add(filters.employment_type)
+    if employment:
+        where.append(Job.employment_type.overlap(sorted(employment)))
+    if filters.posted_days:
+        where.append(Job.posted_at >= datetime.now(UTC) - timedelta(days=filters.posted_days))
+    if filters.seen_days:
+        where.append(Job.last_seen_at >= datetime.now(UTC) - timedelta(days=filters.seen_days))
+    if filters.salary_known:
+        where.append(Job.salary_min.is_not(None) | Job.salary_max.is_not(None))
+    if filters.exclude_staffing:
+        where.append(Job.is_staffing_agency.is_not(True))
+    for status, codes in (("present", filters.attributes), ("absent", filters.attributes_absent)):
+        for code in codes:
+            matching = (
+                select(JobAttribute.job_id)
+                .where(
+                    JobAttribute.job_id == Job.id,
+                    JobAttribute.code == code,
+                    JobAttribute.status == status,
+                )
+                .exists()
+            )
+            opposition = (
+                select(JobAttribute.job_id)
+                .where(
+                    JobAttribute.job_id == Job.id,
+                    JobAttribute.code == code,
+                    JobAttribute.status.in_(
+                        ["absent" if status == "present" else "present", "conflicting"]
+                    ),
+                )
+                .exists()
+            )
+            where.extend((matching, ~opposition))
+    columns = {
+        "both": (Job.title, Job.description_text),
+        "title": (Job.title,),
+        "description": (Job.description_text,),
+    }[filters.text_scope]
+    for required, terms in ((True, filters.required_text), (False, filters.excluded_text)):
+        for term in terms:
+            mention = or_(
+                *(func.lower(column).contains(term.lower(), autoescape=True) for column in columns)
+            )
+            where.append(mention if required else ~mention)
+    where.extend(geography_conditions(db, filters))
+    return where
+
+
+def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
+    config = settings()
+    scores: dict = {}
+    for branch, ids, weight in (
+        ("vector_rank", vector_ids, config.rrf_vector_weight),
+        ("text_rank", text_ids, config.rrf_text_weight),
+    ):
+        for rank, job_id in enumerate(ids, 1):
+            row = scores.setdefault(job_id, {"score": 0.0, "vector_rank": None, "text_rank": None})
+            row["score"] += weight / (config.rrf_k + rank)
+            row[branch] = rank
+    return sorted(scores.items(), key=lambda x: (-x[1]["score"], str(x[0])))
+
+
+def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid") -> dict:
+    config = settings()
+    where = conditions(db, filters)
+    query = filters.q.strip()
+    vectors, texts = [], []
+    if query:
+        if mode != "keyword":
+            vector = encoder.query(query)
+            db.execute(select(func.set_config("hnsw.iterative_scan", "strict_order", True)))
+            vectors = list(
+                db.scalars(
+                    select(Job.id)
+                    .join(JobEmbedding)
+                    .where(
+                        *where,
+                        JobEmbedding.model_key == config.model_key,
+                        JobEmbedding.content_hash == Job.content_hash,
+                    )
+                    .order_by(JobEmbedding.embedding.cosine_distance(vector), Job.id)
+                    .limit(config.search_candidates)
+                )
+            )
+        if mode != "vector":
+            tsquery = func.websearch_to_tsquery("german", query)
+            texts = list(
+                db.scalars(
+                    select(Job.id)
+                    .where(
+                        *where,
+                        Job.search_vector.op("@@")(tsquery),
+                    )
+                    .order_by(func.ts_rank_cd(Job.search_vector, tsquery).desc(), Job.id)
+                    .limit(config.search_candidates)
+                )
+            )
+        ranked = rrf(vectors, texts)
+        if filters.sort != "relevance" and ranked:
+            ranking = dict(ranked)
+            recent_ids = db.scalars(
+                select(Job.id)
+                .where(Job.id.in_(ranking), *where)
+                .order_by(*sort_order(filters.sort))
+            )
+            ranked = [(job_id, ranking[job_id]) for job_id in recent_ids]
+    else:
+        ids = list(
+            db.scalars(
+                select(Job.id)
+                .where(*where)
+                .order_by(*sort_order(filters.sort))
+                .limit(config.search_candidates)
+            )
+        )
+        ranked = [(i, {"score": 0, "vector_rank": None, "text_rank": None}) for i in ids]
+    start = (filters.page - 1) * 20
+    selected = ranked[start : start + 20]
+    rows = {
+        job.id: job
+        for job in db.scalars(
+            select(Job).where(Job.id.in_([i for i, _ in selected]), Job.closed_at.is_(None))
+        )
+    }
+    return {
+        "results": [
+            {**public_job(rows[job_id]), "ranking": ranks}
+            for job_id, ranks in selected
+            if job_id in rows
+        ],
+        "page": filters.page,
+        "has_more": filters.page < 10 and len(ranked) > start + 20,
+        "candidate_count": len(ranked),
+    }
+
+
+def public_job(job: Job) -> dict:
+    # Explicit allowlist: never serialize ORM objects/description_text as a response.
+    return {
+        key: getattr(job, key)
+        for key in (
+            "id",
+            "title",
+            "company_name",
+            "snippet",
+            "canonical_url",
+            "apply_url",
+            "location_text",
+            "remote_type",
+            "employment_type",
+            "offer_type",
+            "entry_level",
+            "salary_min",
+            "salary_max",
+            "salary_currency",
+            "salary_period",
+            "posted_at",
+            "first_seen_at",
+            "last_seen_at",
+            "source",
+            "is_staffing_agency",
+        )
+    }

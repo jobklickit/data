@@ -1,0 +1,55 @@
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from typing import Protocol
+
+
+@dataclass
+class Location:
+    city: str
+    postal_code: str | None = None
+    country: str = ""
+    region: str | None = None
+    lat: float | None = None
+    lon: float | None = None
+    precision: str = "unknown"
+    street_address: str | None = None
+
+
+@dataclass
+class SourceJob:
+    source_job_id: str
+    title: str
+    company_name: str
+    description: str
+    canonical_url: str
+    locations: list[Location] = field(default_factory=list)
+    apply_url: str | None = None
+    employment_hint: str = ""
+    offer_hint: str = ""
+    remote_hint: str = ""
+    posted_at: datetime | None = None
+    is_staffing_agency: bool | None = None
+    salary_min: Decimal | None = None
+    salary_max: Decimal | None = None
+    salary_currency: str | None = None
+    salary_period: str | None = None
+    valid_through: datetime | None = None
+
+
+@dataclass
+class CrawlResult:
+    jobs: list[SourceJob]
+    complete: bool
+    unchanged: bool = False
+    closed_source_ids: list[str] = field(default_factory=list)
+    closed_urls: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+class Fetcher(Protocol):
+    async def get(self, url: str, headers: dict[str, str] | None = None): ...
+
+
+class Adapter(Protocol):
+    async def crawl(self, fetcher: Fetcher, url: str, company: str) -> CrawlResult: ...

@@ -1,0 +1,10 @@
+.git
+.env
+.venv
+**/node_modules
+__pycache__
+.pytest_cache
+.ruff_cache
+dist
+Desktop – Suche (klickbar)-html/
+Desktop – Suche (klickbar)@1x.png

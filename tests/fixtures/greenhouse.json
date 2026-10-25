@@ -1,0 +1,54 @@
+{
+  "jobs": [
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/raisin/jobs/4908804101",
+      "internal_job_id": 4492228101,
+      "location": {
+        "name": "Berlin, Berlin, Germany"
+      },
+      "id": 4908804101,
+      "updated_at": "2026-10-09T09:36:25-04:00",
+      "title": "AI Platform Engineer (m/f/d)",
+      "first_published": "2026-07-01T05:21:09-04:00",
+      "content": "Raisin is the world’s leading platform for savings",
+      "offices": [
+        {
+          "id": 4031661101,
+          "name": "Germany",
+          "location": null,
+          "child_ids": [
+            4032008101,
+            4032009101,
+            4032010101,
+            4031662101
+          ],
+          "parent_id": null
+        }
+      ]
+    },
+    {
+      "absolute_url": "https://job-boards.eu.greenhouse.io/raisin/jobs/4997564101",
+      "internal_job_id": 4531832101,
+      "location": {
+        "name": "London, England, United Kingdom"
+      },
+      "id": 4997564101,
+      "updated_at": "2026-10-07T05:19:29-04:00",
+      "title": "Chief of Staff, Strategic Growth & Partnerships (UK)",
+      "first_published": "2026-10-07T05:19:16-04:00",
+      "content": "Raisin is the world’s leading platform for savings",
+      "offices": [
+        {
+          "id": 4032018101,
+          "name": "London",
+          "location": "London, England, United Kingdom",
+          "child_ids": [],
+          "parent_id": 4032011101
+        }
+      ]
+    }
+  ],
+  "meta": {
+    "total": 2
+  }
+}

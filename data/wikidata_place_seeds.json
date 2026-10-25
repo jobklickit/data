@@ -1,0 +1,235 @@
+{
+  "description": "Explicit, bounded Wikidata location coverage. Region codes are curated ISO 3166-2 state codes; do not infer arbitrary missing cities.",
+  "places": [
+    {
+      "id": "Q64",
+      "name": "Berlin",
+      "region": "DE-BE"
+    },
+    {
+      "id": "Q1055",
+      "name": "Hamburg",
+      "region": "DE-HH"
+    },
+    {
+      "id": "Q1726",
+      "name": "München",
+      "region": "DE-BY"
+    },
+    {
+      "id": "Q365",
+      "name": "Köln",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q1794",
+      "name": "Frankfurt am Main",
+      "region": "DE-HE"
+    },
+    {
+      "id": "Q1718",
+      "name": "Düsseldorf",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q1022",
+      "name": "Stuttgart",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q1731",
+      "name": "Dresden",
+      "region": "DE-SN"
+    },
+    {
+      "id": "Q2079",
+      "name": "Leipzig",
+      "region": "DE-SN"
+    },
+    {
+      "id": "Q1295",
+      "name": "Dortmund",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2066",
+      "name": "Essen",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2100",
+      "name": "Duisburg",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2103",
+      "name": "Bochum",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2107",
+      "name": "Wuppertal",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2112",
+      "name": "Bielefeld",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q586",
+      "name": "Bonn",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q24879",
+      "name": "Bremen",
+      "region": "DE-HB"
+    },
+    {
+      "id": "Q1715",
+      "name": "Hannover",
+      "region": "DE-NI"
+    },
+    {
+      "id": "Q2090",
+      "name": "Nürnberg",
+      "region": "DE-BY"
+    },
+    {
+      "id": "Q2742",
+      "name": "Münster",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q1707",
+      "name": "Kiel",
+      "region": "DE-SH"
+    },
+    {
+      "id": "Q1017",
+      "name": "Aachen",
+      "region": "DE-NW"
+    },
+    {
+      "id": "Q2119",
+      "name": "Mannheim",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q1040",
+      "name": "Karlsruhe",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q2833",
+      "name": "Freiburg im Breisgau",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q2966",
+      "name": "Heidelberg",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3012",
+      "name": "Ulm",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q715",
+      "name": "Heilbronn",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3046",
+      "name": "Pforzheim",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3085",
+      "name": "Reutlingen",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3806",
+      "name": "Tübingen",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3834",
+      "name": "Konstanz",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q4100",
+      "name": "Baden-Baden",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q4051",
+      "name": "Friedrichshafen",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q6832",
+      "name": "Ravensburg",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3951",
+      "name": "Aalen",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q3786",
+      "name": "Esslingen am Neckar",
+      "region": "DE-BW"
+    },
+    {
+      "id": "Q1720",
+      "name": "Mainz",
+      "region": "DE-RP"
+    },
+    {
+      "id": "Q1721",
+      "name": "Wiesbaden",
+      "region": "DE-HE"
+    },
+    {
+      "id": "Q1729",
+      "name": "Erfurt",
+      "region": "DE-TH"
+    },
+    {
+      "id": "Q1733",
+      "name": "Magdeburg",
+      "region": "DE-ST"
+    },
+    {
+      "id": "Q1724",
+      "name": "Saarbrücken",
+      "region": "DE-SL"
+    },
+    {
+      "id": "Q1709",
+      "name": "Schwerin",
+      "region": "DE-MV"
+    },
+    {
+      "id": "Q1711",
+      "name": "Potsdam",
+      "region": "DE-BB"
+    },
+    {
+      "id": "Q4024",
+      "name": "Frankfurt (Oder)",
+      "region": "DE-BB"
+    },
+    {
+      "id": "Q4037",
+      "name": "Schwäbisch Gmünd",
+      "region": "DE-BW"
+    }
+  ]
+}

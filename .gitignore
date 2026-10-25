@@ -1,0 +1,14 @@
+.env
+.venv/
+frontend/node_modules/
+src/jobsearch/web/dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+dist/
+.DS_Store
+data/places.tsv
+evaluation/report.json
+*.dump
+*.backup

@@ -1,0 +1,169 @@
+"""Explicit public browser payloads. Unknown nested fields are deliberately discarded."""
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from jobsearch.api.schemas import JobPublic, Ranking
+from jobsearch.search import SearchFilters
+
+
+class BookmarkPublic(BaseModel):
+    id: UUID
+    title: str
+    company_name: str
+    location_text: str
+    canonical_url: str
+    last_seen_at: datetime
+
+
+class JobView(JobPublic):
+    ranking: Ranking | None = None
+    offer_label: str
+    employment_label: str
+    remote_label: str
+    salary_label: str
+    location_label: str
+    location_names: list[str]
+    rank_label: str
+    ranking_explanation: list[str]
+    degree_label: str
+    detail_url: str
+    select_url: str
+    similar_url: str
+    bookmark_data: BookmarkPublic
+
+
+class IndexSummary(BaseModel):
+    total_jobs: int
+    open_jobs: int
+    closed_jobs: int
+    employer_names: int
+    located_jobs: int
+    valid_embeddings: int
+    missing_embeddings: int
+    stale_embeddings: int
+    pending_embeddings: int
+    enabled_boards: int
+    located_percent: float | None
+    embedding_percent: float | None
+    last_crawl_attempt: datetime | None
+    model_key: str
+    captured_at: datetime
+
+
+class FilterChip(BaseModel):
+    label: str
+    url: str
+
+
+class SortControl(BaseModel):
+    url: str
+    label: str
+    aria_sort: str
+    direction: str
+
+
+class MapPoint(BaseModel):
+    id: UUID
+    title: str
+    company_name: str
+    location_text: str
+    canonical_url: str
+    lat: float
+    lon: float
+    precision: str
+
+
+class MapOrigin(BaseModel):
+    lat: float
+    lon: float
+
+
+class MapArea(MapOrigin):
+    radius_km: int
+    label: str
+    excluded: bool
+
+
+class SearchView(BaseModel):
+    filters: SearchFilters
+    results: list[JobView]
+    selected_job: JobView | None
+    index_summary: IndexSummary | None
+    active_filters: list[FilterChip]
+    table_sort: dict[str, SortControl]
+    next_url: str
+    previous_url: str
+    reset_url: str
+    page: int
+    has_more: bool
+    candidate_count: int
+    result_count: int
+    map_points: list[MapPoint]
+    map_areas: list[MapArea]
+    map_origin: MapOrigin | None
+    error: str | None
+
+
+class JobDetailView(BaseModel):
+    job: JobView
+    back_url: str
+
+
+class BoardStats(BaseModel):
+    id: int
+    name: str
+    source: str
+    enabled: bool
+    last_crawl_status: str | None
+    status_label: str
+    last_crawled_at: datetime | None
+    active_source_entries: int
+    open_jobs_from_board: int
+    last_run_seen: int | None
+    last_run_complete: bool | None
+    last_run_status: str | None
+    last_run_started_at: datetime | None = None
+    last_run_finished_at: datetime | None
+    error_code: str | None
+
+
+class StatsView(BaseModel):
+    summary: IndexSummary
+    boards_total: int
+    boards_enabled: int
+    boards_disabled: int
+    board_status_totals: dict[str, int]
+    enabled_board_status_totals: dict[str, int]
+    boards: list[BoardStats]
+    counting_note: str = ""
+
+
+class AttributeDefinition(BaseModel):
+    code: str
+    group: str
+    label: str
+
+
+class InfoPage(BaseModel):
+    title: str
+    content: str
+
+
+class Option(BaseModel):
+    value: str
+    label: str
+
+
+class WebConfig(BaseModel):
+    defaults: SearchFilters
+    region_labels: dict[str, str]
+    sort_options: list[Option]
+    attribute_groups: dict[str, list[AttributeDefinition]]
+    attribute_group_labels: dict[str, str]
+    info_pages: dict[str, InfoPage]
+    offer_types: list[Option] = Field(default_factory=list)
+    employment_types: list[Option] = Field(default_factory=list)
+    remote_modes: list[Option] = Field(default_factory=list)

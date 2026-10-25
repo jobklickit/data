@@ -1,0 +1,86 @@
+import hashlib
+from decimal import Decimal
+from functools import lru_cache
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    public_base_url: str = "https://data.jobklick.it"
+    frontend_dev_url: str = ""
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    database_url: str = "postgresql://jobsearch:local-development-only@localhost:5432/jobsearch"
+    crawler_contact_url: str = ""
+    crawl_interval_seconds: float = Field(2, ge=1)
+    crawl_global_concurrency: int = Field(2, ge=1, le=8)
+    crawl_max_bytes: int = Field(8_388_608, ge=1024)
+    generic_max_pages: int = Field(50, ge=1, le=500)
+    generic_max_depth: int = Field(2, ge=0, le=5)
+    successfactors_max_pages: int = Field(100, ge=1, le=500)
+    ba_enabled: bool = False
+    ba_access_confirmed: bool = False
+    ba_page_limit: int = Field(5, ge=1, le=1000)
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_revision: str = "97e13e802c05f5dbe5a86832df6d6f68b252e885"
+    embedding_dimensions: int = Field(384, ge=1, le=2000)
+    embedding_batch_size: int = Field(16, ge=1, le=128)
+    embedding_threads: int = Field(2, ge=1, le=16)
+    embedding_query_prefix: str = "query: "
+    embedding_passage_prefix: str = "passage: "
+    near_duplicate_similarity: float = Field(0.985, ge=0.9, le=1)
+    query_cache_size: int = Field(512, ge=0, le=10000)
+    rrf_vector_weight: float = Field(1, ge=0)
+    rrf_text_weight: float = Field(1, ge=0)
+    rrf_k: int = Field(60, ge=1)
+    search_candidates: int = Field(200, ge=10, le=2000)
+    api_requests_per_minute: int = Field(30, ge=1)
+    web_requests_per_minute: int = Field(20, ge=1)
+    rate_limit_secret: str = "replace-before-public-use"
+    extraction_enabled: bool = False
+    extraction_backend: Literal["chat", "decisions"] = "chat"
+    extraction_decision_threshold: float = Field(0.9, ge=0, le=1)
+    extraction_base_url: str = ""
+    extraction_model: str = ""
+    extraction_api_key: SecretStr = SecretStr("")
+    extraction_max_jobs: int = Field(10, ge=1, le=1000)
+    extraction_timeout_seconds: int = Field(60, ge=1, le=120)
+    extraction_budget_usd: Decimal = Field(Decimal("0.25"), ge=0)
+    extraction_input_usd_per_million: Decimal = Field(Decimal("0.50"), ge=0)
+    extraction_output_usd_per_million: Decimal = Field(Decimal("2.00"), ge=0)
+
+    @field_validator("public_base_url")
+    @classmethod
+    def public_origin(cls, value: str) -> str:
+        value = value.rstrip("/")
+        parsed = urlsplit(value)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not parsed.hostname
+            or parsed.scheme not in ({"https", "http"} if local else {"https"})
+            or parsed.username
+            or parsed.password
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+            or any(char in value for char in '<>"\\')
+            or any(char.isspace() or ord(char) < 32 for char in value)
+        ):
+            raise ValueError("PUBLIC_BASE_URL must be an HTTPS origin (HTTP only on localhost)")
+        # Force malformed ports to fail configuration, rather than failing discovery later.
+        _ = parsed.port
+        return value
+
+    @property
+    def model_key(self) -> str:
+        preprocessing = hashlib.sha256(
+            f"v1:512:{self.embedding_query_prefix}:{self.embedding_passage_prefix}".encode()
+        ).hexdigest()[:12]
+        return f"{self.embedding_model}@{self.embedding_revision}:{preprocessing}"
+
+
+@lru_cache
+def settings() -> Settings:
+    return Settings()

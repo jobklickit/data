@@ -1,0 +1,85 @@
+version: 1
+# Fill this with the fingerprint from an initial unjudged run before adding judgments.
+corpus_fingerprint: null
+queries:
+  - id: it_hands_on
+    query: "Etwas mit Computern, aber praktisch und ohne Studium"
+    expected_offer_types: [ausbildung, job]
+    rationale: "Fachinformatik/Systemintegration und IT-Service; akademische Forschung ist unpassend."
+  - id: help_people
+    query: "Nach der Schule Menschen helfen und einen Beruf lernen"
+    expected_offer_types: [ausbildung]
+    rationale: "Pflege, Betreuung und andere soziale Ausbildungsberufe."
+  - id: electrical
+    query: "Ich repariere gern Geräte und will Elektrik lernen"
+    expected_offer_types: [ausbildung]
+    rationale: "Elektronik, Mechatronik und technische Ausbildungsplätze."
+  - id: outdoors
+    query: "Draußen arbeiten, anpacken und etwas bauen"
+    expected_offer_types: [ausbildung, job]
+    rationale: "Bau, Gartenbau und praktische Einstiegsarbeit statt reiner Büroarbeit."
+  - id: office
+    query: "Ich organisiere gerne und suche einen Einstieg im Büro"
+    expected_offer_types: [ausbildung, job]
+    rationale: "Büromanagement, Verwaltung und Assistenz mit Einstiegsmöglichkeit."
+  - id: logistics
+    query: "Waren bewegen und im Lager lernen, ohne Berufserfahrung"
+    expected_offer_types: [ausbildung, job]
+    rationale: "Lagerlogistik und Lager-Einstiegsstellen ohne Leitungserfahrung."
+  - id: wood
+    query: "Mit Holz arbeiten und Möbel bauen lernen"
+    expected_offer_types: [ausbildung]
+    rationale: "Tischlerei, Schreinerei und verwandte handwerkliche Ausbildung."
+  - id: cooking
+    query: "Kochen lernen und in einer Küche mitarbeiten"
+    expected_offer_types: [ausbildung, praktikum, job]
+    rationale: "Koch-Ausbildung, Küchenpraxis und passende Einstiegsarbeit."
+  - id: dual_it
+    query: "Informatik studieren und gleichzeitig im Betrieb arbeiten"
+    expected_offer_types: [dual]
+    rationale: "Duale Informatikstudiengänge statt regulärer Software-Seniorstellen."
+  - id: dual_business
+    query: "Ein Studium mit Gehalt und Praxis in Betriebswirtschaft"
+    expected_offer_types: [dual]
+    rationale: "Duale betriebswirtschaftliche Studiengänge."
+  - id: school_internship
+    query: "Für die Schule zwei Wochen einen technischen Beruf ausprobieren"
+    expected_offer_types: [praktikum]
+    rationale: "Schülerpraktika; ein sechsmonatiges Pflichtpraktikum im Studium ist unpassend."
+  - id: marketing_internship
+    query: "Praktische Erfahrung mit Social Media und Werbung sammeln"
+    expected_offer_types: [praktikum, werkstudent]
+    rationale: "Marketing- und Kommunikationspraxis ohne verlangte Leitungserfahrung."
+  - id: student_data
+    query: "Neben dem Studium mit Python und Daten arbeiten"
+    expected_offer_types: [werkstudent]
+    rationale: "Werkstudierendenstellen mit Datenanalyse oder Programmierung."
+  - id: student_office
+    query: "Studentischer Nebenjob mit Organisation und Kundenkontakt"
+    expected_offer_types: [werkstudent, job]
+    rationale: "Studienbegleitende Assistenz, Service und organisatorische Aufgaben."
+  - id: trainee
+    query: "Nach dem Abschluss verschiedene Abteilungen kennenlernen"
+    expected_offer_types: [trainee]
+    rationale: "Rotierende Traineeprogramme; allgemeine Seniorstellen sind unpassend."
+  - id: junior_web
+    query: "Erster Job in Webentwicklung, ich habe noch wenig Berufserfahrung"
+    expected_offer_types: [job, trainee]
+    rationale: "Junior-/Einstiegsentwicklung statt mehrjähriger Senioranforderungen."
+  - id: career_change
+    query: "Quereinstieg in IT-Support, kein Informatikstudium"
+    expected_offer_types: [job, ausbildung]
+    rationale: "IT-Support mit belegtem Quereinstieg; akademische Pflichtanforderungen prüfen."
+  - id: production
+    query: "Ohne Erfahrung in einer Produktion anfangen und eingearbeitet werden"
+    expected_offer_types: [job, ausbildung]
+    rationale: "Produktionseinstieg mit Einarbeitung statt Produktionsleitung."
+  - id: part_time_care
+    query: "Berufseinstieg im sozialen Bereich in Teilzeit"
+    expected_offer_types: [job, ausbildung]
+    filters: {employment_type: part_time}
+    rationale: "Teilzeit ist eine harte Filterbedingung; fachliche Relevanz separat beurteilen."
+  - id: english_internship
+    query: "Internship in software engineering where I can work in English"
+    expected_offer_types: [praktikum]
+    rationale: "Englische Softwarepraktika; Anzeigensprache beweist keine Arbeitssprachenanforderung."

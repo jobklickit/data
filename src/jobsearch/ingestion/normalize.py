@@ -1,0 +1,150 @@
+import hashlib
+import json
+import re
+import unicodedata
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+
+from jobsearch.ingestion.privacy import clean_text
+from jobsearch.sources.base import Location, SourceJob
+from jobsearch.sources.urls import safe_url
+
+OFFER_PATTERNS = [
+    ("dual", r"dual(?:es|en|er)?\s+(?:studium|studien|student)|dual study"),
+    ("ausbildung", r"ausbildung|auszubild|azubi|apprentice"),
+    ("werkstudent", r"werkstudent|working student"),
+    ("praktikum", r"praktik|\bintern(?:ship)?\b"),
+    ("trainee", r"trainee"),
+]
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def normalized_key(value: str) -> str:
+    value = unicodedata.normalize("NFKC", value).casefold()
+    value = re.sub(r"\(?\b[mwdf](?:\s*[/|]\s*[mwdf]){1,3}\)?", "", value)
+    return " ".join(re.sub(r"[^\w]+", " ", value).split())
+
+
+@dataclass
+class NormalizedJob:
+    fields: dict
+    locations: list[Location]
+    valid_through: datetime | None = None
+
+    def snapshot(self) -> dict:
+        fields = dict(self.fields)
+        if fields["posted_at"]:
+            fields["posted_at"] = fields["posted_at"].isoformat()
+        for name in ("salary_min", "salary_max"):
+            if fields[name] is not None:
+                fields[name] = str(fields[name])
+        return {
+            "fields": fields,
+            "locations": [asdict(loc) for loc in self.locations],
+            "valid_through": self.valid_through.isoformat() if self.valid_through else None,
+        }
+
+
+def salary_amount(value: Decimal | None) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError("Invalid salary amount") from None
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Invalid salary amount")
+    return amount
+
+
+def normalize(job: SourceJob, source: str, locations: list[Location]) -> NormalizedJob:
+    title = clean_text(job.title, remove_contact_sections=False)
+    company = clean_text(job.company_name, remove_contact_sections=False)
+    description = clean_text(job.description)
+    if not title or not company:
+        raise ValueError("Missing sanitized title/company")
+    canonical = safe_url(job.canonical_url)
+    offer_type, evidence = "job", "default:job"
+    for candidate, pattern in OFFER_PATTERNS:
+        if re.search(pattern, title, re.I):
+            offer_type, evidence = candidate, "title:" + candidate
+            break
+    else:
+        for candidate, pattern in OFFER_PATTERNS:
+            if re.search(pattern, job.offer_hint, re.I):
+                offer_type, evidence = candidate, "source:" + candidate
+                break
+    entry = offer_type != "job" or bool(
+        re.search(
+            r"\bjunior\b|berufseinsteig|berufsanfänger|ohne berufserfahrung|entry.level",
+            title,
+            re.I,
+        )
+    )
+    # Unknown is distinct from remote: only explicit hints/title are classified.
+    remote_text = title + " " + job.remote_hint
+    remote = (
+        "hybrid"
+        if re.search(r"hybrid", remote_text, re.I)
+        else (
+            "remote"
+            if re.search(r"remote|homeoffice|home.office", remote_text, re.I)
+            else "unknown"
+        )
+    )
+    employment = []
+    for kind, pattern in [
+        ("full_time", r"full.time|vollzeit"),
+        ("part_time", r"part.time|teilzeit"),
+    ]:
+        if re.search(pattern, title + " " + job.employment_hint, re.I):
+            employment.append(kind)
+    location_text = "; ".join(dict.fromkeys(loc.city for loc in locations))
+    minimum, maximum = salary_amount(job.salary_min), salary_amount(job.salary_max)
+    if minimum is not None and maximum is not None and minimum > maximum:
+        raise ValueError("Minimum salary exceeds maximum")
+    fields = dict(
+        source=source,
+        source_job_id=job.source_job_id,
+        company_name=company,
+        title=title,
+        description_text=description,
+        snippet=" ".join(description.split())[:280],
+        canonical_url=canonical,
+        apply_url=safe_url(job.apply_url) if job.apply_url else None,
+        location_text=location_text,
+        remote_type=remote,
+        employment_type=employment,
+        offer_type=offer_type,
+        entry_level=entry,
+        classification_evidence=evidence,
+        salary_min=minimum,
+        salary_max=maximum,
+        salary_currency=job.salary_currency,
+        salary_period=job.salary_period,
+        posted_at=job.posted_at.replace(tzinfo=UTC)
+        if job.posted_at and not job.posted_at.tzinfo
+        else job.posted_at,
+        is_staffing_agency=job.is_staffing_agency,
+    )
+    fields["exact_hash"] = digest(
+        "|".join(normalized_key(x) for x in (title, company, location_text))
+    )
+    # Include metadata so changed filters/canonical destinations also invalidate the snapshot.
+    fields["content_hash"] = digest(
+        json.dumps(
+            {
+                **fields,
+                "locations": [asdict(loc) for loc in locations],
+                "valid_through": job.valid_through,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+    )
+    return NormalizedJob(fields, locations, job.valid_through)

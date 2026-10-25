@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { Window } from 'happy-dom';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { cloneFilters, defaultFilters, parseFilters, searchURL } from '../src/lib/filters.ts';
+
+// Compile and mount the real application. Happy DOM exercises events/state/history,
+// not browser layout, native permission dialogs, CSS geometry or accessibility trees.
+const root = fileURLToPath(new URL('..', import.meta.url));
+const stamp = '2026-10-24T08:00:00Z';
+const ids = [1, 2].map(n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`);
+const summary = { open_jobs: 2, employer_names: 1, enabled_boards: 1 };
+const option = (value, label) => ({ value, label });
+const config = {
+  defaults: cloneFilters(defaultFilters), region_labels: { 'DE-BW': 'Baden-Württemberg' },
+  sort_options: [option('relevance', 'Beste Passung')],
+  offer_types: [option('ausbildung', 'Ausbildung'), option('praktikum', 'Praktikum')],
+  employment_types: [option('full_time', 'Vollzeit'), option('part_time', 'Teilzeit')],
+  remote_modes: [option('remote', 'Remote'), option('hybrid', 'Hybrid')],
+  attribute_groups: {}, attribute_group_labels: {}, info_pages: {},
+};
+function job(id, filters) {
+  const title = id === ids[0] ? 'Ausbildung Netzwerke' : 'Praktikum Computer';
+  const bookmark = { id, title, company_name: 'Beispiel GmbH', location_text: 'Stuttgart', canonical_url: `https://jobs.example.org/${id}`, last_seen_at: stamp };
+  return { ...bookmark, snippet: 'Computer reparieren und Netzwerke betreuen.', source: 'personio',
+    offer_type: 'ausbildung', offer_label: 'Ausbildung', employment_label: 'Vollzeit',
+    remote_label: 'Vor Ort', salary_label: 'k. A.', degree_label: 'Keine Angabe',
+    location_label: 'Stuttgart', location_names: ['Stuttgart'], rank_label: '—', ranking_explanation: [],
+    detail_url: `/jobs/${id}${searchURL(filters).slice(1)}`, select_url: searchURL(filters, { selected: id }),
+    similar_url: '', bookmark_data: bookmark,
+  };
+}
+function searchView(url) {
+  const filters = parseFilters(url.search), results = ids.map(id => job(id, filters));
+  return { filters, results, selected_job: results.find(item => item.id === url.searchParams.get('selected')) || results[0],
+    index_summary: summary, active_filters: [], result_count: 2, page: filters.page,
+    has_more: false, candidate_count: 2, next_url: searchURL(filters, { page: filters.page + 1 }),
+    previous_url: searchURL(filters, { page: Math.max(1, filters.page - 1) }), reset_url: '/',
+    table_sort: Object.fromEntries(['rank', 'title', 'company', 'location', 'remote', 'salary'].map(key => [key, { url: '/', label: key, aria_sort: 'none', direction: 'asc' }])),
+    map_points: [], map_areas: [], map_origin: null, error: null,
+  };
+}
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('mounted Svelte application preserves search, drafts, navigation and bookmarks', async t => {
+  const temporary = await mkdtemp(path.join(os.tmpdir(), 'jobsearch-app-test-'));
+  const entry = path.join(temporary, 'entry.js');
+  await writeFile(entry, `import App from ${JSON.stringify(path.join(root, 'src/App.svelte'))};\nexport { mount, unmount, tick } from ${JSON.stringify(path.join(root, 'node_modules/svelte/src/index-client.js'))};\nexport { App };`);
+  await build({ configFile: false, root, logLevel: 'silent', plugins: [svelte()],
+    resolve: { conditions: ['browser'] }, build: { outDir: path.join(temporary, 'bundle'), emptyOutDir: true,
+      minify: false, lib: { entry, formats: ['es'], fileName: () => 'app.mjs' } } });
+  const window = new Window({ url: 'http://localhost/' });
+  const prior = new Map();
+  const expose = (key, value) => { if (!prior.has(key)) prior.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { value, configurable: true, writable: true }); };
+  for (const key of ['window', 'document', 'navigator', 'Element', 'Node', 'Text', 'Comment', 'Document', 'DocumentFragment', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'HTMLAnchorElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'MutationObserver', 'DOMException']) expose(key, key === 'window' ? window : window[key]);
+  for (const key of Object.getOwnPropertyNames(window)) if (/^(?:HTML|SVG).*Element$/.test(key)) expose(key, window[key]);
+  expose('getComputedStyle', window.getComputedStyle.bind(window));
+  expose('innerHeight', 900);
+  expose('requestAnimationFrame', callback => setTimeout(() => callback(performance.now()), 0));
+  expose('cancelAnimationFrame', clearTimeout);
+  const Observer = class { observe() {} unobserve() {} disconnect() {} };
+  expose('ResizeObserver', Observer); window.ResizeObserver = Observer;
+  let smallScreen = false;
+  window.matchMedia = query => ({ media: query, matches: smallScreen, addEventListener() {}, removeEventListener() {} });
+  Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  const runtime = await import(pathToFileURL(path.join(temporary, 'bundle/app.mjs')).href);
+  let mounted;
+  let requests = [];
+  let responder;
+  let locationSuccess;
+  Object.defineProperty(window.navigator, 'geolocation', { value: { getCurrentPosition(success) { locationSuccess = success; } }, configurable: true });
+  async function waitFor(condition, message) {
+    for (let attempt = 0; attempt < 120; attempt++) { await runtime.tick(); if (condition()) return; await delay(5); }
+    assert.fail(message || 'Application did not reach the expected state');
+  }
+  const find = selector => { const node = window.document.querySelector(selector); assert.ok(node, `Missing ${selector}`); return node; };
+  const button = text => { const node = [...window.document.querySelectorAll('button')].find(node => node.textContent.includes(text)); assert.ok(node, `Missing button ${text}`); return node; };
+  const input = (selector, value) => { const node = find(selector); node.value = value; node.dispatchEvent(new window.Event('input', { bubbles: true })); };
+  const check = selector => { const node = find(selector); node.checked = true; node.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  async function setup(url = '/', { small = false, searchError = null } = {}) {
+    await cleanup(); smallScreen = small;
+    requests = []; locationSuccess = undefined;
+    window.history.replaceState(null, '', url); window.localStorage.clear(); window.document.body.innerHTML = '<div id="app"></div>';
+    responder = parsed => {
+      if (parsed.pathname === '/web/config') return config;
+      if (parsed.pathname === '/web/search') return searchError || searchView(parsed);
+      if (parsed.pathname.startsWith('/web/jobs/')) return { status: 404, body: { detail: 'Stelle nicht gefunden' } };
+      throw Error(`Unexpected request ${parsed}`);
+    };
+    expose('fetch', async (url, init = {}) => {
+      const parsed = new URL(url, window.location.href); requests.push({ url: parsed, init });
+      const value = await responder(parsed, init);
+      return new Response(JSON.stringify(value?.status ? value.body : value), { status: value?.status || 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    mounted = runtime.mount(runtime.App, { target: find('#app') });
+    await waitFor(() => searchError ? window.document.querySelector('.route-error') : window.document.querySelectorAll('.job-row').length === 2);
+  }
+  async function cleanup() { if (mounted) { await runtime.unmount(mounted); mounted = undefined; } }
+  t.after(async () => { await cleanup(); await window.happyDOM.close(); for (const [key, descriptor] of prior) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } await rm(temporary, { recursive: true, force: true }); });
+
+  await t.test('loads only public JSON without an API key or tracking requests', async () => {
+    await setup();
+    assert.deepEqual(requests.map(item => item.url.pathname), ['/web/config', '/web/search']);
+    for (const request of requests) assert.deepEqual(request.init.headers, { Accept: 'application/json' });
+    assert.equal(find('.preview-heading h3').textContent, 'Ausbildung Netzwerke');
+    assert.equal(window.document.querySelectorAll('img[src*="tile.openstreetmap.org"]').length, 0);
+    await cleanup();
+  });
+
+  await t.test('applies multiple offers/hours and BW OR remote with literal text rules', async () => {
+    await setup();
+    for (const value of ['ausbildung', 'praktikum']) check(`input[name="offer_types"][value="${value}"]`);
+    for (const value of ['full_time', 'part_time']) check(`input[name="employment_types"][value="${value}"]`);
+    const region = [...window.document.querySelectorAll('.region-options label')].find(node => node.textContent.includes('Baden-Württemberg'));
+    region.querySelector('input').checked = true; region.querySelector('input').dispatchEvent(new window.Event('change', { bubbles: true }));
+    const remote = [...window.document.querySelectorAll('label')].find(node => node.textContent.includes('Auch Remote-Jobs'));
+    remote.querySelector('input').checked = true; remote.querySelector('input').dispatchEvent(new window.Event('change', { bubbles: true }));
+    const groups = window.document.querySelectorAll('.text-rule-group');
+    groups[0].querySelector('button.repeat-add').click(); groups[1].querySelector('button.repeat-add').click();
+    await runtime.tick(); input('#required_text-0', 'C++ & Netzwerke'); input('#excluded_text-0', 'keine Rufbereitschaft');
+    button('Filter anwenden').click();
+    await waitFor(() => requests.filter(item => item.url.pathname === '/web/search').length === 2);
+    const params = requests.at(-1).url.searchParams;
+    assert.deepEqual(params.getAll('offer_types'), ['ausbildung', 'praktikum']);
+    assert.deepEqual(params.getAll('employment_types'), ['full_time', 'part_time']);
+    assert.deepEqual(params.getAll('regions'), ['DE-BW']);
+    assert.equal(params.get('include_remote_anywhere'), 'true');
+    assert.deepEqual(params.getAll('required_text'), ['C++ & Netzwerke']);
+    assert.deepEqual(params.getAll('excluded_text'), ['keine Rufbereitschaft']);
+    assert.equal(window.location.search, '?' + params);
+    await cleanup();
+  });
+
+  await t.test('fullscreen GPS changes the draft while retaining results until Apply', async () => {
+    await setup();
+    button('Filter vergrößern').click(); await runtime.tick();
+    input('#q', 'Computer praktisch');
+    button('Standort nutzen').click();
+    assert.equal(typeof locationSuccess, 'function');
+    locationSuccess({ coords: { latitude: 48.4761234, longitude: 8.9345678, accuracy: 17 } });
+    await runtime.tick();
+    assert.equal(requests.filter(item => item.url.pathname === '/web/search').length, 1);
+    assert.equal(find('#q').value, 'Computer praktisch');
+    assert.equal(find('#location').value, '48.476123, 8.934568');
+    assert.equal(window.document.querySelectorAll('.job-row').length, 2);
+    assert.equal(find('#filter-controls').open, true);
+    button('Anwenden').click();
+    await waitFor(() => requests.filter(item => item.url.pathname === '/web/search').length === 2);
+    assert.equal(requests.at(-1).url.searchParams.get('q'), 'Computer praktisch');
+    assert.equal(requests.at(-1).url.searchParams.get('latitude'), '48.476123');
+    assert.equal(requests.at(-1).url.searchParams.get('longitude'), '8.934568');
+    await cleanup();
+  });
+
+  await t.test('Merken updates storage and Gemerkt opens a client-only list', async () => {
+    await setup();
+    find('.bookmark-cell .bookmark-toggle').click(); await runtime.tick();
+    assert.equal(find('.bookmark-cell .bookmark-toggle').getAttribute('aria-pressed'), 'true');
+    const saved = JSON.parse(window.localStorage.getItem('jobsearch.bookmarks.v1'));
+    assert.equal(saved.length, 1); assert.equal(saved[0].id, ids[0]); assert.equal(Object.keys(saved[0]).length, 6);
+    find('.window-menu a[href="/merkliste"]').click();
+    await waitFor(() => window.document.querySelector('.bookmark-card'));
+    assert.equal(window.location.pathname, '/merkliste');
+    assert.equal(find('.bookmark-card h2').textContent, 'Ausbildung Netzwerke');
+    assert.equal(requests.length, 2, 'local bookmark navigation sends no metadata to the server');
+    find('.bookmark-remove').click(); await runtime.tick();
+    assert.equal(JSON.parse(window.localStorage.getItem('jobsearch.bookmarks.v1')).length, 0);
+    assert.ok(window.document.querySelector('.bookmarks-empty'));
+    await cleanup();
+  });
+
+  await t.test('selection/history keep drafts and stale responses cannot replace newer results', async () => {
+    await setup();
+    const pending = [];
+    responder = parsed => new Promise(resolve => pending.push({ parsed, resolve }));
+    input('#q', 'Noch nicht angewendeter Entwurf');
+    const anchors = window.document.querySelectorAll('.job-row th a');
+    anchors[1].click(); await waitFor(() => pending.length === 1);
+    anchors[0].click(); await waitFor(() => pending.length === 2);
+    assert.equal(window.location.search.includes(ids[0]), true);
+    pending[1].resolve(searchView(pending[1].parsed)); await waitFor(() => find('.job-row.selected').id === `job-${ids[0]}` && find('main').getAttribute('aria-busy') === 'false');
+    pending[0].resolve(searchView(pending[0].parsed)); await delay(15); await runtime.tick();
+    assert.equal(find('.job-row.selected').id, `job-${ids[0]}`);
+    assert.equal(find('#q').value, 'Noch nicht angewendeter Entwurf');
+    window.history.replaceState(null, '', '/?q=Aus+dem+Verlauf'); window.dispatchEvent(new window.PopStateEvent('popstate'));
+    await waitFor(() => pending.length === 3);
+    pending[2].resolve(searchView(pending[2].parsed)); await waitFor(() => find('#q').value === 'Aus dem Verlauf');
+    assert.equal(pending[2].parsed.searchParams.get('q'), 'Aus dem Verlauf');
+    await cleanup();
+  });
+
+  await t.test('malformed URL coordinates stay editable and reach authoritative German validation', async () => {
+    await setup('/?latitude=nope&longitude=9', { searchError: { status: 422, body: { detail: ['Breitengrad: Bitte eine gültige Zahl eingeben.'] } } });
+    assert.ok(find('#app .classic-window').isConnected);
+    assert.ok(find('#filter-controls').isConnected);
+    assert.match(find('.route-error').textContent, /Breitengrad: Bitte eine gültige Zahl eingeben/);
+    const request = requests.find(item => item.url.pathname === '/web/search');
+    assert.equal(request.url.searchParams.get('latitude'), 'nope');
+    assert.equal(request.url.searchParams.get('longitude'), '9');
+    assert.equal(window.location.search, '?latitude=nope&longitude=9');
+    assert.equal(find('#location').value, '');
+    await cleanup();
+  });
+
+  await t.test('closed detail jobs display a recoverable public error instead of stale preview', async () => {
+    await setup('/', { small: true });
+    const detail = find('.job-row th a');
+    assert.equal(new URL(detail.href).pathname, `/jobs/${ids[0]}`);
+    detail.click();
+    await waitFor(() => window.document.querySelector('.route-error'));
+    assert.equal(window.location.pathname, `/jobs/${ids[0]}`);
+    assert.match(find('.route-error').textContent, /Stelle nicht gefunden/);
+    assert.equal(window.document.querySelector('.preview-body'), null);
+    assert.equal(window.document.querySelector('.job-detail'), null);
+    assert.ok(button('Erneut versuchen'));
+    await cleanup();
+  });
+});

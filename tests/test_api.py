@@ -1,0 +1,608 @@
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
+
+import pytest
+from fastapi import HTTPException
+from fastapi.responses import HTMLResponse
+from fastapi.testclient import TestClient
+
+from jobsearch.api import app as app_module
+from jobsearch.api import auth
+from jobsearch.db.models import Job
+from jobsearch.embeddings import InferenceBusy
+from jobsearch.search import UnknownLocation
+
+JOB_ID = UUID("00000000-0000-0000-0000-000000000001")
+STAMP = datetime(2026, 10, 24, 8, tzinfo=UTC)
+
+
+def test_static_cache_headers_survive_conditional_requests_and_errors_do_not_cache(
+    web, monkeypatch
+):
+    monkeypatch.setattr(app_module.frontend, "dev_origin", lambda: "")
+    response = web.client.get("/static/style.css")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "public, max-age=300, must-revalidate"
+    conditional = web.client.get(
+        "/static/style.css", headers={"If-None-Match": response.headers["ETag"]}
+    )
+    assert conditional.status_code == 304
+    assert conditional.headers["Cache-Control"] == response.headers["Cache-Control"]
+    assert web.client.get("/static/missing.css").headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", ["/", "/web/search", "/web/stats", "/web/config", "/health"])
+def test_proxy_facing_dynamic_responses_remain_uncacheable(web, path):
+    response = web.client.get(path)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_markdown_search_returns_live_public_results_and_same_encoder(web):
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [public_hit(description_text="PRIVATE_DESCRIPTION", embedding=[1, 2])],
+        "page": 1,
+        "has_more": False,
+        "candidate_count": 1,
+    }
+    response = web.client.get(
+        "/?q=Computer&regions=DE-BW&include_remote_anywhere=true",
+        headers={"Accept": "text/markdown"},
+    )
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].startswith("text/markdown")
+    assert response.headers["Vary"] == "Accept"
+    assert "Ausbildung Fachinformatik" in response.text
+    assert "https://example.org/jobs/1" in response.text
+    assert "PRIVATE_DESCRIPTION" not in response.text
+    assert "embedding" not in response.text
+    _, encoder, filters = web.retrieval.call_args.args
+    assert encoder is web.encoder
+    assert filters.regions == ["DE-BW"] and filters.include_remote_anywhere
+
+
+def test_markdown_validation_is_useful_without_javascript(web):
+    response = web.client.get("/?latitude=nope&longitude=9", headers={"Accept": "text/markdown"})
+    assert response.status_code == 422
+    assert response.headers["Content-Type"].startswith("text/markdown")
+    assert "Breitengrad" in response.text
+    web.retrieval.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/", "/statistik", "/docs", "/info/ueber"])
+def test_html_and_markdown_discovery_headers_are_explicit_and_not_request_host_controlled(
+    web, path
+):
+    response = web.client.get(path, headers={"Host": "attacker.example"})
+    assert response.status_code == 200
+    assert response.headers["Vary"] == "Accept"
+    assert 'rel="api-catalog"' in response.headers["Link"]
+    assert "attacker.example" not in response.headers["Link"]
+    assert "ai-train=no" in response.headers["Content-Signal"]
+
+
+def test_statistics_and_documentation_markdown_do_not_require_a_browser(web):
+    stats = web.client.get("/statistik", headers={"Accept": "text/markdown"})
+    assert stats.status_code == 200 and "198" in stats.text
+    assert "INTERNAL_STATS_SECRET" not in stats.text
+    docs = web.client.get("/docs", headers={"Accept": "text/markdown"})
+    assert docs.status_code == 200 and "/mcp" in docs.text and "X-API-Key" in docs.text
+
+
+def public_hit(**overrides):
+    return {
+        "id": JOB_ID,
+        "title": "Ausbildung Fachinformatik",
+        "company_name": "Beispiel GmbH",
+        "snippet": "Netzwerke kennenlernen und Computer einrichten.",
+        "canonical_url": "https://example.org/jobs/1",
+        "apply_url": None,
+        "location_text": "Stuttgart",
+        "remote_type": "unknown",
+        "employment_type": [],
+        "offer_type": "ausbildung",
+        "entry_level": True,
+        "salary_min": None,
+        "salary_max": None,
+        "salary_currency": None,
+        "salary_period": None,
+        "posted_at": None,
+        "first_seen_at": STAMP,
+        "last_seen_at": STAMP,
+        "source": "personio",
+        "is_staffing_agency": None,
+        "ranking": {"score": 0.01, "vector_rank": 1, "text_rank": None},
+        **overrides,
+    }
+
+
+def statistics_payload():
+    return {
+        "summary": {
+            "total_jobs": 202,
+            "open_jobs": 198,
+            "closed_jobs": 4,
+            "employer_names": 17,
+            "located_jobs": 180,
+            "valid_embeddings": 190,
+            "missing_embeddings": 6,
+            "stale_embeddings": 2,
+            "pending_embeddings": 8,
+            "located_percent": 180 / 198 * 100,
+            "embedding_percent": 190 / 198 * 100,
+            "enabled_boards": 20,
+            "last_crawl_attempt": STAMP.isoformat(),
+            "model_key": "test-local-encoder",
+            "captured_at": STAMP.isoformat(),
+        },
+        "boards_total": 20,
+        "boards_enabled": 20,
+        "boards_disabled": 0,
+        "board_status_totals": {"success": 20},
+        "enabled_board_status_totals": {"success": 20},
+        "boards": [
+            {
+                "id": 1,
+                "name": "Beispiel GmbH",
+                "source": "personio",
+                "enabled": True,
+                "last_crawl_status": "partial",
+                "status_label": "Teilweise eingelesen",
+                "last_crawled_at": STAMP.isoformat(),
+                "last_run_finished_at": STAMP.isoformat(),
+                "error_code": None,
+                "active_source_entries": 37,
+                "open_jobs_from_board": 35,
+                "last_run_seen": 12,
+                "last_run_complete": False,
+                "last_run_status": "partial",
+                "description_text": "INTERNAL_STATS_SECRET",
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def web(monkeypatch):
+    db = MagicMock()
+    db.scalar.return_value = SimpleNamespace(id=JOB_ID, requests_per_minute=30)
+    db.execute.return_value = []
+    db.scalars.return_value = []
+
+    @contextmanager
+    def local_session():
+        yield db
+
+    encoder = MagicMock()
+    monkeypatch.setattr(app_module, "Encoder", lambda: encoder)
+    monkeypatch.setattr(app_module, "session", local_session)
+    monkeypatch.setattr(auth, "session", local_session)
+    monkeypatch.setattr(auth, "rate_limit", lambda db, identity, limit: None)
+    monkeypatch.setattr(app_module, "check_ip_budget", lambda request: None)
+    statistics = MagicMock(return_value=statistics_payload())
+    summary = MagicMock(return_value=statistics_payload()["summary"])
+    monkeypatch.setattr(app_module, "database_stats", statistics)
+    monkeypatch.setattr(app_module, "index_summary", summary)
+    areas = MagicMock(return_value=[])
+    monkeypatch.setattr(app_module, "search_areas", areas)
+
+    def retrieve(db, encoder, filters):
+        return {"results": [], "page": filters.page, "has_more": False, "candidate_count": 0}
+
+    retrieval = MagicMock(side_effect=retrieve)
+    monkeypatch.setattr(app_module, "search", retrieval)
+    monkeypatch.setattr(
+        app_module.frontend,
+        "serve_frontend",
+        lambda request: HTMLResponse('<html lang="de"><div id="app"></div></html>'),
+    )
+    app_module.app.openapi_schema = None
+    with TestClient(app_module.app) as client:
+        yield SimpleNamespace(
+            client=client,
+            db=db,
+            retrieval=retrieval,
+            encoder=encoder,
+            statistics=statistics,
+            summary=summary,
+            areas=areas,
+        )
+    app_module.app.openapi_schema = None
+
+
+@pytest.mark.parametrize(
+    "path", ["/api/v1/search?q=IT", f"/api/v1/jobs/{JOB_ID}", "/api/v1/attributes"]
+)
+def test_all_public_api_routes_require_a_key(web, path):
+    response = web.client.get(path)
+    assert response.status_code == 401
+    assert "API-Schlüssel" in response.json()["detail"]
+    web.retrieval.assert_not_called()
+
+
+def test_invalid_api_key_is_rejected_before_search(web):
+    web.db.scalar.return_value = None
+    response = web.client.get("/api/v1/search?q=IT", headers={"X-API-Key": "invalid-test-key"})
+    assert response.status_code == 401
+    web.retrieval.assert_not_called()
+
+
+def test_attribute_catalog_exposes_stable_codes_and_german_labels(web):
+    response = web.client.get("/api/v1/attributes", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 200
+    values = {row["code"]: row for row in response.json()}
+    assert values["benefit.public_transport"]["label"] == "Öffi-Tickets"
+    assert values["career.junior"]["group"] == "career"
+    assert all(set(row) == {"code", "group", "label"} for row in values.values())
+
+
+def test_unknown_attribute_filter_is_rejected_before_retrieval(web):
+    response = web.client.get(
+        "/api/v1/search",
+        params={"attributes": "unknown.invalid"},
+        headers={"X-API-Key": "test-key"},
+    )
+    assert response.status_code == 422
+    web.retrieval.assert_not_called()
+
+
+def test_response_model_drops_internal_fields_even_if_service_accidentally_returns_them(web):
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [
+            public_hit(
+                description_text="INTERNAL_ONLY", embedding=[1.0], content_hash="internal-hash"
+            )
+        ],
+        "page": 1,
+        "has_more": False,
+        "candidate_count": 1,
+        "raw_response": "INTERNAL_ONLY",
+    }
+    response = web.client.get("/api/v1/search?q=IT", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 200
+    assert response.json()["results"][0]["snippet"] == public_hit()["snippet"]
+    assert response.json()["results"][0]["ranking"]["vector_rank"] == 1
+    for forbidden in (
+        "description_text",
+        "embedding",
+        "content_hash",
+        "INTERNAL_ONLY",
+        "raw_response",
+    ):
+        assert forbidden not in response.text
+
+
+def test_job_detail_uses_metadata_allowlist_and_original_source_links(web):
+    values = public_hit()
+    values.pop("ranking")
+    job = Job(
+        **values,
+        description_text="INTERNAL_ONLY",
+        content_hash="private",
+        exact_hash="private",
+        classification_evidence="rule",
+    )
+    web.db.get.return_value = job
+    web.db.execute.return_value = [
+        (
+            SimpleNamespace(canonical_url=job.canonical_url, last_seen_at=STAMP, closed_at=None),
+            "personio",
+        )
+    ]
+    response = web.client.get(f"/api/v1/jobs/{JOB_ID}", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["sources"][0]["url"] == job.canonical_url
+    assert body["locations"] == []
+    assert "description_text" not in body
+    assert "INTERNAL_ONLY" not in response.text
+
+
+def test_closed_job_is_not_publicly_available(web):
+    web.db.get.return_value = SimpleNamespace(closed_at=STAMP)
+    response = web.client.get(f"/api/v1/jobs/{JOB_ID}", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 404
+
+
+def detail_record(**changes):
+    values = public_hit(**changes)
+    values.pop("ranking")
+    return Job(
+        **values,
+        description_text="INTERNAL_FULL_JOB_DESCRIPTION",
+        content_hash="INTERNAL_CONTENT_HASH",
+        exact_hash="INTERNAL_EXACT_HASH",
+        classification_evidence="private rule evidence",
+    )
+
+
+def test_inference_capacity_error_has_retry_guidance(web):
+    web.retrieval.side_effect = InferenceBusy("busy")
+    response = web.client.get("/api/v1/search?q=IT", headers={"X-API-Key": "test-key"})
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "1"
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/statistik", "/merkliste", "/docs", "/info/ueber", f"/jobs/{JOB_ID}"]
+)
+def test_known_frontend_routes_serve_shell_without_filter_or_database_work(web, path):
+    response = web.client.get(path, params={"radius_km": "invalid"})
+    assert response.status_code == 200
+    assert '<div id="app">' in response.text
+    assert "set-cookie" not in response.headers
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert "script-src 'self'" in response.headers["Content-Security-Policy"]
+    web.db.get.assert_not_called()
+    web.retrieval.assert_not_called()
+    web.statistics.assert_not_called()
+    web.summary.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/info/nonexistent", "/unknown", "/jobs/not-a-uuid"])
+def test_frontend_shell_does_not_mask_unknown_routes_or_invalid_ids(web, path):
+    assert web.client.get(path).status_code in (404, 422)
+
+
+def test_public_config_contains_only_static_public_labels_and_defaults(web):
+    response = web.client.get("/web/config")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["defaults"]["page"] == 1
+    assert body["region_labels"]["DE-BW"] == "Baden-Württemberg"
+    assert {"value": "relevance", "label": "Beste Passung"} in body["sort_options"]
+    assert body["info_pages"]["ueber"]["title"] == "Über das Projekt"
+    assert any(
+        item["code"] == "benefit.training" for item in body["attribute_groups"]["benefits_growth"]
+    )
+    assert all(
+        set(item) == {"code", "group", "label"}
+        for group in body["attribute_groups"].values()
+        for item in group
+    )
+    assert "api_key" not in response.text and "database_url" not in response.text
+    web.retrieval.assert_not_called()
+
+
+def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(web):
+    hit = public_hit(
+        description_text="PRIVATE_DESCRIPTION",
+        embedding=[1.0],
+        content_hash="PRIVATE_HASH",
+        ranking={"score": 0.1, "vector_rank": 1, "text_rank": 2, "evidence": "PRIVATE_EVIDENCE"},
+    )
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [hit],
+        "page": 1,
+        "has_more": False,
+        "candidate_count": 17,
+        "internal": "PRIVATE_TOPLEVEL",
+    }
+    web.summary.return_value["description_text"] = "PRIVATE_SUMMARY"
+    web.areas.return_value = [
+        {
+            "lat": 48.7,
+            "lon": 9.1,
+            "radius_km": 25,
+            "label": "Stuttgart",
+            "excluded": False,
+            "evidence": "PRIVATE_AREA",
+        }
+    ]
+    web.db.execute.return_value = [(JOB_ID, 48.7, 9.1, "Stuttgart", "city")]
+    response = web.client.get("/web/search?q=Computer")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result_count"] == 1 and body["candidate_count"] == 17
+    job = body["results"][0]
+    assert job["id"] == str(JOB_ID) and job["ranking"]["text_rank"] == 2
+    assert job["bookmark_data"]["last_seen_at"] == STAMP.isoformat().replace("+00:00", "Z")
+    assert body["selected_job"]["id"] == str(JOB_ID)
+    assert body["index_summary"]["open_jobs"] == 198
+    assert body["map_points"][0]["title"] == hit["title"]
+    assert body["map_origin"] == {"lat": 48.7, "lon": 9.1}
+    for forbidden in ("PRIVATE_", "description_text", 'embedding"', "content_hash", "evidence"):
+        assert forbidden not in response.text
+    assert "set-cookie" not in response.headers
+
+
+def test_public_search_selection_falls_back_to_visible_results_and_degree_conflicts_are_explicit(
+    web,
+):
+    second_id = UUID("00000000-0000-0000-0000-000000000002")
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [public_hit(), public_hit(id=second_id)],
+        "page": 1,
+        "has_more": False,
+        "candidate_count": 2,
+    }
+    web.db.scalars.return_value = ["present", "absent"]
+    response = web.client.get("/web/search", params={"selected": str(second_id)})
+    assert response.json()["selected_job"]["id"] == str(second_id)
+    assert response.json()["selected_job"]["degree_label"] == "Widersprüchliche Angaben"
+    response = web.client.get(
+        "/web/search", params={"selected": "00000000-0000-0000-0000-000000000003"}
+    )
+    assert response.json()["selected_job"]["id"] == str(JOB_ID)
+
+
+@pytest.mark.parametrize(
+    "invalid,message",
+    [
+        ({"radius_km": "0"}, "Wert ab 1"),
+        ({"location": "91, 9"}, "Ungültige Standortkoordinaten"),
+        ({"selected": "invalid"}, "gültige Auswahl"),
+    ],
+)
+def test_invalid_browser_filters_return_german_json_before_retrieval(web, invalid, message):
+    response = web.client.get("/web/search", params=invalid)
+    assert response.status_code == 422
+    assert message in str(response.json()["detail"])
+    web.retrieval.assert_not_called()
+    web.summary.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/web/search", "/api/v1/search"])
+def test_browser_and_keyed_search_share_complete_validated_filter_contract(web, path):
+    params = [
+        ("q", "IT & Ausbildung"),
+        ("page", "2"),
+        ("locations", "Stuttgart"),
+        ("locations", "Tübingen"),
+        ("location_radii", "15"),
+        ("location_radii", "40"),
+        ("excluded_locations", "Berlin"),
+        ("excluded_location_radii", "10"),
+        ("regions", "BW"),
+        ("excluded_regions", "BE"),
+        ("include_remote_anywhere", "true"),
+        ("exclude_location_mode", "job"),
+        ("required_text", "Computer"),
+        ("excluded_text", "Senior"),
+        ("text_scope", "description"),
+        ("offer_types", "ausbildung"),
+        ("offer_types", "werkstudent"),
+        ("employment_types", "full_time"),
+        ("employment_types", "part_time"),
+        ("remote_modes", "remote"),
+        ("remote_modes", "hybrid"),
+        ("attributes", "benefit.training"),
+        ("attributes_absent", "extra.travel"),
+    ]
+    response = web.client.get(path, params=params, headers={"X-API-Key": "test-key"})
+    assert response.status_code == 200
+    filters = web.retrieval.call_args.args[2]
+    assert filters.regions == ["DE-BW"] and filters.excluded_regions == ["DE-BE"]
+    assert filters.locations == ["Stuttgart", "Tübingen"] and filters.location_radii == [15, 40]
+    assert filters.offer_types == ["ausbildung", "werkstudent"]
+    assert filters.employment_types == ["full_time", "part_time"]
+    assert filters.required_text == ["Computer"] and filters.excluded_text == ["Senior"]
+    assert filters.include_remote_anywhere and filters.exclude_location_mode == "job"
+    if path.startswith("/web/"):
+        for name, page in (("next_url", "3"), ("previous_url", "1")):
+            values = parse_qs(urlsplit(response.json()[name]).query)
+            assert values["page"] == [page] and values["offer_types"] == filters.offer_types
+            assert values["attributes_absent"] == ["extra.travel"]
+
+
+def test_unknown_area_returns_explicit_browser_error_without_misleading_map_or_search(web):
+    web.areas.side_effect = UnknownLocation("Ort Neustadt nicht eindeutig gefunden.")
+    response = web.client.get("/web/search?location=Neustadt")
+    assert response.status_code == 200
+    body = response.json()
+    assert "Neustadt" in body["error"]
+    assert body["results"] == [] and body["map_areas"] == [] and body["map_points"] == []
+    assert body["map_origin"] is None
+    web.retrieval.assert_not_called()
+
+
+def test_keyed_search_unknown_location_is_json_422(web):
+    web.retrieval.side_effect = UnknownLocation("Ort nicht gefunden.")
+    response = web.client.get(
+        "/api/v1/search?location=Unbekannt", headers={"X-API-Key": "test-key"}
+    )
+    assert response.status_code == 422 and "Ort" in response.json()["detail"]
+
+
+def test_public_detail_uses_only_public_metadata_and_preserves_back_link(web):
+    web.db.get.return_value = detail_record(location_text="Stuttgart; Berlin; Hamburg")
+    response = web.client.get(
+        f"/web/jobs/{JOB_ID}",
+        params=[
+            ("page", "3"),
+            ("offer_types", "praktikum"),
+            ("offer_types", "ausbildung"),
+            ("regions", "BW"),
+        ],
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["job"]["location_names"] == ["Stuttgart", "Berlin", "Hamburg"]
+    assert body["job"]["ranking_explanation"] == [] and body["job"]["rank_label"] == "—"
+    assert body["job"]["bookmark_data"]["id"] == str(JOB_ID)
+    back = urlsplit(body["back_url"])
+    assert back.path == "/" and back.fragment == f"job-{JOB_ID}"
+    assert parse_qs(back.query)["offer_types"] == ["praktikum", "ausbildung"]
+    assert parse_qs(back.query)["page"] == ["3"]
+    assert "INTERNAL_" not in response.text and "description_text" not in response.text
+    web.retrieval.assert_not_called()
+    web.areas.assert_not_called()
+
+
+@pytest.mark.parametrize("record", [None, SimpleNamespace(closed_at=STAMP)])
+def test_public_browser_detail_rejects_closed_or_missing_jobs(web, record):
+    web.db.get.return_value = record
+    assert web.client.get(f"/web/jobs/{JOB_ID}").status_code == 404
+
+
+def test_stats_recursively_exclude_internal_fields(web):
+    web.statistics.return_value["summary"]["embedding"] = "PRIVATE_VECTOR"
+    web.statistics.return_value["database_password"] = "PRIVATE_PASSWORD"
+    response = web.client.get("/web/stats")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["summary"]["open_jobs"] == 198 and body["summary"]["employer_names"] == 17
+    assert body["boards"][0]["last_run_complete"] is False
+    assert body["boards"][0]["active_source_entries"] == 37
+    assert "INTERNAL_STATS_SECRET" not in response.text and "PRIVATE_" not in response.text
+    assert "description_text" not in response.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/web/config", "/web/search", "/web/stats", f"/web/jobs/{JOB_ID}", "/", f"/jobs/{JOB_ID}"],
+)
+def test_website_ip_budget_runs_before_config_search_stats_or_detail(web, monkeypatch, path):
+    def exhausted(request):
+        raise HTTPException(429, "Bitte warten", headers={"Retry-After": "30"})
+
+    monkeypatch.setattr(app_module, "check_ip_budget", exhausted)
+    response = web.client.get(path)
+    assert response.status_code == 429 and response.headers["Retry-After"] == "30"
+    web.retrieval.assert_not_called()
+    web.statistics.assert_not_called()
+    web.db.get.assert_not_called()
+
+
+def test_openapi_keeps_key_security_and_metadata_response_models(web):
+    schema = web.client.get("/openapi.json").json()
+    assert schema["components"]["securitySchemes"]["APIKeyHeader"]["name"] == "X-API-Key"
+    for path, methods in schema["paths"].items():
+        if path.startswith("/api/v1/"):
+            assert methods["get"]["security"] == [{"APIKeyHeader": []}]
+    assert not any(path.startswith("/web/") for path in schema["paths"])
+    for name in ("JobDetail", "SearchHit"):
+        assert "description_text" not in schema["components"]["schemas"][name]["properties"]
+
+
+def test_browser_response_allowlists_decoration_and_nested_bookmark_extras(web, monkeypatch):
+    original = app_module.decorate_job
+
+    def decorated(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["description_text"] = "PRIVATE_DECORATOR"
+        result["bookmark_data"]["evidence"] = "PRIVATE_BOOKMARK"
+        return result
+
+    monkeypatch.setattr(app_module, "decorate_job", decorated)
+    web.db.get.return_value = detail_record()
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [public_hit()],
+        "page": 1,
+        "has_more": False,
+        "candidate_count": 1,
+    }
+    for path in ("/web/search", f"/web/jobs/{JOB_ID}"):
+        response = web.client.get(path)
+        assert response.status_code == 200
+        assert "PRIVATE_" not in response.text
+        assert "description_text" not in response.text and "evidence" not in response.text

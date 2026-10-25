@@ -1,0 +1,78 @@
+"""Serve the compiled Svelte entry, or a local Vite entry during development."""
+
+from html import escape
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse
+
+from jobsearch.config import settings
+
+WEB = Path(__file__).parents[1] / "web"
+FRONTEND_DIST = WEB / "dist"
+DEV_INDEX = Path(__file__).parents[3] / "frontend" / "index.html"
+
+
+def dev_origin() -> str:
+    value = settings().frontend_dev_url.rstrip("/")
+    if not value:
+        return ""
+    parsed = urlsplit(value)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}
+        or parsed.username
+        or parsed.password
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("FRONTEND_DEV_URL must be a local HTTP(S) origin")
+    return value
+
+
+def frontend_csp() -> str:
+    origin = dev_origin()
+    script = "'self'" + (f" {origin}" if origin else "")
+    style = "'self'" + (" 'unsafe-inline'" if origin else "")
+    socket = origin.replace("https://", "wss://").replace("http://", "ws://")
+    connect = "'self'" + (f" {origin} {socket}" if origin else "")
+    return (
+        f"default-src 'self'; script-src {script}; style-src {style}; "
+        "img-src 'self' https://tile.openstreetmap.org data:; "
+        f"connect-src {connect}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    )
+
+
+def cache_control(path: str, status_code: int) -> str:
+    """Only successful static resources may enter browser/reverse-proxy caches."""
+    if status_code not in {200, 304} or dev_origin():
+        return "no-store"
+    if path.startswith("/assets/"):
+        # Vite filenames contain a content hash; a changed build changes the URL.
+        return "public, max-age=31536000, immutable"
+    if path.startswith("/static/"):
+        # Legacy CSS/fonts/vendor URLs are stable; keep their freshness short.
+        return "public, max-age=300, must-revalidate"
+    return "no-store"
+
+
+def serve_frontend(request: Request) -> HTMLResponse:
+    origin = dev_origin()
+    entry = DEV_INDEX if origin else FRONTEND_DIST / "index.html"
+    if not entry.is_file():
+        return HTMLResponse(
+            '<!doctype html><html lang="de"><meta charset="utf-8">'
+            "<title>Offene Jobsuche</title><h1>Offene Jobsuche</h1>"
+            "<p>Die Oberfläche wird gerade vorbereitet. Bitte später erneut versuchen.</p></html>",
+            status_code=503,
+        )
+    html = entry.read_text()
+    if origin:
+        safe_origin = escape(origin, quote=True)
+        html = html.replace('src="/src/main.ts"', f'src="{safe_origin}/src/main.ts"').replace(
+            "</head>",
+            f'<script type="module" src="{safe_origin}/@vite/client"></script></head>',
+        )
+    return HTMLResponse(html)

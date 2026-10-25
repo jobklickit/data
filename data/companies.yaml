@@ -1,0 +1,99 @@
+# Public feed endpoints checked on 2026-10-23. Recheck robots on every crawl.
+# A reachable feed does not establish blanket republication rights; see docs/sources.md.
+companies:
+  - name: sipgate
+    ats_type: personio
+    board_url: https://sipgate.jobs.personio.de/xml?language=de
+    discovery_source: https://sipgate.jobs.personio.de/
+  - name: 1KOMMA5°
+    ats_type: personio
+    board_url: https://1komma5grad.jobs.personio.de/xml?language=de
+    discovery_source: https://1komma5grad.jobs.personio.de/
+  - name: European Digital Rights
+    ats_type: personio
+    board_url: https://edri.jobs.personio.com/xml?language=de
+    discovery_source: https://edri.jobs.personio.com/
+  - name: HelloFresh
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/hellofresh/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/hellofresh
+  - name: Doctolib
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/doctolib/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/doctolib
+  - name: Contentful
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/contentful/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/contentful
+  - name: Celonis
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/celonis/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/celonis
+  - name: Datadog
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/datadog/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/datadog
+  - name: Trade Republic
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/traderepublic/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/traderepublic
+  - name: GetYourGuide
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/getyourguide/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/getyourguide
+  - name: SumUp
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/sumup/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/sumup
+  - name: N26
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/n26/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/n26
+  - name: Cloudflare
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/cloudflare
+  - name: Stripe
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/stripe
+  - name: Raisin
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/raisin/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/raisin
+  - name: MongoDB
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/mongodb/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/mongodb
+  - name: Elastic
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/elastic/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/elastic
+  - name: GitLab
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/gitlab/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/gitlab
+  - name: Scandit
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/scandit/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/scandit
+  - name: Canonical
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true
+    discovery_source: https://job-boards.greenhouse.io/canonical
+  # Public JobPosting JSON-LD, verified 2026-10-24. Bounded, partial sitemap discovery.
+  - name: Christophsbad Klinikgruppe
+    ats_type: generic
+    board_url: https://jobs.christophsbad-klinikgruppe.de/sitemap.xml.gz
+    discovery_source: https://jobs.christophsbad-klinikgruppe.de/
+  # A verified individual posting, not SAP's complete employer inventory.
+  - name: SAP (SuccessFactors-Einzelanzeigenpilot)
+    ats_type: successfactors
+    board_url: https://careers.sap.com/job/Walldorf-Working-Student-%28fmd%29-Audit-Support%2C-Product-Onboarding-and-Automation-in-IT-Security-69190/1445663233/
+    discovery_source: https://careers.sap.com/
+  # Public pages currently contain JavaScript shells; no permitted description feed verified.
+  - name: Vector (Datenzugang ungeklärt)
+    ats_type: successfactors
+    board_url: https://join.vector.com/sitemap.xml
+    discovery_source: https://jobs.vector.com/global/our-jobs
+    enabled: false

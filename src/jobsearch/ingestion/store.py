@@ -1,0 +1,251 @@
+from dataclasses import asdict
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.orm import Session
+
+from jobsearch.attributes import RULE_VERSION, extract_attributes
+from jobsearch.db.attributes import JobAttribute
+from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
+from jobsearch.ingestion.geocode import german_locations
+from jobsearch.ingestion.normalize import NormalizedJob, normalize
+from jobsearch.sources.base import CrawlResult
+
+
+def _snapshot_expiry(snapshot: dict) -> datetime | None:
+    value = snapshot.get("valid_through")
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        expires = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return expires.replace(tzinfo=UTC) if expires.tzinfo is None else expires
+
+
+def expire_stored_sources(db: Session, *, now: datetime | None = None) -> int:
+    """Apply explicit stored deadlines even when their source is disabled or unavailable."""
+    now = now or datetime.now(UTC)
+    affected = set()
+    expired = 0
+    sources = db.scalars(
+        select(JobSource)
+        .where(
+            JobSource.closed_at.is_(None),
+            JobSource.snapshot["valid_through"].astext.is_not(None),
+        )
+        .execution_options(yield_per=500)
+    )
+    for source in sources:
+        expires = _snapshot_expiry(source.snapshot)
+        if expires is not None and expires <= now:
+            source.closed_at = now
+            affected.add(source.job_id)
+            expired += 1
+            if expired % 500 == 0:
+                db.flush()
+    if affected:
+        db.flush()
+        for job_id in affected:
+            refresh_canonical(db, job_id)
+    return expired
+
+
+def refresh_canonical(db: Session, job_id) -> None:
+    sources = list(
+        db.execute(
+            select(JobSource, Company.ats_type)
+            .join(Company)
+            .where(JobSource.job_id == job_id, JobSource.closed_at.is_(None))
+            .order_by(JobSource.first_seen_at, JobSource.company_id, JobSource.source_job_id)
+        )
+    )
+    job = db.get(Job, job_id)
+    if not job:
+        return
+    now = datetime.now(UTC)
+    active = []
+    for source, ats_type in sources:
+        expires = _snapshot_expiry(source.snapshot)
+        if expires is not None and expires <= now:
+            source.closed_at = now
+            continue
+        active.append((source, ats_type))
+    sources = active
+    if not sources:
+        if job.closed_at is None:
+            job.closed_at = now
+        return
+    chosen, _ = min(sources, key=lambda row: row[1] == "ba")
+    snapshot = chosen.snapshot
+    changed = job.content_hash != snapshot["fields"]["content_hash"]
+    for key, value in snapshot["fields"].items():
+        if key == "posted_at" and value:
+            value = datetime.fromisoformat(value)
+        if key in {"salary_min", "salary_max"} and value is not None:
+            value = Decimal(str(value))
+        setattr(job, key, value)
+    job.closed_at = None
+    job.last_seen_at = max(row[0].last_seen_at for row in sources)
+    db.execute(delete(JobLocation).where(JobLocation.job_id == job_id))
+    for loc in snapshot["locations"]:
+        # Preserve extra workplace fields in source JSON until their query model is needed.
+        fields = {key: value for key, value in loc.items() if key in JobLocation.__table__.columns}
+        db.add(JobLocation(job_id=job_id, **fields))
+    if changed:
+        db.execute(delete(JobAttribute).where(JobAttribute.job_id == job_id))
+    has_rules = db.scalar(
+        select(JobAttribute.code)
+        .where(
+            JobAttribute.job_id == job_id,
+            JobAttribute.method == "rule",
+            JobAttribute.version == RULE_VERSION,
+        )
+        .limit(1)
+    )
+    if changed or not has_rules:
+        db.execute(
+            delete(JobAttribute).where(JobAttribute.job_id == job_id, JobAttribute.method == "rule")
+        )
+        for item in extract_attributes(job.title, job.description_text):
+            db.add(
+                JobAttribute(
+                    job_id=job_id,
+                    code=item.code,
+                    status=item.status,
+                    method=item.method,
+                    version=item.version,
+                    evidence=[asdict(e) for e in item.evidence],
+                )
+            )
+
+
+def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -> dict:
+    now = datetime.now(UTC)
+    accepted, skipped_location = 0, 0
+    closed_ids = set(result.closed_source_ids)
+    observed_ids = set()
+    if result.unchanged:
+        # Membership is reusable only for a board previously committed successfully.
+        if not db.scalar(
+            select(CrawlRun.id)
+            .where(
+                CrawlRun.company_id == company.id,
+                CrawlRun.scope == run.scope,
+                CrawlRun.complete.is_(True),
+                CrawlRun.id != run.id,
+            )
+            .limit(1)
+        ):
+            raise ValueError("304 received without a committed board snapshot")
+        db.execute(
+            update(JobSource)
+            .where(JobSource.company_id == company.id, JobSource.closed_at.is_(None))
+            .values(last_seen_at=now, last_run_id=run.id)
+        )
+    else:
+        for raw in result.jobs:
+            expires = raw.valid_through
+            if expires is not None:
+                expires = expires.replace(tzinfo=UTC) if expires.tzinfo is None else expires
+                if expires <= now:
+                    closed_ids.add(raw.source_job_id)
+                    continue
+            observed_ids.add(raw.source_job_id)
+            locations = german_locations(db, raw.locations)
+            existing = db.get(JobSource, (company.id, raw.source_job_id))
+            if not locations:
+                skipped_location += 1
+                if existing:
+                    # Still present at the source: failed/limited geocoding is not disappearance.
+                    existing.last_seen_at = now
+                    existing.last_run_id = run.id
+                continue
+            accepted += 1
+            normalized: NormalizedJob = normalize(raw, company.ats_type, locations)
+            if existing:
+                source = existing
+            else:
+                # Only match across sources; different requisitions on one board stay distinct.
+                job_id = db.scalar(
+                    select(Job.id)
+                    .where(
+                        Job.exact_hash == normalized.fields["exact_hash"],
+                        Job.offer_type == normalized.fields["offer_type"],
+                        ~select(JobSource.job_id)
+                        .where(JobSource.job_id == Job.id, JobSource.company_id == company.id)
+                        .exists(),
+                    )
+                    .order_by(Job.first_seen_at)
+                    .limit(1)
+                )
+                if job_id is None:
+                    job_id = uuid4()
+                    db.add(Job(id=job_id, **normalized.fields))
+                    db.flush()
+                source = JobSource(
+                    company_id=company.id, source_job_id=raw.source_job_id, job_id=job_id
+                )
+                db.add(source)
+            source.canonical_url = normalized.fields["canonical_url"]
+            source.snapshot = normalized.snapshot()
+            source.last_seen_at = now
+            source.closed_at = None
+            source.last_run_id = run.id
+        db.flush()
+        if result.complete:
+            db.execute(
+                update(JobSource)
+                .where(
+                    JobSource.company_id == company.id,
+                    JobSource.last_run_id.is_distinct_from(run.id),
+                    JobSource.closed_at.is_(None),
+                )
+                .values(closed_at=now)
+            )
+    closed_ids.difference_update(observed_ids)
+    if closed_ids or result.closed_urls:
+        db.execute(
+            update(JobSource)
+            .where(
+                JobSource.company_id == company.id,
+                or_(
+                    JobSource.source_job_id.in_(sorted(closed_ids)),
+                    JobSource.canonical_url.in_(result.closed_urls),
+                ),
+                JobSource.source_job_id.not_in(sorted(observed_ids)),
+                JobSource.closed_at.is_(None),
+            )
+            .values(closed_at=now)
+        )
+    db.flush()
+    ids = list(db.scalars(select(JobSource.job_id).where(JobSource.company_id == company.id)))
+    for job_id in set(ids):
+        refresh_canonical(db, job_id)
+    run.complete, run.finished_at = result.complete, now
+    run.status = "success" if result.complete else "partial"
+    run.error_code = sorted(set(result.warnings))[0] if result.warnings else None
+    run.seen_count = (
+        len(result.jobs)
+        if not result.unchanged
+        else (
+            db.scalar(
+                select(func.count()).where(
+                    JobSource.company_id == company.id, JobSource.closed_at.is_(None)
+                )
+            )
+            or 0
+        )
+    )
+    company.last_crawl_status, company.last_crawled_at = run.status, now
+    return {
+        "company": company.name,
+        "status": run.status,
+        "seen": run.seen_count,
+        "unchanged": result.unchanged,
+        "accepted": None if result.unchanged else accepted,
+        "skipped_no_german_location": None if result.unchanged else skipped_location,
+        "warnings": sorted(set(result.warnings)),
+    }

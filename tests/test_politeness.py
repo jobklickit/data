@@ -1,0 +1,354 @@
+import asyncio
+import gzip
+import zlib
+from pathlib import Path
+
+import httpx
+import pytest
+
+from jobsearch.config import Settings
+from jobsearch.sources.greenhouse import Greenhouse
+from jobsearch.sources.http import CrawlDenied, PoliteClient
+from jobsearch.sources.robots import RobotsPolicy
+
+
+@pytest.fixture
+def no_network(monkeypatch):
+    sleeps = []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+
+    monkeypatch.setattr("jobsearch.sources.http.public_host", lambda url: None)
+    monkeypatch.setattr("jobsearch.sources.http.asyncio.sleep", sleep)
+    monkeypatch.setattr("jobsearch.sources.http.random.random", lambda: 0.25)
+    return sleeps
+
+
+def config(**overrides):
+    return Settings(_env_file=None, crawler_contact_url="https://example.org/about", **overrides)
+
+
+def test_wikidata_specific_formatted_entity_allowance_beats_special_page_denial():
+    # Relevant rules recorded from https://www.wikidata.org/robots.txt on 2026-10-24.
+    rules = """User-agent: *
+Disallow: /w/
+Disallow: /wiki/Special:
+Disallow: /wiki/Special%3A
+Disallow: /wiki/Special:EntityData/
+Allow: /wiki/Special:EntityData/*.
+"""
+    policy = RobotsPolicy(rules)
+    assert policy.can_fetch(
+        "OffeneJobsuche", "https://www.wikidata.org/wiki/Special:EntityData/Q64.json"
+    )
+    assert not policy.can_fetch(
+        "OffeneJobsuche", "https://www.wikidata.org/wiki/Special:EntityData/Q64"
+    )
+    assert not policy.can_fetch(
+        "OffeneJobsuche", "https://www.wikidata.org/w/api.php?action=wbgetentities"
+    )
+    assert not RobotsPolicy("User-agent: *\nDisallow: /sparql").can_fetch(
+        "OffeneJobsuche", "https://query.wikidata.org/sparql?query=anything"
+    )
+
+
+def test_most_specific_agent_and_merged_matching_groups():
+    policy = RobotsPolicy("""User-agent: *
+Disallow: /
+User-agent: Example
+Disallow: /less-specific
+User-agent: ExampleBot
+Disallow: /private
+Crawl-delay: 3
+User-agent: examplebot
+Allow: /private/public
+Disallow: /other
+Crawl-delay: 4
+""")
+    assert policy.can_fetch("ExampleBot/1.0", "https://example.org/less-specific")
+    assert not policy.can_fetch("ExampleBot/1.0", "https://example.org/private/a")
+    assert policy.can_fetch("ExampleBot/1.0", "https://example.org/private/public/a")
+    assert not policy.can_fetch("ExampleBot/1.0", "https://example.org/other")
+    assert not policy.can_fetch("Unrelated", "https://example.org/anything")
+    assert policy.crawl_delay("ExampleBot/1.0") == 4
+
+
+def test_rules_are_case_sensitive_with_allow_winning_equal_specificity():
+    policy = RobotsPolicy("""User-agent: *
+Allow: /same
+Disallow: /same
+Disallow: /Private
+""")
+    assert policy.can_fetch("Bot", "https://example.org/same")
+    assert not policy.can_fetch("Bot", "https://example.org/Private/x")
+    assert policy.can_fetch("Bot", "https://example.org/private/x")
+
+
+def test_wildcards_terminal_anchor_and_query_string_matching():
+    policy = RobotsPolicy("""User-agent: *
+Disallow: /download/*.pdf$
+Disallow: /search?secret=*
+Allow: /search?secret=public$
+""")
+    assert not policy.can_fetch("Bot", "https://example.org/download/sub/a.pdf")
+    assert policy.can_fetch("Bot", "https://example.org/download/a.pdf?version=1")
+    assert not policy.can_fetch("Bot", "https://example.org/search?secret=private")
+    assert policy.can_fetch("Bot", "https://example.org/search?secret=public")
+    assert not policy.can_fetch("Bot", "https://example.org/search?secret=public&extra=1")
+
+
+def test_percent_encoded_unreserved_utf8_and_reserved_characters():
+    policy = RobotsPolicy("""User-agent: *
+Disallow: /foo/bar
+Disallow: /café
+Disallow: /literal%2Fslash
+""")
+    assert not policy.can_fetch("Bot", "https://example.org/foo/%62%61%72")
+    assert not policy.can_fetch("Bot", "https://example.org/caf%C3%A9")
+    assert not policy.can_fetch("Bot", "https://example.org/literal%2fslash")
+    assert policy.can_fetch("Bot", "https://example.org/literal/slash")
+
+
+def test_bom_comments_empty_disallow_and_multiple_agent_lines():
+    policy = RobotsPolicy(
+        "\ufeffUser-agent: Alpha\nUser-agent: Beta\nDisallow: /secret # note\n"
+        "User-agent: *\nDisallow:\nCrawl-delay: NaN\n"
+    )
+    assert not policy.can_fetch("Alpha", "https://example.org/secret")
+    assert not policy.can_fetch("Beta", "https://example.org/secret")
+    assert policy.can_fetch("Other", "https://example.org/secret")
+    assert policy.can_fetch("Alpha", "https://example.org/robots.txt")
+    assert policy.crawl_delay("Other") is None
+
+
+def test_robots_403_fails_closed_before_listing_request(no_network):
+    paths = []
+
+    def handle(request):
+        paths.append(request.url.path)
+        return httpx.Response(403)
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.get("https://example.org/jobs")
+
+    with pytest.raises(CrawlDenied, match="Robots unavailable"):
+        asyncio.run(run())
+    assert paths == ["/robots.txt"]
+
+
+def test_robots_disallow_prevents_listing_request(no_network):
+    paths = []
+
+    def handle(request):
+        paths.append(request.url.path)
+        return httpx.Response(200, text="User-agent: *\nDisallow: /jobs")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.get("https://example.org/jobs")
+
+    with pytest.raises(CrawlDenied, match="disallows"):
+        asyncio.run(run())
+    assert paths == ["/robots.txt"]
+
+
+def test_commercial_redirect_is_rejected_without_following_it(no_network):
+    requests = []
+
+    def handle(request):
+        requests.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(302, headers={"Location": "https://www.stepstone.de/job/1"})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.get("https://example.org/jobs")
+
+    with pytest.raises(ValueError, match="Commercial"):
+        asyncio.run(run())
+    assert requests == ["https://example.org/robots.txt", "https://example.org/jobs"]
+
+
+def test_response_byte_budget_is_enforced(no_network):
+    def handle(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(200, content=b"a" * 1025)
+
+    async def run():
+        async with PoliteClient(
+            config(crawl_max_bytes=1024), transport=httpx.MockTransport(handle)
+        ) as client:
+            await client.get("https://example.org/jobs")
+
+    with pytest.raises(CrawlDenied, match="byte budget"):
+        asyncio.run(run())
+
+
+@pytest.mark.parametrize("encoding,compress", [("gzip", gzip.compress), ("deflate", zlib.compress)])
+def test_compressed_robots_and_greenhouse_feed_are_decoded_once(no_network, encoding, compress):
+    fixture = (Path(__file__).parent / "fixtures" / "greenhouse.json").read_bytes()
+
+    class CompressedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield self.content
+
+        def __init__(self, content):
+            self.content = compress(content)
+
+    def handle(request):
+        body = b"User-agent: *\nAllow: /" if request.url.path == "/robots.txt" else fixture
+        stream = CompressedStream(body)
+        return httpx.Response(
+            200,
+            stream=stream,
+            headers={
+                "Content-Encoding": encoding,
+                "Content-Length": str(len(stream.content)),
+                "ETag": '"compressed-feed"',
+                "Last-Modified": "Fri, 23 Oct 2026 10:00:00 GMT",
+            },
+        )
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            result = await Greenhouse().crawl(client, "https://example.org/jobs", "Beispiel")
+            assert result.complete and len(result.jobs) == 2
+            assert client.pending_validators["https://example.org/jobs"] == {
+                "etag": '"compressed-feed"',
+                "last_modified": "Fri, 23 Oct 2026 10:00:00 GMT",
+            }
+
+    asyncio.run(run())
+
+
+def test_429_uses_exponential_backoff_then_honors_retry_after(no_network):
+    statuses = iter([429, 429, 429, 200])
+
+    def handle(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        code = next(statuses)
+        return httpx.Response(
+            code,
+            headers={"Retry-After": "7"}
+            if code == 429 and len([x for x in no_network if x in (1.25, 2.25)]) >= 2
+            else {},
+        )
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            return await client.get("https://example.org/jobs")
+
+    assert asyncio.run(run()).status_code == 200
+    assert 1.25 in no_network
+    assert 2.25 in no_network
+    assert 7 in no_network
+
+
+def test_conditional_304_preserves_membership_semantics(no_network):
+    seen_headers = []
+
+    class Validators:
+        def load(self, url):
+            return {"If-None-Match": '"recorded-etag"'}
+
+    def handle(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        seen_headers.append(dict(request.headers))
+        return httpx.Response(304)
+
+    async def run():
+        async with PoliteClient(
+            config(), validators=Validators(), transport=httpx.MockTransport(handle)
+        ) as client:
+            response = await client.get("https://example.org/jobs")
+            assert client.pending_validators == {}
+            return response
+
+    assert asyncio.run(run()).status_code == 304
+    assert seen_headers[0]["if-none-match"] == '"recorded-etag"'
+
+
+def test_multipage_sources_fetch_bodies_without_stored_conditional_headers(no_network):
+    class Validators:
+        def load(self, url):
+            raise AssertionError(
+                "Multi-page sources must not reuse validators without cached bodies"
+            )
+
+    def handle(request):
+        assert "if-none-match" not in request.headers
+        assert "if-modified-since" not in request.headers
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(200, text="Fresh body", headers={"ETag": '"new"'})
+
+    async def run():
+        async with PoliteClient(
+            config(), validators=Validators(), transport=httpx.MockTransport(handle)
+        ) as client:
+            response = await client.get_unconditional("https://example.org/jobs", same_origin=True)
+            assert response.text == "Fresh body"
+
+    asyncio.run(run())
+
+
+def test_same_origin_discovery_rejects_redirect_before_contacting_another_origin(no_network):
+    requests = []
+
+    def handle(request):
+        requests.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(302, headers={"Location": "https://other.example.org/jobs"})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            with pytest.raises(CrawlDenied, match="configured source origin"):
+                await client.get_unconditional("https://example.org/jobs", same_origin=True)
+
+    asyncio.run(run())
+    assert requests == ["https://example.org/robots.txt", "https://example.org/jobs"]
+
+
+def test_redirect_credentials_not_forwarded_and_new_host_robots_are_checked(no_network):
+    requests = []
+
+    def handle(request):
+        requests.append((str(request.url), request.headers.get("X-API-Key")))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        if request.url.host == "example.org":
+            return httpx.Response(302, headers={"Location": "https://other.example.org/jobs"})
+        return httpx.Response(200, json={"jobs": []})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            return await client.get("https://example.org/jobs", {"X-API-Key": "test-public-key"})
+
+    assert asyncio.run(run()).status_code == 200
+    assert requests == [
+        ("https://example.org/robots.txt", None),
+        ("https://example.org/jobs", "test-public-key"),
+        ("https://other.example.org/robots.txt", None),
+        ("https://other.example.org/jobs", None),
+    ]
+
+
+def test_crawl_delay_is_honored(no_network):
+    def handle(request):
+        return httpx.Response(200, text="User-agent: *\nAllow: /\nCrawl-delay: 9")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.get("https://example.org/jobs")
+            await client.get("https://example.org/jobs2")
+
+    asyncio.run(run())
+    assert no_network[1] > 8  # First listing request already honors the robots delay.
+    assert any(delay > 8 for delay in no_network)
