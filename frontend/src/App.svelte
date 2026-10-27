@@ -4,6 +4,7 @@
   import { getConfig, getJob, getSearch, getStats, RequestError } from './lib/api';
   import { cloneFilters, defaultFilters, parseFilters, searchURL, serializeFilters } from './lib/filters';
   import { bookmarks, initializeBookmarks } from './lib/bookmarks.svelte';
+  import { loadSaved } from './lib/savedSearches.svelte';
   import { registerWebMCP, type WebMCPState } from './lib/webmcp';
   import Filters from './components/Filters.svelte';
   import QueryForm from './components/QueryForm.svelte';
@@ -13,7 +14,6 @@
   import BookmarksPage from './components/BookmarksPage.svelte';
   import InfoPage from './components/InfoPage.svelte';
   import DocsPage from './components/DocsPage.svelte';
-  import Clock from './components/Clock.svelte';
   import Icon from './components/Icon.svelte';
 
   let config = $state<Config | null>(null);
@@ -28,19 +28,18 @@
   let expanded = $state(false);
   let compact = $state(false);
   let small = $state(false);
-  let startOpen = $state(false);
-  let startMenu = $state<HTMLDetailsElement>();
   let tableViewport = $state<HTMLElement>();
   let controller: AbortController | undefined;
   let sequence = 0;
   let disposed = false;
   let browserTools = $state<WebMCPState>('unsupported');
   let cleanupBrowserTools = () => {};
+  let theme = $state(document.documentElement.dataset.theme || (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   const path = $derived(currentURL.pathname);
   const infoSlug = $derived(path.startsWith('/info/') ? path.slice(6) : '');
   const infoPage = $derived(config?.info_pages[infoSlug]);
   const title = $derived(path === '/statistik' ? 'Statistik' : path === '/merkliste' ? 'Merkliste' : path === '/docs' ? 'API' : path.startsWith('/jobs/') ? jobDetail?.job.title || 'Stellenvorschau' : infoPage?.title || 'Offene Jobsuche');
-  const mainClass = $derived(path === '/' ? 'search-page' : path === '/statistik' ? 'content-page stats-page' : path === '/merkliste' ? 'content-page bookmarks-page' : path.startsWith('/jobs/') ? 'content-page job-detail-page' : 'content-page');
+  const mainClass = $derived(path === '/' ? 'search-page' : path === '/statistik' ? 'content-page stats-page' : path === '/merkliste' ? 'content-page bookmarks-page' : path.startsWith('/jobs/') ? 'content-page job-detail-page' : 'content-page prose');
 
   function knownPath(value: string) {
     return value === '/' || value === '/statistik' || value === '/merkliste' || value === '/docs' || /^\/jobs\/[0-9a-f-]+$/i.test(value) || /^\/info\/[a-z]+$/.test(value);
@@ -51,9 +50,18 @@
     const preserveSelection = url.pathname === '/' && path === '/' && view !== null && serializeFilters(view.filters).toString() === serializeFilters(parsed).toString();
     const savedScroll = preserveSelection && tableViewport ? { top: tableViewport.scrollTop, left: tableViewport.scrollLeft } : null;
     controller?.abort();
+    if (preserveSelection && view) {
+      // Same search, different row: every result is already here, so no request is needed.
+      ++sequence;
+      if (push && url.href !== window.location.href) window.history.pushState(null, '', url.pathname + url.search + url.hash);
+      currentURL = url; loading = false; error = '';
+      const id = url.searchParams.get('selected');
+      view = { ...view, selected_job: view.results.find(job => job.id === id) || view.results[0] || null };
+      return;
+    }
     controller = new AbortController();
     const request = ++sequence;
-    loading = true; error = ''; expanded = false; startOpen = false;
+    loading = true; error = ''; expanded = false;
     if (push && url.href !== window.location.href) window.history.pushState(null, '', url.pathname + url.search + url.hash);
     currentURL = url;
     if (!preserveSelection) draft = cloneFilters(parsed);
@@ -89,6 +97,7 @@
         tableViewport.scrollTop = savedScroll?.top || 0;
         tableViewport.scrollLeft = savedScroll?.left || 0;
       }
+      if (push && !preserveSelection && !url.hash) window.scrollTo?.(0, 0);
       if (url.hash.startsWith('#job-')) document.getElementById(decodeURIComponent(url.hash.slice(1)))?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } catch (failure) {
       if (disposed || request !== sequence || controller.signal.aborted) return;
@@ -97,6 +106,11 @@
       if (failure instanceof RequestError && failure.status === 422 && url.pathname === '/' && compact) expanded = true;
       loading = false;
     }
+  }
+  function toggleTheme() {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('jobsearch.theme', theme); } catch { /* preference lasts for this page only */ }
   }
   function navigate(value: string) {
     const url = new URL(value, window.location.href);
@@ -130,12 +144,8 @@
     const target = document.querySelector<HTMLElement>(compact ? '#filter-controls > summary' : '#filters-expand');
     target?.focus();
   }
-  function dismissStart(event: PointerEvent) {
-    if (startOpen && event.target instanceof Node && !startMenu?.contains(event.target)) startOpen = false;
-  }
   function rootClick(event: MouseEvent) {
     if (!(event.target instanceof Element)) return;
-    if (startOpen && !startMenu?.contains(event.target)) startOpen = false;
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const anchor = event.target.closest<HTMLAnchorElement>('a[href]');
     if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self') || anchor.getAttribute('href')?.startsWith('#')) return;
@@ -145,25 +155,23 @@
   }
   function keyboard(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (startOpen) { startOpen = false; startMenu?.querySelector('summary')?.focus(); event.preventDefault(); }
-    else if (expanded) { void closeFilters(); event.preventDefault(); }
+    if (expanded) { void closeFilters(); event.preventDefault(); }
   }
   onMount(() => {
     disposed = false;
     const cleanupBookmarks = initializeBookmarks();
+    loadSaved();
     const compactMedia = window.matchMedia('(max-width: 1199px), (max-height: 480px)');
     const smallMedia = window.matchMedia('(max-width: 650px), (max-height: 480px)');
     const resize = () => { compact = compactMedia.matches; small = smallMedia.matches; };
     const pop = () => { void load(new URL(window.location.href), false); };
     resize();
     compactMedia.addEventListener('change', resize); smallMedia.addEventListener('change', resize);
-    window.addEventListener('pointerdown', dismissStart, true);
     window.addEventListener('click', rootClick); window.addEventListener('popstate', pop); window.addEventListener('keydown', keyboard);
     void bootstrap();
     return () => {
       disposed = true; controller?.abort(); cleanupBookmarks(); cleanupBrowserTools();
       compactMedia.removeEventListener('change', resize); smallMedia.removeEventListener('change', resize);
-      window.removeEventListener('pointerdown', dismissStart, true);
       window.removeEventListener('click', rootClick); window.removeEventListener('popstate', pop); window.removeEventListener('keydown', keyboard);
     };
   });
@@ -171,25 +179,30 @@
 
 <svelte:head><title>{title === 'Offene Jobsuche' ? title : `${title} · Offene Jobsuche`}</title></svelte:head>
 <a class="skip" href="#inhalt">Zum Inhalt</a>
-<div class="desktop"><div class={`classic-window raised${expanded && path === '/' ? ' filters-expanded' : ''}`}>
-  <header class="titlebar"><span class="brand"><Icon name="folder" />Offene Jobsuche</span><span class="window-decoration" aria-hidden="true"><span>_</span><span>□</span><span>×</span></span></header>
-  <nav class="window-menu" aria-label="Hauptnavigation"><a href="/" aria-current={path === '/' ? 'page' : undefined}><Icon name="magnifier" />Suche</a><a href="/merkliste" aria-current={path === '/merkliste' ? 'page' : undefined}><Icon name="bookmark" />Gemerkt</a><a href="/statistik" aria-current={path === '/statistik' ? 'page' : undefined}><Icon name="chart" />Statistik</a><a href="/info/ueber" data-secondary-tab aria-current={path.startsWith('/info/') ? 'page' : undefined}><Icon name="information" />Projekt</a><a href="/docs" data-secondary-tab aria-current={path === '/docs' ? 'page' : undefined}><Icon name="document-code" />API</a></nav>
-  <main id="inhalt" tabindex="-1" class={`window-content ${mainClass}`} aria-busy={loading}>
+<div class={`app-shell${expanded && path === '/' ? ' filters-expanded' : ''}`}>
+  <header class="site-header">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Offene Jobsuche</a>
+    <nav class="site-nav" aria-label="Hauptnavigation"><a href="/" aria-current={path === '/' ? 'page' : undefined}>Suche</a><a href="/merkliste" aria-current={path === '/merkliste' ? 'page' : undefined}>Merkliste{#if bookmarks.items.length}<span class="count" aria-label="Gemerkte Stellen">{bookmarks.items.length}</span>{/if}</a><a href="/statistik" aria-current={path === '/statistik' ? 'page' : undefined}>Statistik</a><a href="/info/ueber" data-secondary-tab aria-current={path.startsWith('/info/') ? 'page' : undefined}>Projekt</a><a href="/docs" data-secondary-tab aria-current={path === '/docs' ? 'page' : undefined}>API</a></nav>
+    <button class="btn btn-quiet theme-toggle" type="button" onclick={toggleTheme} aria-label={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'} title={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
+  </header>
+  <main id="inhalt" tabindex="-1" class={mainClass} aria-busy={loading}>
     {#if error}<div class="route-error" role="alert"><p>{error}</p><button class="btn" type="button" onclick={() => config ? load(new URL(window.location.href), false) : bootstrap()}>Erneut versuchen</button></div>{/if}
     {#if config}
       {#if path === '/'}
-        <h1 class="sr-only">Offene Jobsuche</h1><QueryForm bind:query={draft.q} onSearch={apply} />
-        <div class="workspace"><Filters bind:filters={draft} {config} {expanded} {compact} onApply={apply} onOpen={() => expanded = true} onClose={() => void closeFilters()} onReset={reset} />{#if view}<Results {view} {config} onNavigate={navigate} {small} bind:tableViewport />{:else}<section id="ergebnisse" class="results-workspace"><p role="status">{loading ? 'Stellen werden gesucht …' : 'Passe deine Suche an und versuche es erneut.'}</p></section>{/if}</div>
+        <h1 class="sr-only">Offene Jobsuche</h1>
+        <div class="workspace"><Filters bind:filters={draft} {config} areas={view?.map_areas ?? []} {expanded} {compact} onApply={apply} onOpen={() => expanded = true} onClose={() => void closeFilters()} onReset={reset} /><div class="workspace-main"><QueryForm bind:query={draft.q} onSearch={apply} />{#if view}<Results {view} {config} onNavigate={navigate} {small} bind:tableViewport />{:else}<section id="ergebnisse" class="results-workspace"><p class="placeholder" role="status">{loading ? 'Stellen werden gesucht …' : 'Passe deine Suche an und versuche es erneut.'}</p></section>{/if}</div></div>
       {:else if path === '/statistik' && stats}<StatsPage view={stats} />
       {:else if path === '/merkliste'}<BookmarksPage />
       {:else if path === '/docs'}<DocsPage webMCPState={browserTools} />
-      {:else if path.startsWith('/jobs/') && jobDetail}<p class="job-detail-back"><a class="btn" id="back-to-search" href={jobDetail.back_url}><Icon name="arrow-180" />Zurück zur Suche</a></p><JobPreview job={jobDetail.job} standalone />
-      {:else if infoPage}<InfoPage page={infoPage} slug={infoSlug} />
-      {:else if loading}<p role="status">Seite wird geladen …</p>{/if}
-    {:else if loading}<p role="status">Anwendung wird geladen …</p>{/if}
+      {:else if path.startsWith('/jobs/') && jobDetail}<p class="job-detail-back"><a class="btn btn-quiet" id="back-to-search" href={jobDetail.back_url}><Icon name="arrow-left" />Zurück zur Suche</a></p><JobPreview job={jobDetail.job} standalone />
+      {:else if infoPage}<InfoPage page={infoPage} />
+      {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
+    {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
   </main>
-  <footer class="live-statusbar index-stats" aria-label="Aktueller Datenbestand">{#if path === '/' && summary}<span class="sunken index-stat"><Icon name="briefcase" /><span id="shown-count">{view?.result_count || 0}</span><span class="stats-long-label">angezeigt ·</span><span class="stats-short-label">von</span><strong>{summary.open_jobs}</strong> offene Stellen</span><span class="sunken index-stat"><Icon name="building" /><strong>{summary.employer_names}</strong> Arbeitgebernamen</span><span class="sunken index-stat"><Icon name="database" /><strong>{summary.enabled_boards}</strong> Quellen</span><a class="sunken index-stats-link" href="/statistik" aria-label="Statistik öffnen" title="Statistik öffnen"><Icon name="chart" /><span class="stats-link-label">Statistik öffnen</span></a>{:else if jobDetail && path.startsWith('/jobs/')}<span class="sunken">Stellenvorschau · {jobDetail.job.source}</span><a class="sunken" href={jobDetail.back_url}>Zurück zur Suche</a>{:else if path === '/merkliste'}<span class="sunken">Merkliste · nur in diesem Browser</span><a class="sunken" href="/">Zur Suche</a>{:else}<span class="sunken">Originalanzeigen von Arbeitgebern</span><a class="sunken" href="/statistik"><Icon name="chart" />Statistik öffnen</a>{/if}</footer>
-</div></div>
-<nav class="taskbar raised" aria-label="Schnellzugriff"><details id="start-menu" class="start-menu" bind:this={startMenu} bind:open={startOpen}><summary class="start-button btn"><Icon name="application" />Start</summary><nav class="start-panel" aria-label="Seitenübersicht"><a href="/" aria-current={path === '/' ? 'page' : undefined}><Icon name="magnifier" />Suche</a><a href="/statistik" aria-current={path === '/statistik' ? 'page' : undefined}><Icon name="chart" />Statistik</a><a href="/merkliste" aria-current={path === '/merkliste' ? 'page' : undefined}><Icon name="bookmark" />Merkliste <span aria-label="Gemerkte Stellen">{bookmarks.items.length}</span></a><a href="/info/ueber" aria-current={path === '/info/ueber' ? 'page' : undefined}><Icon name="information" />Über das Projekt</a><a href="/info/datenquellen" aria-current={path === '/info/datenquellen' ? 'page' : undefined}><Icon name="database" />Datenquellen</a><a href="/docs" aria-current={path === '/docs' ? 'page' : undefined}><Icon name="document-code" />API-Dokumentation</a><a href="/info/impressum" aria-current={path === '/info/impressum' ? 'page' : undefined}><Icon name="document" />Impressum</a><a href="/info/datenschutz" aria-current={path === '/info/datenschutz' ? 'page' : undefined}><Icon name="lock" />Datenschutz</a></nav></details><a class="taskbar-item btn" href="/"><Icon name="folder" />Offene Jobsuche</a><Clock /></nav>
+  <footer class="site-footer">
+    <p class="index-stats" aria-label="Aktueller Datenbestand">{#if summary}{#if path === '/'}<span id="shown-count">{view?.result_count || 0}</span> angezeigt · {/if}<strong>{summary.open_jobs}</strong> offene Stellen · <strong>{summary.employer_names}</strong> Arbeitgebernamen · <strong>{summary.enabled_boards}</strong> Quellen · <a href="/statistik">Statistik</a>{:else}Originalanzeigen direkt von Arbeitgebern{/if}</p>
+    <nav aria-label="Seitenübersicht"><a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a href="/docs">API</a><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a></nav>
+  </footer>
+</div>
 
 {#if bookmarks.warning && path !== "/merkliste"}<p class="bookmark-message" role="status">{bookmarks.warning}</p>{/if}

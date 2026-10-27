@@ -71,6 +71,8 @@ class SearchFilters(BaseModel):
     required_text: list[LocationText] = Field(default_factory=list, max_length=10)
     excluded_text: list[LocationText] = Field(default_factory=list, max_length=10)
     text_scope: Literal["both", "title", "description"] = "both"
+    # Cosine similarity a meaning-only match must reach; keyword matches always count.
+    min_similarity: float = Field(0.82, ge=0, le=1)
     offer_type: Offer | None = None
     offer_types: list[Offer] = Field(default_factory=list, max_length=6)
     entry_level: bool = False
@@ -83,7 +85,7 @@ class SearchFilters(BaseModel):
     salary_known: bool = False
     sort: SortOrder = "relevance"
     exclude_staffing: bool = False
-    page: int = Field(1, ge=1, le=10)
+    page: int = Field(1, ge=1, le=1000)
     attributes: list[str] = Field(default_factory=list, max_length=20)
     attributes_absent: list[str] = Field(default_factory=list, max_length=20)
 
@@ -223,12 +225,22 @@ def resolve_location(db: Session, value: str) -> tuple[float, float]:
     coordinates = coordinate_values(value)
     if coordinates is not None:
         return coordinates
+    # "70173", "70173 Stuttgart" and "CH-8000 Zürich" (AT/CH share four-digit codes).
+    postal = re.fullmatch(r"(?:([A-Za-z]{2})-)?(\d{4,5})(?:\s+(.+))?", value.strip())
     rows = (
-        lookup_places(db, postal_code=value) if value.isdigit() else lookup_places(db, city=value)
+        lookup_places(
+            db,
+            postal_code=postal[2],
+            city=(postal[3] or "").strip(),
+            country=(postal[1] or "").upper(),
+        )
+        if postal
+        else lookup_places(db, city=value.strip())
     )
-    if not rows or len({region_code(p.region) for p in rows}) != 1:
+    if not rows or len({(p.country, region_code(p.region)) for p in rows}) != 1:
         raise UnknownLocation(
-            f"Ort „{value}“ nicht eindeutig gefunden. Bitte eine Postleitzahl eingeben."
+            f"Ort „{value}“ nicht eindeutig gefunden. "
+            "Bitte PLZ und Ort angeben, z. B. „78224 Singen“."
         )
     rows = unique_points(rows)
     return sum(p.lat for p in rows) / len(rows), sum(p.lon for p in rows) / len(rows)
@@ -474,28 +486,37 @@ def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
     return sorted(scores.items(), key=lambda x: (-x[1]["score"], str(x[0])))
 
 
+PAGE_SIZE = 100
+
+
 def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid") -> dict:
     config = settings()
     where = conditions(db, filters)
     query = filters.q.strip()
     vectors, texts = [], []
+    similarity: dict = {}
     if query:
         if mode != "keyword":
             vector = encoder.query(query)
-            db.execute(select(func.set_config("hnsw.iterative_scan", "strict_order", True)))
-            vectors = list(
-                db.scalars(
-                    select(Job.id)
+            # ponytail: every matching job is ranked (no candidate cap), so this is an exact
+            # sort over all filtered embeddings; fine for thousands of jobs, add an HNSW
+            # LIMIT + iterative scan per page if the index grows to hundreds of thousands.
+            distance = JobEmbedding.embedding.cosine_distance(vector)
+            similarity = {
+                job_id: 1 - float(value)
+                for job_id, value in db.execute(
+                    select(Job.id, distance)
                     .join(JobEmbedding)
                     .where(
                         *where,
                         JobEmbedding.model_key == config.model_key,
                         JobEmbedding.content_hash == Job.content_hash,
+                        distance <= 1 - filters.min_similarity,
                     )
-                    .order_by(JobEmbedding.embedding.cosine_distance(vector), Job.id)
-                    .limit(config.search_candidates)
+                    .order_by(distance, Job.id)
                 )
-            )
+            }
+            vectors = list(similarity)
         if mode != "vector":
             tsquery = func.websearch_to_tsquery("german", query)
             texts = list(
@@ -506,10 +527,11 @@ def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid")
                         Job.search_vector.op("@@")(tsquery),
                     )
                     .order_by(func.ts_rank_cd(Job.search_vector, tsquery).desc(), Job.id)
-                    .limit(config.search_candidates)
                 )
             )
         ranked = rrf(vectors, texts)
+        for job_id, row in ranked:
+            row["similarity"] = round(similarity[job_id], 3) if job_id in similarity else None
         if filters.sort != "relevance" and ranked:
             ranking = dict(ranked)
             recent_ids = db.scalars(
@@ -519,17 +541,13 @@ def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid")
             )
             ranked = [(job_id, ranking[job_id]) for job_id in recent_ids]
     else:
-        ids = list(
-            db.scalars(
-                select(Job.id)
-                .where(*where)
-                .order_by(*sort_order(filters.sort))
-                .limit(config.search_candidates)
-            )
-        )
-        ranked = [(i, {"score": 0, "vector_rank": None, "text_rank": None}) for i in ids]
-    start = (filters.page - 1) * 20
-    selected = ranked[start : start + 20]
+        ids = list(db.scalars(select(Job.id).where(*where).order_by(*sort_order(filters.sort))))
+        ranked = [
+            (i, {"score": 0, "vector_rank": None, "text_rank": None, "similarity": None})
+            for i in ids
+        ]
+    start = (filters.page - 1) * PAGE_SIZE
+    selected = ranked[start : start + PAGE_SIZE]
     rows = {
         job.id: job
         for job in db.scalars(
@@ -543,7 +561,7 @@ def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid")
             if job_id in rows
         ],
         "page": filters.page,
-        "has_more": filters.page < 10 and len(ranked) > start + 20,
+        "has_more": len(ranked) > start + PAGE_SIZE,
         "candidate_count": len(ranked),
     }
 

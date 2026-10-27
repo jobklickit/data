@@ -9,6 +9,7 @@ class Ranking(BaseModel):
     score: float
     vector_rank: int | None
     text_rank: int | None
+    similarity: float | None = None
 
 
 class JobPublic(BaseModel):
@@ -42,7 +43,7 @@ class SearchResponse(BaseModel):
     results: list[SearchHit]
     page: int
     has_more: bool
-    candidate_count: int = Field(description="Candidates retrieved, not a total result count")
+    candidate_count: int = Field(description="Total number of matching jobs across all pages")
 
 
 class SourceLink(BaseModel):

@@ -92,31 +92,18 @@ source is still open.
 
 ## Offline geographic data
 
-[`data/wikidata_places.json`](../data/wikidata_places.json) is a versioned, reduced
-snapshot of **46 selected German cities**, their checked names/aliases, coordinates,
-and any explicit five-digit postal codes. Source item URLs and revisions are retained.
-Wikidata structured data is [CC0](https://www.wikidata.org/wiki/Wikidata:Licensing).
-This designation applies to the geographic data, not to this project's software.
+`jobsearch import-places` imports operator-obtained GeoNames `DE`, `AT` or `CH`
+`.zip`/`.txt` files into PostgreSQL; workplaces in all three countries are accepted.
+The dataset is [CC BY 4.0 with attribution](https://download.geonames.org/export/zip/).
+Each import replaces the country's lookup rows. German company postcodes and Swiss
+rows without an accuracy marker are excluded. Setup and crawling preserve imported
+geodata; no geographic dataset is bundled or automatically downloaded.
 
-The snapshot loads into PostgreSQL during seeding and before a crawl, so no manual
-GeoNames download is required to get started. Search and normalization make no live
-geocoding requests. A `city_point` is an approximate locality coordinate: it is neither
-an employer's workplace entrance nor a postal-area centroid. Postal ranges are not
-expanded, unknown postcodes remain unknown, and observed name collisions are not
-silently merged. Unsupported localities can still reduce ingestion coverage.
-
-Administrative refreshes use the permitted JSON linked-data interface
-`https://www.wikidata.org/wiki/Special:EntityData/{QID}.json`, through the same polite
-HTTP client. The more specific JSON allowance in
-[Wikidata robots.txt](https://www.wikidata.org/robots.txt) matters. Its disallowed
-SPARQL and `/w/` interfaces are not used as workarounds. Refreshing retains the old
-complete snapshot if any requested item fails validation. See Wikidata's
-[data-access documentation](https://www.wikidata.org/wiki/Wikidata:Data_access).
-
-`jobsearch import-places` also accepts an operator-obtained GeoNames `DE.zip` or
-`DE.txt` for wider postal coverage. That dataset is [CC BY 4.0 with attribution](https://download.geonames.org/export/zip/).
-An import is optional. The application does not automatically fetch a disallowed
-download endpoint or describe the bundled Wikidata sample as a national postal register.
+Search and normalization make no live geocoding requests. A `postal_centroid` uses
+matching postal lookup points; a `city_centroid` averages distinct points for a city.
+These are approximate coordinates, not employer workplace entrances or precise
+postal-area geometry. Unknown postcodes remain unknown, and ambiguous names require
+more specific input. Unsupported localities can still reduce ingestion coverage.
 
 ## Documented for later; not implemented
 

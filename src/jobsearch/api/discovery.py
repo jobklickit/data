@@ -149,7 +149,7 @@ Radius is approximate straight-line distance, never driving or public-transport 
 
 Search uses local CPU embeddings and German full text with reciprocal-rank fusion.
 No external LLM call runs in the search request. Ranking is not paid placement.
-Results are paginated over bounded candidates; candidate counts are not total hit counts.
+Results are paginated, 100 per page; candidate_count is the total number of matching jobs.
 Honor per-key/IP quotas, 429/Retry-After and 503 backoff; avoid bulk crawling.
 
 ## MCP

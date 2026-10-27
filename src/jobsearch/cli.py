@@ -9,12 +9,12 @@ from pathlib import Path
 import yaml
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from jobsearch.db import session
 from jobsearch.db.models import Company, Place
-from jobsearch.locations import bootstrap_places
+from jobsearch.ingestion.geocode import COUNTRIES, region_code
 from jobsearch.sources.urls import safe_url
 
 logger = logging.getLogger(__name__)
@@ -41,36 +41,58 @@ def seed(path: Path) -> int:
                     },
                 )
             )
-        bootstrap_places(db)
     return len(rows)
 
 
+def geonames_row(row: list[str]) -> dict | None:
+    """One GeoNames postal row as a Place, or None for unusable/non-locality rows."""
+    if len(row) < 12 or row[0] not in COUNTRIES or not row[9] or not row[10]:
+        return None
+    country, postal_code, city, region, state = row[:5]
+    if country == "DE":
+        # German bulk-recipient postcodes ("70131 LBS Süd") are companies, not localities;
+        # GeoNames gives them a numeric instead of the two-letter state code.
+        if state.isdigit():
+            return None
+        region = region_code(region)
+    elif country == "AT":
+        region = f"AT-{int(state)}" if state.isdigit() else region
+    elif country == "CH":
+        # Swiss rows without an accuracy value are PO boxes and firms ("8081 Zürich Helsana").
+        if not row[11]:
+            return None
+        region = f"CH-{state}" if state else region
+    return dict(
+        country=country,
+        postal_code=postal_code,
+        city=city,
+        region=region,
+        lat=float(row[9]),
+        lon=float(row[10]),
+    )
+
+
 def import_places(path: Path) -> int:
-    """Read a manually obtained GeoNames DE.zip/DE.txt; no online geocoding."""
+    """Replace one country's postcodes from a manually obtained GeoNames file (DE/AT/CH.zip
+    or .txt from download.geonames.org/export/zip/); no online geocoding."""
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
-            text = archive.read("DE.txt").decode("utf-8")
+            text = archive.read(path.stem + ".txt").decode("utf-8")
     else:
         text = path.read_text()
     records = {}
     for row in csv.reader(io.StringIO(text), delimiter="\t"):
-        if len(row) < 12 or row[0] != "DE" or not row[9] or not row[10]:
-            continue
-        records[(row[1], row[2])] = dict(
-            postal_code=row[1], city=row[2], region=row[3], lat=float(row[9]), lon=float(row[10])
-        )
+        if place := geonames_row(row):
+            records[(place["country"], place["postal_code"], place["city"])] = place
+    if not records:
+        raise SystemExit("No usable GeoNames rows for a supported country")
+    countries = {country for country, _, _ in records}
     with session() as db:
+        # Replace, so rows filtered out by a newer importer don't linger.
+        db.execute(delete(Place).where(Place.country.in_(countries)))
         values = list(records.values())
         for start in range(0, len(values), 500):
-            statement = insert(Place).values(values[start : start + 500])
-            db.execute(
-                statement.on_conflict_do_update(
-                    index_elements=[Place.postal_code, Place.city],
-                    set_={
-                        key: getattr(statement.excluded, key) for key in ("region", "lat", "lon")
-                    },
-                )
-            )
+            db.execute(insert(Place).values(values[start : start + 500]))
     return len(records)
 
 
@@ -92,10 +114,6 @@ def main():
     sub.add_parser("embed")
     sub.add_parser("crawl")
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
-    sub.add_parser("bootstrap-places", help="Load the bundled offline Wikidata snapshot")
-    sub.add_parser(
-        "refresh-places", help="Refresh bundled city data via permitted Wikidata JSON URLs"
-    )
     sub.add_parser("enrich", help="Run optional crawl-time attribute extraction")
     p = sub.add_parser("evaluate")
     p.add_argument("--file", type=Path, default=Path("evaluation/queries.yaml"))
@@ -110,24 +128,6 @@ def main():
         print(json.dumps(database_stats(), ensure_ascii=False, indent=2))
     elif args.command == "import-places":
         print(json.dumps({"places": import_places(args.file)}))
-    elif args.command == "bootstrap-places":
-        with session() as db:
-            print(json.dumps({"places": bootstrap_places(db)}))
-    elif args.command == "refresh-places":
-        import asyncio
-
-        from jobsearch.config import settings
-        from jobsearch.locations import refresh_snapshot
-        from jobsearch.sources.http import PoliteClient
-
-        async def refresh():
-            async with PoliteClient(settings()) as client:
-                return await refresh_snapshot(client)
-
-        snapshot = asyncio.run(refresh())
-        with session() as db:
-            bootstrap_places(db)
-        print(json.dumps({"cities": len(snapshot["places"])}))
     elif args.command == "create-key":
         from jobsearch.api.auth import create_key
 
@@ -162,7 +162,7 @@ def main():
             try:
                 logger.info("Applying database migrations")
                 command.upgrade(Config("alembic.ini"), "head")
-                logger.info("Loading company registry and offline location data")
+                logger.info("Loading company registry")
                 seed(Path("data/companies.yaml"))
                 print(json.dumps(crawl(), ensure_ascii=False, indent=2))
                 logger.info("Loading the local CPU embedding model")

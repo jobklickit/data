@@ -126,7 +126,16 @@ def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
     ranks = job.get("ranking", {})
     explanations = []
     if ranks.get("vector_rank") is not None:
-        explanations.append(f"Semantische Suche: Rang {ranks['vector_rank']}.")
+        similarity = ranks.get("similarity")
+        explanations.append(
+            f"Semantische Suche: Rang {ranks['vector_rank']}"
+            + (
+                f", Ähnlichkeit {similarity:.2f}".replace(".", ",")
+                if similarity is not None
+                else ""
+            )
+            + "."
+        )
     if ranks.get("text_rank") is not None:
         explanations.append(f"Stichwortsuche: Rang {ranks['text_rank']}.")
     if not explanations:
@@ -198,6 +207,12 @@ def filter_chips(filters: SearchFilters) -> list[dict[str, str]]:
         add("Ausgeschlossene Orte: ganze Anzeige ausblenden", exclude_location_mode="workplace")
     if filters.located_only:
         add("Nur mit Kartenpunkt", located_only=False)
+    default_similarity = SearchFilters.model_fields["min_similarity"].default
+    if filters.q.strip() and filters.min_similarity != default_similarity:
+        add(
+            f"Ähnlichkeit ≥ {filters.min_similarity:.2f}".replace(".", ","),
+            min_similarity=default_similarity,
+        )
     scope = {"both": "Text", "title": "Titel", "description": "Beschreibung"}[filters.text_scope]
     for name, prefix in (("required_text", "enthält"), ("excluded_text", "ohne")):
         values = getattr(filters, name)

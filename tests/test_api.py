@@ -191,7 +191,7 @@ def web(monkeypatch):
     areas = MagicMock(return_value=[])
     monkeypatch.setattr(app_module, "search_areas", areas)
 
-    def retrieve(db, encoder, filters):
+    def retrieve(db, encoder, filters, **_):
         return {"results": [], "page": filters.page, "has_more": False, "candidate_count": 0}
 
     retrieval = MagicMock(side_effect=retrieve)
@@ -424,7 +424,10 @@ def test_public_search_selection_falls_back_to_visible_results_and_degree_confli
         "has_more": False,
         "candidate_count": 2,
     }
-    web.db.scalars.return_value = ["present", "absent"]
+    web.db.scalars.return_value = [
+        SimpleNamespace(job_id=second_id, status="present"),
+        SimpleNamespace(job_id=second_id, status="absent"),
+    ]
     response = web.client.get("/web/search", params={"selected": str(second_id)})
     assert response.json()["selected_job"]["id"] == str(second_id)
     assert response.json()["selected_job"]["degree_label"] == "Widersprüchliche Angaben"
@@ -606,3 +609,24 @@ def test_browser_response_allowlists_decoration_and_nested_bookmark_extras(web, 
         assert response.status_code == 200
         assert "PRIVATE_" not in response.text
         assert "description_text" not in response.text and "evidence" not in response.text
+
+
+def test_suggestions_return_value_label_pairs_and_reject_short_input(web, monkeypatch):
+    monkeypatch.setattr("jobsearch.api.app.resolve_location", lambda db, value: (48.77, 9.18))
+    web.db.execute.return_value = MagicMock()
+    web.db.execute.return_value.all.return_value = [("70173", "Stuttgart", "DE", "DE-BW")]
+    response = web.client.get("/web/suggest", params={"kind": "place", "q": "701"})
+    assert response.json() == [
+        {"value": "70173 Stuttgart", "label": "Baden-Württemberg", "lat": 48.77, "lon": 9.18}
+    ]
+    web.db.execute.return_value.all.return_value = [
+        ("Singen", "DE", "DE-BW", "78224", "78224", 1),
+        ("Neudorf", "AT", "AT-3", "3335", "5231", 2),
+    ]
+    response = web.client.get("/web/suggest", params={"kind": "place", "q": "Sin"})
+    assert [(row["value"], row["label"]) for row in response.json()] == [
+        ("Singen", "78224 · Baden-Württemberg"),
+        ("3335 Neudorf", "3335–5231 · Österreich"),
+    ]
+    assert web.client.get("/web/suggest", params={"kind": "place", "q": "7"}).status_code == 422
+    assert web.client.get("/web/suggest", params={"kind": "other", "q": "70"}).status_code == 422

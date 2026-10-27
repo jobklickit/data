@@ -53,7 +53,7 @@ def cache_control(path: str, status_code: int) -> str:
         # Vite filenames contain a content hash; a changed build changes the URL.
         return "public, max-age=31536000, immutable"
     if path.startswith("/static/"):
-        # Legacy CSS/fonts/vendor URLs are stable; keep their freshness short.
+        # Unhashed CSS/vendor URLs are stable; keep their freshness short.
         return "public, max-age=300, must-revalidate"
     return "no-store"
 

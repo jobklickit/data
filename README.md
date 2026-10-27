@@ -10,20 +10,12 @@ vectors share one PostgreSQL database. No accounts, tracking, external fonts or 
 Node 24 is used for frontend development and builds; production runs Python behind
 an Nginx reverse proxy, without a Node process.
 
-The interface uses Windows Classic/NT styling and the locally served W95FA font by
-Alina Sava / FontsArena (SIL OFL). The unchanged font, upstream license and source
-credit are in [static/fonts](src/jobsearch/web/static/fonts/README.txt). German
-umlauts, ß and € are included; system fonts cover missing symbols. No font CDN is used.
-Navigation, filters, job actions and statistics use locally served 16px Fugue Icons
-3.5.6 by Yusuke Kamiyamane (CC BY 3.0). The unmodified subset, upstream license and
-usage notes are in [static/vendor/fugue](src/jobsearch/web/static/vendor/fugue/README.txt),
-with visible attribution on the project page. Icons retain text labels and need no
-external service or JavaScript icon library.
-
-The Windows Classic/NT interface has sortable results, persistent scrollbars, an
-expandable filter view and an original-posting preview. Small screens open previews
+The interface is a plain, light/dark web UI using system fonts and inline SVG icons,
+with no font CDN or icon library. Every search rule stays visible: a filter sidebar
+(or full-screen filter view), removable chips for active rules, sortable results with
+the ranking reasons shown per row, and an original-posting preview. Small screens open previews
 at `/jobs/{id}`; URLs retain the search filters and selected row. Svelte components
-own navigation, pending filter edits, dropdowns and scrolling. Search explanations
+own navigation and pending filter edits. Search explanations
 show retrieval ranks rather than invented match percentages.
 
 The HTML interface requires JavaScript. FastAPI serves an application shell;
@@ -33,7 +25,8 @@ documentation without executing JavaScript. Both variants carry `Vary: Accept`.
 This does not provide HTML SSR/SEO parity. `/docs` describes the keyed JSON API;
 `/docs/api.md`, `/auth.md`, `/llms.txt` and `/openapi.json` are machine-readable.
 
-Browser location and an optional radius map complement typed places. The Merkliste
+Browser location and an optional radius map complement typed places. Named saved
+searches live in localStorage (`jobsearch.searches.v1`, up to 50). The Merkliste
 retains the existing `jobsearch.bookmarks.v1` localStorage format: up to 200 public
 metadata snapshots, with no account/server sync or availability check. The bottom
 status bar distinguishes displayed results from total open index jobs.
@@ -49,8 +42,9 @@ docker compose up --build
 
 Open <http://localhost:8000>; API documentation is at <http://localhost:8000/docs>.
 The first startup applies generated Alembic revisions, seeds 23 registered boards
-(22 enabled in the versioned seed; Vector remains disabled), loads the bundled
-Wikidata locations and downloads the pinned E5 model. Search loads cached model files only. An empty index is expected before the first crawl:
+(22 enabled in the versioned seed; Vector remains disabled) and downloads the pinned
+E5 model. Import GeoNames postal data as described under [Offline locations](#offline-locations)
+before crawling. Search loads cached model files only. An empty index is expected before the first crawl:
 
 ```sh
 make crawl
@@ -185,27 +179,28 @@ RAM on the target host. Compose memory limits apply per container.
 
 ## Offline locations
 
-No manual postal-file download is required. Setup and crawling idempotently import
-the versioned Wikidata snapshot: **46 German cities/towns**, additional BW coverage,
-known aliases and explicitly enumerated postcodes. It is not a complete German postal
-register. Unknown places remain unknown; postcode ranges are never expanded.
-
-Coordinates from Wikidata are `city_point` values, even when a postcode is associated
-with the city. They are not precise workplace addresses or postal-area centroids.
-All search-time geocoding uses PostgreSQL; no online Wikidata/geocoder calls occur.
+Locations use GeoNames postal data for Germany, Austria and Switzerland, imported
+into PostgreSQL. Setup and crawling preserve the imported geodata; no fallback city
+dataset is bundled. Unknown places remain unknown. All search-time geocoding uses
+PostgreSQL; no online geocoder calls occur.
 
 ```sh
-make bootstrap-places
-# Optional administrative refresh, from the writable source checkout:
-uv run jobsearch refresh-places
-# Optional wider coverage using a separately obtained open postal dataset:
-uv run jobsearch import-places /path/to/DE.zip
+# Postcodes for Germany, Austria and Switzerland, downloaded manually from
+# https://download.geonames.org/export/zip/ (its robots.txt forbids automated fetching):
+uv run jobsearch import-places data/geonames/DE.zip   # likewise AT.zip, CH.zip
 ```
 
-Refresh uses permitted Wikidata JSON entity URLs and retains the old snapshot if any
-record fails. See [coverage, CC0 and provenance](data/wikidata.README.md).
+Each import replaces that country's postcodes. German company postcodes ("70131 LBS Süd")
+and Swiss PO-box rows are skipped. Jobs are kept when their workplace is in DE, AT or CH.
+Lookup coordinates are approximate: matching postal rows yield `postal_centroid`
+values, while city lookups average distinct imported points as `city_centroid` values.
+Valid coordinates supplied by a job feed retain their source precision.
+Place suggestions show the postcode; ambiguous names resolve as "PLZ Ort" (`78224 Singen`,
+`CH-8000` for the Swiss 8000). GeoNames is CC BY 4.0 and is credited on the maps and the
+data-sources page.
+
 See [postal-data options and their limits](docs/postcodes.md) for broader coverage;
-no full GeoNames dataset is bundled or automatically imported.
+GeoNames files are not bundled or automatically downloaded.
 
 „Standort nutzen“ requests browser permission only after a click, on HTTPS or
 localhost. The coordinates are shown in the location field and sent to this app as

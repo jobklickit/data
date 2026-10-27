@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from jobsearch.attributes import RULE_VERSION, extract_attributes
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
-from jobsearch.ingestion.geocode import german_locations
+from jobsearch.ingestion.geocode import supported_locations
 from jobsearch.ingestion.normalize import NormalizedJob, normalize
 from jobsearch.sources.base import CrawlResult
 
@@ -154,7 +154,7 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                     closed_ids.add(raw.source_job_id)
                     continue
             observed_ids.add(raw.source_job_id)
-            locations = german_locations(db, raw.locations)
+            locations = supported_locations(db, raw.locations)
             existing = db.get(JobSource, (company.id, raw.source_job_id))
             if not locations:
                 skipped_location += 1

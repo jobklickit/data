@@ -30,8 +30,8 @@
 <form id="search-form" class="search-band" role="search" onsubmit={event => { event.preventDefault(); onSearch(); }}>
   <label for="q">Was möchtest du machen? Beschreib es in deinen eigenen Worten.</label>
   <div class="search-row">
-    <div class="search-input sunken"><Icon name="magnifier" /><textarea id="q" name="q" rows="1" role="searchbox" aria-multiline="true" maxlength="300" placeholder="Etwas mit Computern, aber praktisch und ohne Studium" aria-describedby="beispiele" bind:this={input} bind:value={query} oninput={resize} onkeydown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); input.form?.requestSubmit(); } }}></textarea></div>
-    <button class="btn btn-default" type="submit"><Icon name="magnifier" />Suchen</button>
+    <div class="search-input"><Icon name="search" /><textarea id="q" name="q" rows="1" role="searchbox" aria-multiline="true" maxlength="300" placeholder="Etwas mit Computern, aber praktisch und ohne Studium" aria-describedby="beispiele" bind:this={input} bind:value={query} oninput={resize} onkeydown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); input.form?.requestSubmit(); } }}></textarea></div>
+    <button class="btn btn-primary" type="submit"><Icon name="search" />Suchen</button>
   </div>
-  <p id="beispiele" class="search-hint">Zum Beispiel: „Computer reparieren ohne Studium“ oder „Menschen helfen und draußen arbeiten“.<span>Suche nach Bedeutung und Stichwörtern.</span></p>
+  <p id="beispiele" class="search-hint">Zum Beispiel „Computer reparieren ohne Studium“. Jede weitere Regel legst du in den Filtern fest.</p>
 </form>

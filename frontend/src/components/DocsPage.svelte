@@ -1,12 +1,11 @@
 <script lang="ts">
-  import Icon from './Icon.svelte';
   import type { WebMCPState } from '../lib/webmcp';
   let { webMCPState = 'unsupported' }: { webMCPState?: WebMCPState } = $props();
 </script>
-<h1><Icon name="document-code" />Öffentliche API</h1>
+<h1>Öffentliche API</h1>
 <p>Snippets und Metadaten. API-Schlüssel im Header <code>X-API-Key</code> erforderlich.</p>
 <ul><li><code>GET /api/v1/search?q=Ausbildung</code> — Suche mit den Filtern der Website.</li><li><code>GET /api/v1/jobs/{'{id}'}</code> — Metadaten einer offenen Stelle.</li><li><code>GET /api/v1/attributes</code> — Verfügbare Merkmale.</li><li><code>GET /health</code> — Status ohne API-Schlüssel.</li></ul>
-<p><a href="/openapi.json"><Icon name="document-code" />OpenAPI-Spezifikation (JSON)</a></p>
+<p><a href="/openapi.json">OpenAPI-Spezifikation (JSON)</a></p>
 <p>Limit erreicht: Status 429 mit <code>Retry-After</code>.</p>
 
 <h2>Für Agenten</h2>

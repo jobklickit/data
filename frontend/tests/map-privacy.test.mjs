@@ -16,7 +16,7 @@ async function loader(t) {
   t.after(() => { globalThis.document = previous.document; globalThis.window = previous.window; });
   const script = source.match(/<script module lang="ts">([\s\S]*?)<\/script>/)[1];
   const js = ts.transpileModule(script, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
-  return { module: await import(moduleURL(`${js}\nexport { loadLeaflet };`)), assets };
+  return { module: await import(moduleURL(js)), assets };
 }
 
 test('map import and initial render load neither local Leaflet assets nor external tiles', async t => {
@@ -25,7 +25,8 @@ test('map import and initial render load neither local Leaflet assets nor extern
   const compiled = compile(source, { filename: 'MapPanel.svelte', generate: 'server' }).js.code
     .replace("'svelte/internal/server'", JSON.stringify(import.meta.resolve('svelte/internal/server')))
     .replace("from 'svelte'", `from ${JSON.stringify(import.meta.resolve('svelte'))}`)
-    .replace("'../lib/bookmarks'", JSON.stringify(new URL('../src/lib/bookmarks.ts', import.meta.url).href));
+    .replace("'../lib/bookmarks'", JSON.stringify(new URL('../src/lib/bookmarks.ts', import.meta.url).href))
+    .replace("'./InfoTip.svelte'", JSON.stringify(moduleURL('export default function InfoTip() {}')));
   const component = await import(moduleURL(compiled));
   const html = render(component.default, { props: { points: [], areas: [] } }).body;
   assert.match(html, /Karte öffnen/);

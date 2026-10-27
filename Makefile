@@ -32,7 +32,7 @@ migration:
 migrate:
 	uv run alembic upgrade head
 
-.PHONY: dev bootstrap-places enrich check-db frontend-install frontend-build frontend-dev
+.PHONY: dev enrich check-db frontend-install frontend-build frontend-dev
 dev:
 	FRONTEND_DEV_URL=http://localhost:5173 uv run --extra embeddings uvicorn jobsearch.api.app:app --host 127.0.0.1 --port 8000 --no-access-log
 frontend-install:
@@ -42,8 +42,6 @@ frontend-build:
 	npm --prefix frontend run build
 frontend-dev:
 	npm --prefix frontend run dev
-bootstrap-places:
-	docker compose run --build --rm --no-deps app jobsearch bootstrap-places
 enrich:
 	docker compose run --build --rm --no-deps app jobsearch enrich
 check-db:

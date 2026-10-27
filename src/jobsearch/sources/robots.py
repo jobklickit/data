@@ -1,8 +1,7 @@
 """Robots path policy with RFC 9309 wildcard and most-specific-match semantics.
 
 urllib.robotparser uses first-match rules and does not implement wildcard patterns.
-That incorrectly denies Wikidata's explicit formatted EntityData allowance. This
-small parser supports group merging, UTF-8/percent normalization, '*' and terminal
+This parser supports group merging, UTF-8/percent normalization, '*' and terminal
 '$', plus the non-standard crawl-delay extension. Access failures remain the HTTP
 client's responsibility and are handled conservatively there.
 """

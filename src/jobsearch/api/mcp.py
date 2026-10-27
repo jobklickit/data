@@ -81,7 +81,7 @@ async def _invoke(callback: Callable[..., object], *args: object) -> object:
         return await run_in_threadpool(callback, *args)
     except UnknownLocation:
         raise _PublicToolFailure(
-            "Ort nicht eindeutig gefunden. Bitte eine Postleitzahl angeben."
+            "Ort nicht eindeutig gefunden. Bitte PLZ und Ort angeben, z. B. „78224 Singen“."
         ) from None
     except InferenceBusy:
         raise _PublicToolFailure("Suche ausgelastet. Bitte gleich erneut versuchen.") from None
@@ -125,8 +125,8 @@ def build_mcp(
         Pass an object under 'filters'; {} browses current jobs. Combine regions
         ['DE-BW'] with include_remote_anywhere=true for BW OR fully remote jobs.
         Required/excluded text rules are literal, case-insensitive substrings.
-        Result ranks are retrieval ranks, not probabilities. candidate_count is
-        a bounded retrieval count, not the total number of matching jobs.
+        Result ranks are retrieval ranks, not probabilities. Pages hold 100 jobs;
+        candidate_count is the total number of matching jobs.
         """
         try:
             return SearchResponse.model_validate(await _invoke(services.search, filters))

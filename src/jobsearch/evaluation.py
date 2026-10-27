@@ -261,7 +261,7 @@ def evaluate_cases(
             "rrf_k": config.rrf_k,
             "vector_weight": config.rrf_vector_weight,
             "text_weight": config.rrf_text_weight,
-            "candidate_limit_per_branch": config.search_candidates,
+            "candidate_limit_per_branch": None,
         },
         "total_queries": len(reports),
         "fully_judged_queries": len(judged),

@@ -4,7 +4,7 @@ export const defaultFilters: Filters = {
   q: '', location: '', latitude: null, longitude: null, radius_km: 25,
   locations: [], location_radii: [], excluded_locations: [], excluded_location_radii: [],
   regions: [], excluded_regions: [], include_remote_anywhere: false, exclude_location_mode: 'workplace',
-  located_only: false, required_text: [], excluded_text: [], text_scope: 'both',
+  located_only: false, required_text: [], excluded_text: [], text_scope: 'both', min_similarity: 0.82,
   offer_type: null, offer_types: [], employment_type: null, employment_types: [],
   entry_level: false, remote: null, remote_modes: [], posted_days: null, seen_days: null,
   salary_known: false, sort: 'relevance', exclude_staffing: false, page: 1, attributes: [], attributes_absent: [],

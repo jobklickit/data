@@ -35,7 +35,6 @@ class Settings(BaseSettings):
     rrf_vector_weight: float = Field(1, ge=0)
     rrf_text_weight: float = Field(1, ge=0)
     rrf_k: int = Field(60, ge=1)
-    search_candidates: int = Field(200, ge=10, le=2000)
     api_requests_per_minute: int = Field(30, ge=1)
     web_requests_per_minute: int = Field(20, ge=1)
     rate_limit_secret: str = "replace-before-public-use"

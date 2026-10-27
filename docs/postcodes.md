@@ -1,8 +1,11 @@
 # German towns and postcodes: coverage and sources
 
-Research checked on **24 October 2026**. The application's bundled Wikidata snapshot
-contains 46 selected municipalities. That is our seed coverage, not a limit on how
-many German places exist in Wikidata.
+Research checked on **24 October 2026**. Location lookup uses imported GeoNames
+postal data. `jobsearch import-places` accepts manually obtained `DE.zip`, `AT.zip`
+and `CH.zip` postal files. Each import replaces the country's lookup rows. German
+company postcodes and Swiss rows without an accuracy marker are excluded. No
+geographic dataset is bundled. English feed names “Vienna” and “Zurich” resolve
+through country-scoped aliases to imported “Wien” and “Zürich” rows.
 
 ## What “complete” would mean
 
@@ -211,21 +214,15 @@ The existing `Place` table cannot represent these area points' source/license/pr
 and has mandatory town/state assumptions that this dataset cannot satisfy. A future
 importer needs suitable provenance storage and a clear precedence policy before
 postcode-radius lookup can use these records. Do not relabel them as cities or merge
-them into the bundled CC0 Wikidata snapshot.
+them into the existing postal lookup table without suitable provenance storage.
 
 ## Recommended order for this project
 
-1. Expand offline lookup using the small GeoNames postal dump, keeping current
-   Wikidata aliases and all source/precision information. Validate format, country,
+1. Maintain offline lookup using the small GeoNames postal dumps, keeping
+   source/precision information. Validate format, country,
    coordinates and state aliases before import; do not publish raw record counts as
    a town-completeness claim.
 2. Compare municipality coverage against a pinned Destatis GV-ISys release. Report
    unmatched/ambiguous towns, known PLZ and geocoding coverage publicly.
 3. Add OpenPLZ/OSM locality and district relationships or BKG name/coordinate data
    when their additional coverage justifies the import and license handling.
-
-Wikidata remains useful for aliases, stable entity IDs and curated CC0 corrections.
-Its [data-access documentation](https://www.wikidata.org/wiki/Wikidata:Data_access)
-recommends choosing access methods to match the workload, and explains why fetching
-individual entities is not suited to bulk discovery. Expanding beyond the selected
-46 entities is possible, but does not establish a complete postal register.

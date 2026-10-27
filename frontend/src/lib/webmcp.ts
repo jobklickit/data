@@ -54,10 +54,10 @@ function rules(config: Config): Record<keyof Filters, Rule> {
     q: text(300), location: text(100), latitude: optionalNull(number(-90, 90, false)), longitude: optionalNull(number(-180, 180, false)), radius_km: number(1, 500),
     locations: list(text(100), 5), location_radii: list(number(1, 500), 5), excluded_locations: list(text(100), 5), excluded_location_radii: list(number(1, 500), 5),
     regions: list(states, 16), excluded_regions: list(states, 16), include_remote_anywhere: bool, exclude_location_mode: choice(['workplace', 'job']), located_only: bool,
-    required_text: list(text(100), 10), excluded_text: list(text(100), 10), text_scope: choice(['both', 'title', 'description']),
+    required_text: list(text(100), 10), excluded_text: list(text(100), 10), text_scope: choice(['both', 'title', 'description']), min_similarity: number(0, 1, false),
     offer_type: optionalNull(offers), offer_types: list(offers, 6), employment_type: optionalNull(hours), employment_types: list(hours, 2), entry_level: bool,
     remote: optionalNull(modes), remote_modes: list(modes, 3), posted_days: optionalNull(number(1, 365)), seen_days: optionalNull(number(1, 365)), salary_known: bool,
-    sort: choice(config.sort_options.map(item => item.value)), exclude_staffing: bool, page: number(1, 10), attributes: list(attributes, 20), attributes_absent: list(attributes, 20),
+    sort: choice(config.sort_options.map(item => item.value)), exclude_staffing: bool, page: number(1, 1000), attributes: list(attributes, 20), attributes_absent: list(attributes, 20),
   };
 }
 function object(value: unknown): value is Record<string, unknown> {

@@ -29,7 +29,7 @@
   let styleRequest: Promise<void> | undefined;
   let scriptRequest: Promise<void> | undefined;
   function leaflet(): Leaflet | undefined { return (window as Window & { L?: Leaflet }).L; }
-  function loadLeaflet(): Promise<Leaflet> {
+  export function loadLeaflet(): Promise<Leaflet> {
     if (leafletReady) return leafletReady;
     leafletReady = Promise.all([
       stylesheetLoaded ? Promise.resolve() : (styleRequest ??= new Promise<void>((resolve, reject) => {
@@ -60,6 +60,7 @@
   import { onMount, tick } from 'svelte';
   import type { MapArea, MapPoint } from '../lib/types';
   import { safeOriginalUrl } from '../lib/bookmarks';
+  import InfoTip from './InfoTip.svelte';
   let { points, areas, regions = [], excludedRegions = [], regionLabels = {}, includeRemoteAnywhere = false, selected = '', error = null }:
     { points: MapPoint[]; areas: MapArea[]; regions?: string[]; excludedRegions?: string[]; regionLabels?: Record<string, string>; includeRemoteAnywhere?: boolean; selected?: string; error?: string | null } = $props();
   let expanded = $state(consentGranted);
@@ -125,7 +126,7 @@
     map.invalidateSize({ pan: false });
     if (areaBounds.length) map.fitBounds(areaBounds, { padding: [14, 14], maxZoom: 13, animate: false });
     else if (pointBounds.length) map.fitBounds(pointBounds, { padding: [18, 18], maxZoom: 12, animate: false });
-    else map.fitBounds([[47.25, 5.8], [55.1, 15.1]], { animate: false });
+    else map.fitBounds([[45.8, 5.8], [55.1, 17.2]], { animate: false });
     const included = visibleAreas.filter(area => !area.excluded).length;
     status = `${included} Suchgebiete · ${visibleAreas.length - included} ausgeschlossene Gebiete · ${visiblePoints.length} Kartenpunkte der angezeigten Stellen.`;
   }
@@ -146,7 +147,7 @@
       map.attributionControl.setPrefix(false);
       let reported = false;
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors',
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a> contributors · Orte: <a href="https://www.geonames.org/" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0)',
         referrerPolicy: 'origin', updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 1, maxZoom: 17,
       }).on('tileerror', () => {
         if (!disposed && !reported) status = 'Einige Kartenkacheln fehlen. Stellenliste und Suchgebiete bleiben verfügbar.';
@@ -184,7 +185,7 @@
 </script>
 
 <details class="job-map-panel" bind:open={expanded}>
-  <summary>Karte · Suchgebiete</summary>
+  <summary>Karte · Suchgebiete<InfoTip label="Hinweis zur Karte" text="Blau: Suchgebiete. Rot gestrichelt: ausgeschlossene Gebiete. Kreise zeigen Luftlinie, keine Fahrzeit. Kartenpunkte sind teilweise ungefähre Orts- oder PLZ-Punkte und zeigen die bekannten Arbeitsorte der angezeigten Stellen." /></summary>
   {#if regions.length || excludedRegions.length || includeRemoteAnywhere}
     <p class="hint map-filter-summary">
       {#if regions.length}Bundesländer: {regions.map(code => regionLabels[code] || code).join(', ')}.{/if}
@@ -194,13 +195,11 @@
     </p>
   {/if}
   {#if error}<p class="hint">Karte nicht verfügbar, bis die Ortsangaben korrigiert sind.</p>{/if}
-  <p class="map-attribution" hidden={!ready || !!error}>&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a></p>
+  <p class="map-attribution" hidden={!ready || !!error}>&copy; <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap-Mitwirkende</a> · Orte und PLZ: <a href="https://www.geonames.org/" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0)</p>
   <div class="map-introduction" hidden={ready || !!error}>
-    <p class="hint">Beim Öffnen lädt dein Browser Kartenkacheln von OpenStreetMap. Dabei werden IP-Adresse und Kartenausschnitt übertragen.</p>
-    <button class="btn" type="button" disabled={loading} onclick={() => void openMap()}>{loading ? 'Karte wird geladen …' : 'Karte öffnen'}</button>
+    <button class="btn" type="button" disabled={loading} onclick={() => void openMap()}>{loading ? 'Karte wird geladen …' : 'Karte öffnen'}</button><InfoTip label="Datenschutzhinweis zur Karte" text="Beim Öffnen lädt dein Browser Kartenkacheln von OpenStreetMap. Dabei werden IP-Adresse und Kartenausschnitt übertragen." />
   </div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Leaflet provides keyboard navigation inside this labelled map region.) -->
   <div class="job-map-canvas" bind:this={canvas} tabindex="0" role="region" aria-label="Karte mit Stellen und Suchgebieten" aria-live="off" hidden={!ready || !!error}></div>
   <p class="hint map-status" role="status" aria-live="polite">{status}</p>
-  <p class="hint map-precision" hidden={!ready || !!error}>Blau: Suchgebiete. Rot gestrichelt: ausgeschlossene Gebiete. Kreise zeigen Luftlinie, keine Fahrzeit. Kartenpunkte sind teilweise ungefähre Orts- oder PLZ-Punkte und zeigen die bekannten Arbeitsorte der angezeigten Stellen.</p>
 </details>

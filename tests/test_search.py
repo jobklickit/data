@@ -56,7 +56,8 @@ def test_empty_html_selects_are_unset_not_validation_errors():
     [
         {"radius_km": 0},
         {"q": "a" * 301},
-        {"page": 11},
+        {"page": 1001},
+        {"min_similarity": 1.5},
         {"posted_days": -1},
         {"seen_days": 0},
         {"sort": "arbitrary"},
@@ -93,7 +94,10 @@ def test_unknown_or_ambiguous_location_never_silently_ignores_radius():
     db.scalars.return_value = []
     with pytest.raises(UnknownLocation):
         conditions(db, SearchFilters(location="Unbekannt"))
-    db.scalars.return_value = [SimpleNamespace(region="BW"), SimpleNamespace(region="BY")]
+    db.scalars.return_value = [
+        SimpleNamespace(region="BW", country="DE"),
+        SimpleNamespace(region="BY", country="DE"),
+    ]
     with pytest.raises(UnknownLocation):
         conditions(db, SearchFilters(location="Neustadt"))
 
@@ -263,9 +267,9 @@ def test_regions_and_literal_terms_are_canonicalized_without_dropping_negation()
 def test_search_areas_resolve_each_named_origin_once_and_preserve_coordinates(monkeypatch):
     calls = []
 
-    def lookup(db, *, city="", postal_code=""):
+    def lookup(db, *, city="", postal_code="", country=""):
         calls.append((city, postal_code))
-        return [SimpleNamespace(lat=48.78, lon=9.18, region="BW")]
+        return [SimpleNamespace(lat=48.78, lon=9.18, region="BW", country="DE")]
 
     monkeypatch.setattr(search_module, "lookup_places", lookup)
     filters = SearchFilters(

@@ -89,6 +89,7 @@ test('mounted Svelte application preserves search, drafts, navigation and bookma
     window.history.replaceState(null, '', url); window.localStorage.clear(); window.document.body.innerHTML = '<div id="app"></div>';
     responder = parsed => {
       if (parsed.pathname === '/web/config') return config;
+      if (parsed.pathname === '/web/suggest') return [{ value: '70173', label: 'Stuttgart' }];
       if (parsed.pathname === '/web/search') return searchError || searchView(parsed);
       if (parsed.pathname.startsWith('/web/jobs/')) return { status: 404, body: { detail: 'Stelle nicht gefunden' } };
       throw Error(`Unexpected request ${parsed}`);
@@ -137,6 +138,40 @@ test('mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
+  await t.test('filter search hides other options and Leeren appears only for changed filters', async () => {
+    await setup();
+    const reset = () => window.document.querySelector('.filter-reset');
+    assert.equal(reset(), null);
+    input('input[aria-label="Filter durchsuchen"]', 'teilzeit'); await runtime.tick();
+    const label = text => [...window.document.querySelectorAll('label.check')].find(node => node.textContent.includes(text));
+    assert.equal(label('Teilzeit').hidden, false);
+    assert.equal(label('Praktikum').hidden, true);
+    assert.equal(label('Praktikum').closest('.filter-panel').hidden, true);
+    input('input[aria-label="Filter durchsuchen"]', 'zzz'); await runtime.tick();
+    assert.ok(window.document.querySelector('.filter-search-empty'));
+    input('input[aria-label="Filter durchsuchen"]', ''); await runtime.tick();
+    assert.equal(label('Praktikum').hidden, false);
+    check('input[name="offer_types"][value="praktikum"]'); await runtime.tick();
+    assert.ok(reset());
+    await cleanup();
+  });
+
+  await t.test('place fields offer postcode suggestions from the server', async () => {
+    await setup();
+    input('#location', '701');
+    find('#location').focus();
+    await waitFor(() => window.document.querySelectorAll('.suggest-list [role="option"]').length === 1);
+    assert.equal(find('.suggest-list [role="option"]').textContent, '70173Stuttgart');
+    find('#location').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    find('#location').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await runtime.tick();
+    assert.equal(find('#location').value, '70173');
+    assert.equal(find('.suggest-list').hidden, true);
+    const request = requests.find(item => item.url.pathname === '/web/suggest');
+    assert.equal(request.url.searchParams.get('kind'), 'place'); assert.equal(request.url.searchParams.get('q'), '701');
+    await cleanup();
+  });
+
   await t.test('fullscreen GPS changes the draft while retaining results until Apply', async () => {
     await setup();
     button('Filter vergrößern').click(); await runtime.tick();
@@ -150,7 +185,7 @@ test('mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(find('#location').value, '48.476123, 8.934568');
     assert.equal(window.document.querySelectorAll('.job-row').length, 2);
     assert.equal(find('#filter-controls').open, true);
-    button('Anwenden').click();
+    button('Filter anwenden').click();
     await waitFor(() => requests.filter(item => item.url.pathname === '/web/search').length === 2);
     assert.equal(requests.at(-1).url.searchParams.get('q'), 'Computer praktisch');
     assert.equal(requests.at(-1).url.searchParams.get('latitude'), '48.476123');
@@ -164,7 +199,7 @@ test('mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(find('.bookmark-cell .bookmark-toggle').getAttribute('aria-pressed'), 'true');
     const saved = JSON.parse(window.localStorage.getItem('jobsearch.bookmarks.v1'));
     assert.equal(saved.length, 1); assert.equal(saved[0].id, ids[0]); assert.equal(Object.keys(saved[0]).length, 6);
-    find('.window-menu a[href="/merkliste"]').click();
+    find('.site-nav a[href="/merkliste"]').click();
     await waitFor(() => window.document.querySelector('.bookmark-card'));
     assert.equal(window.location.pathname, '/merkliste');
     assert.equal(find('.bookmark-card h2').textContent, 'Ausbildung Netzwerke');
@@ -175,29 +210,31 @@ test('mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
-  await t.test('selection/history keep drafts and stale responses cannot replace newer results', async () => {
+  await t.test('row selection is local, keeps drafts, and stale responses cannot replace newer results', async () => {
     await setup();
     const pending = [];
-    responder = parsed => new Promise(resolve => pending.push({ parsed, resolve }));
+    responder = parsed => parsed.pathname === '/web/suggest' ? [] : new Promise(resolve => pending.push({ parsed, resolve }));
     input('#q', 'Noch nicht angewendeter Entwurf');
     const anchors = window.document.querySelectorAll('.job-row th a');
-    anchors[1].click(); await waitFor(() => pending.length === 1);
-    anchors[0].click(); await waitFor(() => pending.length === 2);
-    assert.equal(window.location.search.includes(ids[0]), true);
-    pending[1].resolve(searchView(pending[1].parsed)); await waitFor(() => find('.job-row.selected').id === `job-${ids[0]}` && find('main').getAttribute('aria-busy') === 'false');
-    pending[0].resolve(searchView(pending[0].parsed)); await delay(15); await runtime.tick();
-    assert.equal(find('.job-row.selected').id, `job-${ids[0]}`);
+    anchors[1].click(); await runtime.tick();
+    assert.equal(find('.job-row.selected').id, `job-${ids[1]}`);
+    assert.equal(find('.preview-heading h3').textContent, 'Praktikum Computer');
+    assert.equal(window.location.search.includes(ids[1]), true);
+    assert.equal(pending.length, 0, 'switching the preview sends no request');
     assert.equal(find('#q').value, 'Noch nicht angewendeter Entwurf');
+    window.history.replaceState(null, '', '/?q=Erste'); window.dispatchEvent(new window.PopStateEvent('popstate'));
+    await waitFor(() => pending.length === 1);
     window.history.replaceState(null, '', '/?q=Aus+dem+Verlauf'); window.dispatchEvent(new window.PopStateEvent('popstate'));
-    await waitFor(() => pending.length === 3);
-    pending[2].resolve(searchView(pending[2].parsed)); await waitFor(() => find('#q').value === 'Aus dem Verlauf');
-    assert.equal(pending[2].parsed.searchParams.get('q'), 'Aus dem Verlauf');
+    await waitFor(() => pending.length === 2);
+    pending[1].resolve(searchView(pending[1].parsed)); await waitFor(() => find('#q').value === 'Aus dem Verlauf' && find('main').getAttribute('aria-busy') === 'false');
+    pending[0].resolve(searchView(pending[0].parsed)); await delay(15); await runtime.tick();
+    assert.equal(find('#q').value, 'Aus dem Verlauf');
     await cleanup();
   });
 
   await t.test('malformed URL coordinates stay editable and reach authoritative German validation', async () => {
     await setup('/?latitude=nope&longitude=9', { searchError: { status: 422, body: { detail: ['Breitengrad: Bitte eine gültige Zahl eingeben.'] } } });
-    assert.ok(find('#app .classic-window').isConnected);
+    assert.ok(find('#app .app-shell').isConnected);
     assert.ok(find('#filter-controls').isConnected);
     assert.match(find('.route-error').textContent, /Breitengrad: Bitte eine gültige Zahl eingeben/);
     const request = requests.find(item => item.url.pathname === '/web/search');

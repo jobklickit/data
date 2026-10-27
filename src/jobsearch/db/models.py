@@ -199,6 +199,8 @@ class HttpResource(Base):
 
 class Place(Base):
     __tablename__ = "places"
+    # AT and CH share four-digit postcodes (8000 is Graz and Zürich), so country is part of the key.
+    country: Mapped[str] = mapped_column(primary_key=True, server_default="DE")
     postal_code: Mapped[str] = mapped_column(primary_key=True)
     city: Mapped[str] = mapped_column(Text, primary_key=True)
     city_key: Mapped[str] = mapped_column(Text, Computed("lower(city)", persisted=True), index=True)

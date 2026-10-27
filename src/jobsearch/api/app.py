@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, literal, select
 from starlette.concurrency import run_in_threadpool
 
 from jobsearch.api import discovery, frontend, markdown
@@ -23,13 +23,16 @@ from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Company, Job, JobLocation, JobSource
+from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
 from jobsearch.embeddings import Encoder, InferenceBusy
+from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
+    PAGE_SIZE,
     REGION_LABELS,
     SearchFilters,
     UnknownLocation,
     public_job,
+    resolve_location,
     search,
     search_areas,
 )
@@ -206,12 +209,17 @@ async def headers_and_budget(request: Request, call_next):
 
 
 def check_ip_budget(request: Request) -> None:
+    path = request.url.path
     with session() as db:
+        if path == "/web/suggest":
+            # Typing-ahead is cheap SQL; give it its own bucket so it never eats search budget.
+            rate_limit(db, "suggest:" + ip_identity(request), 120)
+            return
         rate_limit(
             db,
             "ip:" + ip_identity(request),
             120
-            if request.url.path.startswith("/api/") or request.url.path in {"/mcp", "/mcp/"}
+            if path.startswith("/api/") or path in {"/mcp", "/mcp/"}
             else settings().web_requests_per_minute,
         )
 
@@ -293,13 +301,16 @@ def attribute_catalog():
 PAGES = {
     "ueber": (
         "Über das Projekt",
-        "Freie, nicht kommerzielle Jobsuche für den Berufseinstieg in Deutschland. "
+        "Freie, nicht kommerzielle Jobsuche für den Berufseinstieg in Deutschland, "
+        "Österreich und der Schweiz. "
         "Keine bezahlten Platzierungen.",
     ),
     "datenquellen": (
         "Datenquellen",
         "Originalanzeigen von Arbeitgebern und Bewerbungssystemen. "
-        "BA: Zugriff ungeklärt, deshalb deaktiviert. Volltexte bleiben intern.",
+        "BA: Zugriff ungeklärt, deshalb deaktiviert. Volltexte bleiben intern.\n"
+        "Orte und Postleitzahlen: GeoNames (https://www.geonames.org/), CC BY 4.0; "
+        "Karten: © OpenStreetMap-Mitwirkende.",
     ),
     "impressum": (
         "Impressum",
@@ -367,20 +378,24 @@ def web_config():
     }
 
 
-def degree_status(db, job: dict) -> None:
-    statuses = set(
-        db.scalars(
-            select(JobAttribute.status).where(
-                JobAttribute.job_id == job["id"], JobAttribute.code == "education.university"
-            )
+def degree_status(db, jobs: list[dict]) -> None:
+    # One query for every visible job, so the client can switch previews without refetching.
+    found: dict[str, set[str]] = {}
+    for row in db.scalars(
+        select(JobAttribute).where(
+            JobAttribute.job_id.in_([job["id"] for job in jobs]),
+            JobAttribute.code == "education.university",
         )
-    )
-    if statuses == {"present"}:
-        job["degree_label"] = "Erforderlich"
-    elif statuses == {"absent"}:
-        job["degree_label"] = "Nicht erforderlich"
-    elif "conflicting" in statuses or {"present", "absent"} <= statuses:
-        job["degree_label"] = "Widersprüchliche Angaben"
+    ):
+        found.setdefault(str(row.job_id), set()).add(row.status)
+    for job in jobs:
+        statuses = found.get(str(job["id"]), set())
+        if statuses == {"present"}:
+            job["degree_label"] = "Erforderlich"
+        elif statuses == {"absent"}:
+            job["degree_label"] = "Nicht erforderlich"
+        elif "conflicting" in statuses or {"present", "absent"} <= statuses:
+            job["degree_label"] = "Widersprüchliche Angaben"
 
 
 @app.get("/web/search", response_model=SearchView, include_in_schema=False)
@@ -404,13 +419,13 @@ def web_search(
             # Validate before decoration: its dict expansion must never copy internal fields.
             payload = SearchResponse.model_validate(search(db, request.app.state.encoder, filters))
             results = [
-                decorate_job(hit.model_dump(), filters, (filters.page - 1) * 20 + position)
+                decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
                 for position, hit in enumerate(payload.results, start=1)
             ]
             has_more, candidate_count = payload.has_more, payload.candidate_count
             if results:
+                degree_status(db, results)
                 selected_job = next((job for job in results if job["id"] == selected), results[0])
-                degree_status(db, selected_job)
             visible = {job["id"]: job for job in results}
             if visible:
                 for job_id, lat, lon, city, precision in db.execute(
@@ -475,8 +490,109 @@ def web_job(job_id: UUID, filters: Annotated[SearchFilters, Query()]):
         metadata = JobPublic.model_validate(public_job(record)).model_dump()
         job = decorate_job(metadata, filters, position=0)
         job.update(rank_label="—", ranking_explanation=[])
-        degree_status(db, job)
+        degree_status(db, [job])
     return {"job": job, "back_url": search_url(filters, selected=str(job_id)) + f"#job-{job_id}"}
+
+
+@app.get("/web/suggest", include_in_schema=False)
+def web_suggest(
+    kind: Literal["place", "text"], q: Annotated[str, Query(min_length=2, max_length=100)]
+) -> list[dict]:
+    prefix = q.strip().lower()
+    if kind == "place":
+        return place_suggestions(prefix)
+    else:
+        # ponytail: splits open job titles per request; precompute a word table if jobs reach ~100k.
+        word = (
+            select(func.regexp_split_to_table(Job.title, r"[^[:alnum:]+#.-]+").label("word"))
+            .where(Job.closed_at.is_(None))
+            .subquery()
+        )
+        query = (
+            select(word.c.word, literal(None))
+            .where(func.lower(word.c.word).startswith(prefix, autoescape=True))
+            .group_by(word.c.word)
+            .order_by(func.count().desc(), word.c.word)
+        )
+    with session() as db:
+        rows = db.execute(query.limit(10))
+        return [{"value": value, "label": label} for value, label in rows]
+
+
+COUNTRY_LABELS = {"AT": "Österreich", "CH": "Schweiz"}
+
+
+def area_label(country: str, region: str | None) -> str | None:
+    return COUNTRY_LABELS.get(country) or REGION_LABELS.get(region_code(region), region)
+
+
+def place_suggestions(prefix: str) -> list[dict]:
+    """Every suggestion shows its postcode; the value includes it whenever the bare name is
+    ambiguous, so choosing a suggestion always resolves to one place."""
+    postal = func.nullif(Place.postal_code, "")
+    if prefix.isdigit():
+        # Shortest name per postcode: "70173 Stuttgart", not "Landeshauptstadt Stuttgart".
+        matches = (
+            select(
+                Place.postal_code,
+                Place.city,
+                Place.country,
+                Place.region,
+                func.row_number()
+                .over(
+                    partition_by=(Place.postal_code, Place.country),
+                    order_by=(func.length(Place.city), Place.city),
+                )
+                .label("name_rank"),
+            )
+            .where(Place.postal_code.startswith(prefix, autoescape=True))
+            .subquery()
+        )
+        query = (
+            select(matches.c.postal_code, matches.c.city, matches.c.country, matches.c.region)
+            .where(matches.c.name_rank == 1)
+            # A complete code wins; partial input lists German five-digit codes first.
+            .order_by(
+                (matches.c.postal_code == prefix).desc(),
+                func.length(matches.c.postal_code).desc(),
+                matches.c.postal_code,
+                matches.c.country,
+            )
+        )
+        with session() as db:
+            rows = db.execute(query.limit(10)).all()
+            return [
+                located(db, {"value": f"{code} {city}", "label": area_label(country, region)})
+                for code, city, country, region in rows
+            ]
+    homonyms = func.count().over(partition_by=Place.city_key)
+    query = (
+        select(
+            Place.city, Place.country, Place.region, func.min(postal), func.max(postal), homonyms
+        )
+        .where(Place.city_key.startswith(prefix, autoescape=True))
+        .group_by(Place.city, Place.city_key, Place.country, Place.region)
+        .order_by(func.length(Place.city), Place.city, func.min(postal))
+    )
+    result = []
+    with session() as db:
+        for city, country, region, low, high, count in db.execute(query.limit(10)).all():
+            codes = f"{low}–{high}" if low and high and low != high else low
+            area = area_label(country, region)
+            # A bare name only works when it means one place; otherwise prefix the postcode.
+            value = city if count == 1 or not low else f"{low} {city}"
+            label = " · ".join(part for part in (codes, area) if part)
+            result.append(located(db, {"value": value, "label": label}))
+    return result
+
+
+def located(db, suggestion: dict) -> dict:
+    """Add the point a search for this value resolves to, so the picker map can show it."""
+    try:
+        suggestion["lat"], suggestion["lon"] = resolve_location(db, suggestion["value"])
+    except UnknownLocation:
+        pass
+    return suggestion
 
 
 @app.get("/web/stats", response_model=StatsView, include_in_schema=False)

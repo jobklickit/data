@@ -56,7 +56,7 @@ test('registration exposes bounded read-only schemas without fetching data', asy
   const schema = env.tools.get('search_jobs').inputSchema.properties;
   assert.equal(schema.q.maxLength, 300); assert.equal(schema.locations.maxItems, 5); assert.equal(schema.required_text.maxItems, 10);
   assert.deepEqual(schema.offer_types.items.enum, config.offer_types.map(item => item.value));
-  assert.deepEqual(schema.regions.items.enum, ['DE-BW', 'DE-BY']); assert.equal(schema.page.maximum, 10);
+  assert.deepEqual(schema.regions.items.enum, ['DE-BW', 'DE-BY']); assert.equal(schema.page.maximum, 1000);
 });
 
 test('explicit validated search arguments use public defaults and return only metadata/snippets', async t => {
@@ -73,7 +73,7 @@ test('explicit validated search arguments use public defaults and return only me
 
 test('invalid types, ranges, unknown enums/keys, oversized arrays and unpaired geography never fetch', async t => {
   const env = harness(); t.after(env.cleanup);
-  const inputs = [null, [], new Date(), { q: 'x'.repeat(301) }, { location: 'x'.repeat(101) }, { q: ['IT'] }, { radius_km: 0 }, { radius_km: 25.5 }, { radius_km: 501 }, { page: 11 }, { posted_days: 366 }, { latitude: Infinity, longitude: 9 }, { latitude: 49 }, { locations: ['Berlin'], location_radii: [10, 20] }, { regions: ['DE-XX'] }, { offer_types: ['senior'] }, { offer_types: Array(7).fill('job') }, { attributes: ['unknown'] }, { required_text: Array(11).fill('term') }, { include_remote_anywhere: 'true' }, { sort: 'paid_placement' }, { api_key: 'DO_NOT_SEND' }, { selected: ID }, JSON.parse('{"__proto__":{"q":"override"}}')];
+  const inputs = [null, [], new Date(), { q: 'x'.repeat(301) }, { location: 'x'.repeat(101) }, { q: ['IT'] }, { radius_km: 0 }, { radius_km: 25.5 }, { radius_km: 501 }, { page: 1001 }, { min_similarity: 1.5 }, { posted_days: 366 }, { latitude: Infinity, longitude: 9 }, { latitude: 49 }, { locations: ['Berlin'], location_radii: [10, 20] }, { regions: ['DE-XX'] }, { offer_types: ['senior'] }, { offer_types: Array(7).fill('job') }, { attributes: ['unknown'] }, { required_text: Array(11).fill('term') }, { include_remote_anywhere: 'true' }, { sort: 'paid_placement' }, { api_key: 'DO_NOT_SEND' }, { selected: ID }, JSON.parse('{"__proto__":{"q":"override"}}')];
   for (const input of inputs) {
     const result = await env.tools.get('search_jobs').execute(input);
     assert.equal(result.isError, true); assert.equal(result.error.code, 'invalid_arguments');

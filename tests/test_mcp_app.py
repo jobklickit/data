@@ -42,7 +42,7 @@ def host(monkeypatch):
         if key != "valid-fixture-key":
             raise HTTPException(401, "Ungültiger API-Schlüssel")
 
-    def retrieve(connection, encoder, filters):
+    def retrieve(connection, encoder, filters, **_):
         return {"results": [], "page": filters.page, "has_more": False, "candidate_count": 0}
 
     authorization = Mock(side_effect=authorize)

@@ -17,16 +17,15 @@
   {#if job.location_names.length > 1 || standalone}
     <details class="job-locations" open={standalone}><summary>Alle {job.location_names.length} Standorte</summary><ul>{#each job.location_names as city}<li>{city}</li>{:else}<li>Nicht angegeben</li>{/each}</ul></details>
   {/if}
-  <dl class="preview-facts sunken">
-    {#if !standalone}<dt><Icon name="star" />Passung</dt><dd>{job.rank_label}</dd>{/if}
-    <dt><Icon name="computer" />Arbeitsmodell</dt><dd>{job.remote_label}</dd>
-    <dt><Icon name="briefcase" />Anstellung</dt><dd>{job.offer_label}{#if job.employment_label} · {job.employment_label}{/if}</dd>
-    <dt><Icon name="currency-euro" />Gehalt</dt><dd>{job.salary_label}</dd>
-    <dt><Icon name="graduation-hat" />Studium</dt><dd>{job.degree_label}</dd>
-    <dt><Icon name="database" />Quelle</dt><dd>{job.source} · Zuletzt gesehen am <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time></dd>
+  {#if !standalone && job.rank_label !== '—' && job.ranking_explanation.length}<section class="ranking-reasons" aria-labelledby={`why-${job.id}`}><h4 id={`why-${job.id}`}>Warum dieser Treffer?<span class="rank-badge">Passung {job.rank_label}</span></h4><ul>{#each job.ranking_explanation as reason}<li>{reason}</li>{/each}</ul></section>{/if}
+  <dl class="preview-facts">
+    <dt>Arbeitsmodell</dt><dd>{job.remote_label}</dd>
+    <dt>Anstellung</dt><dd>{job.offer_label}{#if job.employment_label}{` · ${job.employment_label}`}{/if}</dd>
+    <dt>Gehalt</dt><dd>{job.salary_label}</dd>
+    <dt>Studium</dt><dd>{job.degree_label}</dd>
+    <dt>Quelle</dt><dd>{job.source} · Zuletzt gesehen am <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time></dd>
   </dl>
-  {#if !standalone && job.ranking_explanation.length}<fieldset class="ranking-reasons etched"><legend><Icon name="question" />Warum dieser Treffer?</legend><ul>{#each job.ranking_explanation as reason}<li>{reason}</li>{/each}</ul></fieldset>{/if}
   <p class="preview-snippet">{job.snippet}</p>
-  <div class="preview-actions"><a class="btn btn-default" href={job.canonical_url} rel="noopener noreferrer"><Icon name="application-export" />Originalanzeige öffnen<span class="sr-only">: {job.title}</span></a><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a class="btn" href={job.similar_url}><Icon name="briefcase" />Ähnliche Stellen</a>{/if}</div>
+  <div class="preview-actions"><a class="btn btn-primary" href={job.canonical_url} rel="noopener noreferrer">Originalanzeige öffnen<span class="sr-only">: {job.title}</span><Icon name="external" /></a><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a class="btn" href={job.similar_url}>Ähnliche Stellen</a>{/if}</div>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
 </article>

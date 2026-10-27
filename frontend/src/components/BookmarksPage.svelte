@@ -16,12 +16,12 @@
   }
 </script>
 <section class="bookmarks-view" aria-labelledby="bookmarks-heading" bind:this={root}>
-  <h1 id="bookmarks-heading"><Icon name="bookmark" />Merkliste</h1>
+  <h1 id="bookmarks-heading">Merkliste</h1>
   <p>Deine gemerkten Stellen bleiben in diesem Browser. Sie werden nicht an unseren Server gesendet.</p>
   <p class="hint">Die Angaben sind Momentaufnahmen beim Merken. Eine Anzeige kann inzwischen geändert oder geschlossen sein. Prüfe die Verfügbarkeit auf der Originalseite.</p>
   <p class="bookmarks-summary" aria-live="polite">{bookmarks.items.length} gemerkte Stellen · maximal 200</p>
   {#if bookmarks.warning}<p class="bookmark-status" role="status">{bookmarks.warning}</p>{/if}
   {#if bookmarks.items.length}
-    <ol class="bookmarks-list">{#each bookmarks.items as job, index (job.id)}<li><article class="bookmark-card"><h2>{job.title}</h2><p class="company">{job.company_name} · {job.location_text || 'Ort nicht angegeben'}</p><p class="hint">Zuletzt im Index gesehen (Stand beim Merken): <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time></p><div class="bookmark-actions"><a class="btn" href={job.canonical_url} rel="noopener noreferrer"><Icon name="application-export" />Originalanzeige öffnen</a><button type="button" class="bookmark-remove" aria-label={`Aus Merkliste entfernen: ${job.title}`} onclick={() => remove(job.id, index)}><Icon name="cross" />Entfernen</button></div></article></li>{/each}</ol>
-  {:else}<div class="bookmarks-empty sunken"><h2>Noch keine Stellen gemerkt</h2><p>Mit „Merken“ kannst du Stellen aus der Suche hier ablegen.</p><a class="btn" href="/">Zur Suche</a></div>{/if}
+    <ol class="bookmarks-list">{#each bookmarks.items as job, index (job.id)}<li><article class="bookmark-card"><h2>{job.title}</h2><p class="company">{job.company_name} · {job.location_text || 'Ort nicht angegeben'}</p><p class="hint">Zuletzt im Index gesehen (Stand beim Merken): <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time></p><div class="bookmark-actions"><a class="btn btn-primary" href={job.canonical_url} rel="noopener noreferrer">Originalanzeige öffnen<Icon name="external" /></a><button type="button" class="bookmark-remove" aria-label={`Aus Merkliste entfernen: ${job.title}`} onclick={() => remove(job.id, index)}><Icon name="trash" />Entfernen</button></div></article></li>{/each}</ol>
+  {:else}<div class="bookmarks-empty"><h2>Noch keine Stellen gemerkt</h2><p>Mit „Merken“ kannst du Stellen aus der Suche hier ablegen.</p><a class="btn" href="/">Zur Suche</a></div>{/if}
 </section>

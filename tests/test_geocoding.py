@@ -7,14 +7,20 @@ import pytest
 from sqlalchemy.orm import Session
 
 from jobsearch.db.models import Company, CrawlRun, JobSource, Place
-from jobsearch.ingestion.geocode import german_locations, lookup_places, unique_points
+from jobsearch.ingestion.geocode import lookup_places, supported_locations, unique_points
 from jobsearch.search import SearchFilters, conditions
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
 
-def place(city, postal_code="", lat=52.516666666667, lon=13.383333333333, region="DE-BE"):
+def place(city, postal_code="10115", lat=52.516666666667, lon=13.383333333333, region="DE-BE"):
     return Place(
-        city=city, city_key=city.lower(), postal_code=postal_code, lat=lat, lon=lon, region=region
+        country="DE",
+        city=city,
+        city_key=city.lower(),
+        postal_code=postal_code,
+        lat=lat,
+        lon=lon,
+        region=region,
     )
 
 
@@ -38,36 +44,37 @@ def database(rows):
     return db
 
 
-def test_city_lookup_prefers_city_point_over_unrelated_postal_area_centroids():
-    city = place("Berlin")
-    db = database([city, place("Berlin", "10115", lat=52.53), place("Berlin", "14199", lat=52.45)])
-    assert lookup_places(db, city="Berlin") == [city]
-    result = german_locations(db, [Location("Berlin")])[0]
-    assert result.lat == city.lat
-    assert result.precision == "city_point"
+def test_city_lookup_averages_imported_postal_points():
+    rows = [place("Berlin", "10115", lat=52.53), place("Berlin", "14199", lat=52.45)]
+    db = database(rows)
+    assert lookup_places(db, city="Berlin") == rows
+    result = supported_locations(db, [Location("Berlin")])[0]
+    assert result.lat == pytest.approx(52.49)
+    assert result.precision == "city_centroid"
 
 
 def test_exact_postcode_is_preferred_and_remains_distinct_from_city_fallback():
-    city = place("Berlin")
+    city = place("Berlin", "10117")
     postal = place("Berlin", "10115", lat=52.53, lon=13.38)
     db = database([city, postal])
-    result = german_locations(db, [Location("Berlin", postal_code="10115")])[0]
+    result = supported_locations(db, [Location("Berlin", postal_code="10115")])[0]
     assert (result.lat, result.lon) == (postal.lat, postal.lon)
     assert result.precision == "postal_centroid"
-    fallback = german_locations(db, [Location("Berlin", postal_code="14199")])[0]
-    assert (fallback.lat, fallback.lon) == (city.lat, city.lon)
+    fallback = supported_locations(db, [Location("Berlin", postal_code="14199")])[0]
+    assert fallback.lat == pytest.approx((city.lat + postal.lat) / 2)
+    assert fallback.lon == pytest.approx((city.lon + postal.lon) / 2)
     assert fallback.postal_code == "14199"  # Source fact retained, precision not invented.
-    assert fallback.precision == "city_point"
+    assert fallback.precision == "city_centroid"
 
 
 def test_explicitly_foreign_country_is_never_inferred_from_a_german_city_name():
     db = database([place("Berlin")])
-    assert german_locations(db, [Location("Berlin", country="US")]) == []
+    assert supported_locations(db, [Location("Berlin", country="US")]) == []
     db.scalars.assert_not_called()
 
 
 def test_unmapped_explicit_german_location_is_preserved_without_invented_coordinates():
-    result = german_locations(database([]), [Location("Unmapped Small Town", country="DE")])
+    result = supported_locations(database([]), [Location("Unmapped Small Town", country="DE")])
     assert len(result) == 1
     assert result[0].city == "Unmapped Small Town"
     assert result[0].lat is None
@@ -76,7 +83,7 @@ def test_unmapped_explicit_german_location_is_preserved_without_invented_coordin
 
 @pytest.mark.parametrize("suffix", ["Germany", "Deutschland", "DE", "DEU"])
 def test_country_suffix_retains_unmapped_german_town_without_coordinates(suffix):
-    result = german_locations(database([]), [Location(f"Unmapped Small Town, {suffix}")])
+    result = supported_locations(database([]), [Location(f"Unmapped Small Town, {suffix}")])
     assert len(result) == 1
     assert result[0].city == "Unmapped Small Town"
     assert result[0].country == "DE"
@@ -85,24 +92,24 @@ def test_country_suffix_retains_unmapped_german_town_without_coordinates(suffix)
 
 
 def test_unmapped_location_without_german_country_evidence_is_not_assumed_german():
-    assert german_locations(database([]), [Location("Unmapped Small Town")]) == []
+    assert supported_locations(database([]), [Location("Unmapped Small Town")]) == []
 
 
 @pytest.mark.parametrize("coordinate", [math.nan, math.inf, -91, 91])
-def test_invalid_source_coordinates_fall_back_to_offline_city_point(coordinate):
+def test_invalid_source_coordinates_fall_back_to_imported_city_centroid(coordinate):
     city = place("Berlin")
-    result = german_locations(
+    result = supported_locations(
         database([city]),
         [
             Location("Berlin", country="DE", lat=coordinate, lon=13.4, precision="source"),
         ],
     )[0]
     assert (result.lat, result.lon) == (city.lat, city.lon)
-    assert result.precision == "city_point"
+    assert result.precision == "city_centroid"
 
 
 def test_valid_workplace_coordinates_and_clean_address_are_preserved():
-    result = german_locations(
+    result = supported_locations(
         database([place("Berlin")]),
         [
             Location(
@@ -123,7 +130,7 @@ def test_valid_workplace_coordinates_and_clean_address_are_preserved():
 
 
 def test_explicit_state_is_canonicalized_without_coordinate_or_city_coverage():
-    result = german_locations(
+    result = supported_locations(
         database([]), [Location("Small town", country="DE", region="Baden-Württemberg")]
     )[0]
     assert result.region == "DE-BW"
@@ -131,7 +138,7 @@ def test_explicit_state_is_canonicalized_without_coordinate_or_city_coverage():
 
 
 def test_ambiguous_city_does_not_invent_a_state_for_source_coordinates():
-    result = german_locations(
+    result = supported_locations(
         database([place("Neustadt", region="DE-BW"), place("Neustadt", region="DE-BY")]),
         [Location("Neustadt", country="DE", lat=48.5, lon=9.1, precision="source")],
     )[0]
@@ -148,7 +155,7 @@ def test_duplicate_alias_coordinates_do_not_skew_radius_origin():
 
 def test_country_suffix_is_checked_before_german_city_name_lookup():
     assert (
-        german_locations(
+        supported_locations(
             database([place("Berlin")]),
             [
                 Location("Berlin, Connecticut, United States"),
@@ -160,7 +167,7 @@ def test_country_suffix_is_checked_before_german_city_name_lookup():
 
 def test_foreign_source_coordinates_do_not_turn_berlin_us_into_a_german_workplace():
     assert (
-        german_locations(
+        supported_locations(
             database([place("Berlin")]),
             [
                 Location("Berlin", lat=41.62, lon=-72.75, precision="source"),
@@ -172,14 +179,14 @@ def test_foreign_source_coordinates_do_not_turn_berlin_us_into_a_german_workplac
 
 def test_explicit_german_country_with_outside_coordinates_uses_local_fallback():
     city = place("Berlin")
-    result = german_locations(
+    result = supported_locations(
         database([city]),
         [
             Location("Berlin", country="DE", lat=0, lon=0, precision="source"),
         ],
     )[0]
     assert (result.lat, result.lon) == (city.lat, city.lon)
-    assert result.precision == "city_point"
+    assert result.precision == "city_centroid"
 
 
 def test_postcode_search_does_not_confuse_iso_and_geonames_state_names():
@@ -216,7 +223,7 @@ def test_unresolved_live_location_does_not_mean_source_job_disappeared(monkeypat
     db = Mock(spec=Session)
     db.get.return_value = source
     db.scalars.return_value = []
-    monkeypatch.setattr("jobsearch.ingestion.store.german_locations", lambda db, locations: [])
+    monkeypatch.setattr("jobsearch.ingestion.store.supported_locations", lambda db, locations: [])
     raw = SourceJob(
         "live-job",
         "Junior IT",
@@ -232,3 +239,34 @@ def test_unresolved_live_location_does_not_mean_source_job_disappeared(monkeypat
     assert summary["seen"] == 1
     assert summary["accepted"] == 0
     assert summary["skipped_no_german_location"] == 1
+
+
+def test_geonames_rows_skip_company_postcodes_and_code_regions():
+    from jobsearch.cli import geonames_row
+
+    def row(*fields, accuracy="4"):
+        return [*fields, "", "", "", "", "47.5", "9.5", accuracy]
+
+    assert geonames_row(row("DE", "70131", "LBS Süd", "Baden-Württemberg", "01")) is None
+    for fields, expected_region in (
+        (("DE", "78224", "Singen", "Baden-Württemberg", "BW"), "DE-BW"),
+        (("AT", "8000", "Graz", "Steiermark", "06"), "AT-6"),
+        (("CH", "8000", "Zürich", "Kanton Zürich", "ZH"), "CH-ZH"),
+    ):
+        place = geonames_row(row(*fields))
+        assert place is not None
+        assert place["region"] == expected_region
+    helsana = row("CH", "8081", "Zürich Helsana", "Kanton Zürich", "ZH", accuracy="")
+    assert geonames_row(helsana) is None
+    assert geonames_row(row("FR", "75001", "Paris", "Île-de-France", "11")) is None
+
+
+def test_austrian_and_swiss_workplaces_are_kept_but_other_countries_are_not():
+    wien = place("Wien", lat=48.2, lon=16.37, region="AT-9")
+    wien.country = "AT"
+    db = database([wien])
+    assert supported_locations(db, [Location("Wien, Austria")])[0].country == "AT"
+    assert supported_locations(db, [Location("Wien")])[0].country == "AT"
+    assert supported_locations(db, [Location("Zürich", country="CH")])[0].country == "CH"
+    assert supported_locations(db, [Location("Paris", country="FR")]) == []
+    assert supported_locations(db, [Location("Wien, France")]) == []

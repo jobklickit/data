@@ -4,7 +4,7 @@ export interface Filters {
   locations: string[]; location_radii: number[]; excluded_locations: string[]; excluded_location_radii: number[];
   regions: string[]; excluded_regions: string[]; include_remote_anywhere: boolean;
   exclude_location_mode: 'workplace' | 'job'; located_only: boolean;
-  required_text: string[]; excluded_text: string[]; text_scope: 'both' | 'title' | 'description';
+  required_text: string[]; excluded_text: string[]; text_scope: 'both' | 'title' | 'description'; min_similarity: number;
   offer_type: string | null; offer_types: string[]; employment_type: string | null; employment_types: string[];
   entry_level: boolean; remote: string | null; remote_modes: string[];
   posted_days: number | null; seen_days: number | null; salary_known: boolean;

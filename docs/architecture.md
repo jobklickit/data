@@ -2,7 +2,7 @@
 
 The application uses Python 3.12 with uv and FastAPI, plus a Svelte 5/TypeScript
 frontend built with Vite. Frontend state lives in components and runes modules;
-shared CSS and static assets retain the NT appearance.
+one shared stylesheet (`static/style.css`) styles the whole interface.
 The current Compose database is **PostgreSQL 18 with pgvector 0.8.7**. PostgreSQL
 holds canonical jobs, source observations, full-text/vector indexes, companies,
 geographic lookup, API-key hashes, quotas and optional extraction ledgers. There is
@@ -14,7 +14,7 @@ flowchart TD
   Registry[Versioned company registry] --> Crawl[Identified polite HTTP client]
   Crawl --> Adapters[Personio / Greenhouse / generic JobPosting / SuccessFactors / gated BA]
   Adapters --> Clean[Privacy cleaning and normalization]
-  Places[Bundled offline Wikidata city snapshot] --> PG[(PostgreSQL + pgvector)]
+  Places[Imported GeoNames postal data for DE / AT / CH] --> PG[(PostgreSQL + pgvector)]
   Clean --> PG
   PG --> Batch[Incremental CPU embeddings and cross-source deduplication]
   Batch --> PG
@@ -113,15 +113,16 @@ E5-small is a baseline, not an established winner for German job retrieval.
 
 Search applies eligibility and user filters before both retrieval branches:
 
-1. Cosine vector retrieval uses pgvector HNSW and bounded iterative scans.
+1. Cosine vector retrieval ranks every filtered job by pgvector cosine distance. Meaning-only matches must reach
+   `min_similarity` (default 0.82, user-adjustable); keyword matches always count.
 2. German `tsvector`/`websearch_to_tsquery` retrieval ranks with `ts_rank_cd`, weighting
    title above company/location and description.
 3. Reciprocal Rank Fusion adds `weight / (k + rank)` from each branch. Defaults are
-   equal weights, `k=60`, and up to 200 candidates per branch. Missing-branch ranks
+   equal weights and `k=60` over all matching jobs; pages hold 100 results. Missing-branch ranks
    contribute nothing. Ties use a stable job-ID order.
 
-Responses retain branch ranks and fusion scores. A candidate count is not a complete
-count of all database matches. Empty-query browsing uses observation recency. There
+Responses retain branch ranks and fusion scores. The candidate count is the total
+number of matching jobs. Empty-query browsing uses observation recency. There
 is no paid boost, generative reranker or LLM call in a search request.
 
 Sortable headers and the `sort` parameter support observation time, title, employer,
@@ -236,9 +237,8 @@ exists, not that an interpretation is correct.
 ## Frontend build and development
 
 `frontend/src` contains the Svelte application, components and typed API/filter
-helpers. The NT scrollbar/select widgets, map and bookmark controls own their
-lifecycle and cleanup. Shared styles, W95FA, Fugue icons and vendored Leaflet remain
-under `src/jobsearch/web/static`; compiled output is `src/jobsearch/web/dist`.
+helpers. The map and bookmark controls own their lifecycle and cleanup. The shared
+stylesheet and vendored Leaflet remain under `src/jobsearch/web/static`; compiled output is `src/jobsearch/web/dist`.
 `api/frontend.py` serves the application shell and chooses production assets or
 the local Vite entry. Python dependencies use uv; frontend dependencies use the
 versioned npm lockfile and `npm ci`.
@@ -315,8 +315,7 @@ navigation/history, pending filters, sorting, selection and page state. Filter e
 remain pending until Apply; URL-based sorting, pagination and chips preserve the
 applied search. Small screens open `/jobs/{id}` previews, while wider screens use
 the inline preview. Search URLs preserve paired location/radius lists, text scope
-and the selected row. Native scrolling remains inside bounded app containers;
-Svelte NT rails provide visible arrows, thumbs and keyboard controls.
+and the selected row. Scrolling, selects and checkboxes are native browser controls.
 
 The HTML interface requires JavaScript. Initial HTML has no search results or
 server-rendered job content. The shell's noscript fallback points to `/openapi.json`;
@@ -381,7 +380,7 @@ is needed for this view. See [source terms](sources.md#optional-map-data).
 The data model preserves multiple worksites and source coordinates. Identified workplace
 street addresses can remain in cleaned source snapshots even before a dedicated address
 query model is introduced. A job's actual worksite must be distinguished from a head
-office, recruiter address or city approximation. Current `city_point` results support
+office, recruiter address or city approximation. Imported postal and city lookup points support
 approximate map/radius use, not precise door-to-door routing.
 
 The inspected jobklick.it implementation already uses ORS for one-way driving estimates

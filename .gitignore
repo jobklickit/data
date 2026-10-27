@@ -12,3 +12,4 @@ data/places.tsv
 evaluation/report.json
 *.dump
 *.backup
+data/geonames/
