@@ -7,6 +7,7 @@
   import { loadSaved } from './lib/savedSearches.svelte';
   import { registerWebMCP, type WebMCPState } from './lib/webmcp';
   import Filters from './components/Filters.svelte';
+  import SuggestEmployerPage from './components/SuggestEmployerPage.svelte';
   import QueryForm from './components/QueryForm.svelte';
   import Results from './components/Results.svelte';
   import JobPreview from './components/JobPreview.svelte';
@@ -38,11 +39,11 @@
   const path = $derived(currentURL.pathname);
   const infoSlug = $derived(path.startsWith('/info/') ? path.slice(6) : '');
   const infoPage = $derived(config?.info_pages[infoSlug]);
-  const title = $derived(path === '/statistik' ? 'Statistik' : path === '/merkliste' ? 'Merkliste' : path === '/docs' ? 'API' : path.startsWith('/jobs/') ? jobDetail?.job.title || 'Stellenvorschau' : infoPage?.title || 'Offene Jobsuche');
+  const title = $derived(path === '/statistik' ? 'Statistik' : path === '/merkliste' ? 'Merkliste' : path === '/docs' ? 'API' : path === '/vorschlagen' ? 'Arbeitgeber vorschlagen' : path.startsWith('/jobs/') ? jobDetail?.job.title || 'Stellenvorschau' : infoPage?.title || 'Offene Jobsuche');
   const mainClass = $derived(path === '/' ? 'search-page' : path === '/statistik' ? 'content-page stats-page' : path === '/merkliste' ? 'content-page bookmarks-page' : path.startsWith('/jobs/') ? 'content-page job-detail-page' : 'content-page prose');
 
   function knownPath(value: string) {
-    return value === '/' || value === '/statistik' || value === '/merkliste' || value === '/docs' || /^\/jobs\/[0-9a-f-]+$/i.test(value) || /^\/info\/[a-z]+$/.test(value);
+    return value === '/' || value === '/statistik' || value === '/merkliste' || value === '/docs' || value === '/vorschlagen' || /^\/jobs\/[0-9a-f-]+$/i.test(value) || /^\/info\/[a-z]+$/.test(value);
   }
   async function load(url: URL, push: boolean) {
     if (!config) return;
@@ -86,7 +87,7 @@
         const next = await getStats(controller.signal);
         if (disposed || request !== sequence) return;
         stats = next; summary = next.summary;
-      } else if (url.pathname !== '/merkliste' && url.pathname !== '/docs' && !config.info_pages[url.pathname.slice(6)]) {
+      } else if (url.pathname !== '/merkliste' && url.pathname !== '/docs' && url.pathname !== '/vorschlagen' && !config.info_pages[url.pathname.slice(6)]) {
         error = 'Diese Seite wurde nicht gefunden.';
       }
       if (disposed || request !== sequence) return;
@@ -194,14 +195,15 @@
       {:else if path === '/statistik' && stats}<StatsPage view={stats} />
       {:else if path === '/merkliste'}<BookmarksPage />
       {:else if path === '/docs'}<DocsPage webMCPState={browserTools} />
+      {:else if path === '/vorschlagen'}<SuggestEmployerPage />
       {:else if path.startsWith('/jobs/') && jobDetail}<p class="job-detail-back"><a class="btn btn-quiet" id="back-to-search" href={jobDetail.back_url}><Icon name="arrow-left" />Zurück zur Suche</a></p><JobPreview job={jobDetail.job} standalone />
       {:else if infoPage}<InfoPage page={infoPage} />
       {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
     {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
   </main>
   <footer class="site-footer">
-    <p class="index-stats" aria-label="Aktueller Datenbestand">{#if summary}{#if path === '/'}<span id="shown-count">{view?.result_count || 0}</span> angezeigt · {/if}<strong>{summary.open_jobs}</strong> offene Stellen · <strong>{summary.employer_names}</strong> Arbeitgebernamen · <strong>{summary.enabled_boards}</strong> Quellen · <a href="/statistik">Statistik</a>{:else}Originalanzeigen direkt von Arbeitgebern{/if}</p>
-    <nav aria-label="Seitenübersicht"><a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a href="/docs">API</a><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a></nav>
+    <p class="index-stats" aria-label="Aktueller Datenbestand">{#if summary}{#if path === '/'}<span id="shown-count">{view?.result_count || 0}</span> angezeigt · {/if}<strong>{summary.open_jobs}</strong> offene Stellen, davon <strong>{summary.default_country_jobs}</strong> in DE/AT/CH · <strong>{summary.employer_names}</strong> Arbeitgebernamen · <strong>{summary.enabled_boards}</strong> Quellen · <a href="/statistik">Statistik</a>{:else}Originalanzeigen direkt von Arbeitgebern{/if}</p>
+    <nav aria-label="Seitenübersicht"><a href="/vorschlagen">Arbeitgeber vorschlagen</a><a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a href="/docs">API</a><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a></nav>
   </footer>
 </div>
 

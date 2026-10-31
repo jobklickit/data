@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from jobsearch.sources.base import CrawlResult, Fetcher, Location, SourceJob
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 
 
 class Greenhouse:
@@ -14,22 +14,23 @@ class Greenhouse:
     def parse(data: dict, company: str) -> list[SourceJob]:
         rows = data["jobs"]
         if not isinstance(rows, list) or data.get("meta", {}).get("total", len(rows)) != len(rows):
-            raise ValueError("Incomplete Greenhouse board")
+            raise FeedError("Incomplete Greenhouse board")
         jobs = []
         for r in rows:
             if r.get("internal_job_id", 0) is None:
                 continue  # Talent pools are not vacancies.
             if "content" not in r:
-                raise ValueError("Greenhouse feed must include content=true")
+                raise FeedError("Greenhouse feed must include content=true")
             offices = r.get("offices", [])
-            locations = [Location(city=o.get("location") or o.get("name", "")) for o in offices]
-            if not locations:
-                locations = [Location(city=r.get("location", {}).get("name", ""))]
+            # Greenhouse sends null office/location names; an empty city is simply unknown.
+            locations = [Location(city=o.get("location") or o.get("name") or "") for o in offices]
+            if not any(location.city for location in locations):
+                locations = [Location(city=(r.get("location") or {}).get("name") or "")]
             jobs.append(
                 SourceJob(
                     source_job_id=str(r["id"]),
                     title=r["title"],
-                    company_name=company,
+                    company_name=r.get("company_name") or company,
                     description=r["content"],
                     canonical_url=r["absolute_url"],
                     locations=locations,

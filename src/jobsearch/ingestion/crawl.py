@@ -1,21 +1,40 @@
 import asyncio
+import itertools
 import logging
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+import httpx
+from sqlalchemy import and_, exists, or_, select, update
 
 from jobsearch.config import settings
 from jobsearch.db import session
-from jobsearch.db.models import Company, CrawlRun, HttpResource, JobSource
-from jobsearch.ingestion.store import expire_stored_sources, persist
+from jobsearch.db.models import Company, CrawlRun, HttpResource, JobLocation, JobSource
+from jobsearch.ingestion.geocode import EUROPE
+from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
 from jobsearch.sources.base import Fetcher
+from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import Generic
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import PoliteClient
+from jobsearch.sources.http import PoliteClient, describe
+from jobsearch.sources.join import Join
 from jobsearch.sources.personio import Personio
+from jobsearch.sources.recruitee import Recruitee
+from jobsearch.sources.softgarden import Softgarden
 from jobsearch.sources.successfactors import SuccessFactors
+from jobsearch.sources.teamtailor import Teamtailor
+from jobsearch.sources.workable import Workable
 
 logger = logging.getLogger(__name__)
+
+
+# A discovered generic site naming more employers than this is a job board or staffing
+# portal, not an employer's own postings.
+MAX_EMPLOYERS = 5
+
+
+class Aggregator(Exception):
+    pass
 
 
 class SourceContext:
@@ -31,6 +50,9 @@ class SourceContext:
     async def get_unconditional(self, url: str, *, same_origin: bool = False):
         return await self.client.get_unconditional(url, same_origin=same_origin)
 
+    async def sitemaps(self, url: str) -> list[str]:
+        return await self.client.sitemaps(url)
+
 
 class Validators:
     def load(self, url: str) -> dict[str, str]:
@@ -45,104 +67,190 @@ class Validators:
             }
 
 
-async def crawl_all() -> list[dict]:
-    from jobsearch.sources.ba import BA
+def interleave(companies: list) -> list:
+    """Round-robin across source types: boards on one shared API host (Greenhouse) queue
+    behind its per-origin interval, so they must not occupy every worker at once."""
+    groups: dict[str, list] = {}
+    for company in companies:
+        groups.setdefault(company.ats_type, []).append(company)
+    rounds = itertools.zip_longest(*groups.values())
+    return [company for batch in rounds for company in batch if company is not None]
 
+
+# ponytail: a board that crawled fine but holds no open job that may be in Europe is
+# rechecked weekly instead of every crawl; most Greenhouse/Workable boards are foreign and
+# share one rate-limited API host (Anduril: 44 MB, no European job). Jobs with an unknown
+# country or no workplace count as possibly European. Per-board backoff if a week is too slow.
+EMPTY_RECHECK = timedelta(days=7)
+
+
+def recently_outside_europe():
+    """Boards to skip this crawl: checked within EMPTY_RECHECK and without any open job
+    that may be in Europe."""
+    return and_(
+        Company.last_crawl_status.in_(("success", "partial")),
+        Company.last_crawled_at > datetime.now(UTC) - EMPTY_RECHECK,
+        ~exists().where(
+            JobSource.company_id == Company.id,
+            JobSource.closed_at.is_(None),
+            or_(
+                exists().where(
+                    JobLocation.job_id == JobSource.job_id,
+                    or_(JobLocation.country.in_(EUROPE), JobLocation.country == ""),
+                ),
+                ~exists().where(JobLocation.job_id == JobSource.job_id),
+            ),
+        ),
+    )
+
+
+async def crawl_all() -> list[dict]:
     config = settings()
+    recently_empty = recently_outside_europe()
     with session() as db:
         expired = expire_stored_sources(db)
-        companies = list(
-            db.execute(
-                select(Company.id, Company.name, Company.ats_type, Company.board_url)
-                .where(Company.enabled.is_(True))
-                .order_by(Company.id)
+        companies = interleave(
+            list(
+                db.execute(
+                    select(Company.id, Company.name, Company.ats_type, Company.board_url)
+                    .where(Company.enabled.is_(True), ~recently_empty)
+                    .order_by(Company.id)
+                )
             )
         )
     report = []
     logger.info("Closed %d expired source memberships from stored deadlines", expired)
     logger.info("Crawling %d enabled company boards", len(companies))
     async with PoliteClient(config, validators=Validators()) as client:
-        for position, company in enumerate(companies, start=1):
-            logger.info(
-                "[%d/%d] %s (%s): starting",
-                position,
-                len(companies),
-                company.name,
-                company.ats_type,
-            )
-            if company.ats_type == "ba" and not (config.ba_enabled and config.ba_access_confirmed):
-                report.append({"company": company.name, "status": "disabled_access_unresolved"})
-                logger.info("%s: skipped; source access is not enabled", company.name)
-                continue
-            with session() as db:
-                run = CrawlRun(company_id=company.id, scope=company.board_url)
-                db.add(run)
-                db.flush()
-                run_id = run.id
-            try:
-                adapter = {
-                    "personio": Personio(),
-                    "greenhouse": Greenhouse(),
-                    "ba": BA(),
-                    "generic": Generic(),
-                    "successfactors": SuccessFactors(),
-                }[company.ats_type]
-                fetcher: Fetcher = client
-                if company.ats_type in {"generic", "successfactors"}:
-                    with session() as db:
-                        known = dict(
-                            db.execute(
-                                select(JobSource.canonical_url, JobSource.source_job_id)
-                                .where(
-                                    JobSource.company_id == company.id,
-                                    JobSource.closed_at.is_(None),
-                                )
-                                .order_by(JobSource.last_seen_at, JobSource.source_job_id)
-                            ).all()
-                        )
-                    fetcher = SourceContext(client, known)
-                client.pending_validators.clear()
-                result = await adapter.crawl(fetcher, company.board_url, company.name)
-                logger.info("%s: feed received; saving jobs", company.name)
-                with session() as db:
-                    board = db.get(Company, company.id)
-                    run = db.get(CrawlRun, run_id)
-                    if board is None or run is None:
-                        raise RuntimeError("Crawl registry entry disappeared")
-                    summary = persist(db, board, run, result)
-                    # Save validators atomically with membership, never before parsing/ingestion.
-                    if result.complete:
-                        for url, values in client.pending_validators.items():
-                            db.merge(HttpResource(url=url, **values))
-                report.append(summary)
-                for warning in result.warnings:
-                    logger.warning("%s: %s", company.name, warning)
-                logger.info(
-                    "%s: %s, %d jobs seen", company.name, summary["status"], summary["seen"]
-                )
-                if not result.unchanged:
-                    logger.info(
-                        "%s: %d accepted, %d skipped (foreign or unresolved location)",
-                        company.name,
-                        summary["accepted"],
-                        summary["skipped_no_german_location"],
-                    )
-            except Exception as exc:
-                # Never log bodies, contact data, descriptions, or query strings.
-                with session() as db:
-                    run = db.get(CrawlRun, run_id)
-                    board = db.get(Company, company.id)
-                    if run is not None:
-                        run.status, run.error_code = "failed", type(exc).__name__
-                        run.finished_at = datetime.now(UTC)
-                    if board is not None:
-                        board.last_crawl_status = "failed:" + type(exc).__name__
-                        board.last_crawled_at = datetime.now(UTC)
-                report.append(
-                    {"company": company.name, "status": "failed", "error": type(exc).__name__}
-                )
-                logger.warning("%s: failed (%s)", company.name, type(exc).__name__)
+        queue = list(enumerate(companies, start=1))
+
+        async def worker():
+            while queue:
+                position, company = queue.pop(0)
+                report.append(await crawl_board(client, config, position, len(companies), company))
+
+        # ponytail: whole-board workers on top of the client's request limits; HTTP stays
+        # capped by crawl_global_concurrency and per-origin intervals.
+        await asyncio.gather(*(worker() for _ in range(config.crawl_global_concurrency * 4)))
     return report
+
+
+async def crawl_board(client: PoliteClient, config, position: int, total: int, company) -> dict:
+    from jobsearch.sources.ba import BA
+
+    logger.info("[%d/%d] %s (%s): starting", position, total, company.name, company.ats_type)
+    if company.ats_type == "ba" and not (config.ba_enabled and config.ba_access_confirmed):
+        logger.info("%s: skipped; source access is not enabled", company.name)
+        return {"company": company.name, "status": "disabled_access_unresolved"}
+    with session() as db:
+        run = CrawlRun(company_id=company.id, scope=company.board_url)
+        db.add(run)
+        db.flush()
+        run_id = run.id
+    try:
+        adapter = {
+            "personio": Personio(),
+            "greenhouse": Greenhouse(),
+            "ba": BA(),
+            "generic": Generic(),
+            "successfactors": SuccessFactors(),
+            "softgarden": Softgarden(),
+            "join": Join(),
+            "recruitee": Recruitee(),
+            "dvinci": DVinci(),
+            "teamtailor": Teamtailor(),
+            "workable": Workable(),
+        }[company.ats_type]
+        fetcher: Fetcher = client
+        if company.ats_type in {"generic", "successfactors", "softgarden"}:
+            with session() as db:
+                known = dict(
+                    db.execute(
+                        select(JobSource.canonical_url, JobSource.source_job_id)
+                        .where(
+                            JobSource.company_id == company.id,
+                            JobSource.closed_at.is_(None),
+                        )
+                        .order_by(JobSource.last_seen_at, JobSource.source_job_id)
+                    ).all()
+                )
+            fetcher = SourceContext(client, known)
+        pending = client.begin_task()
+        result = await adapter.crawl(fetcher, company.board_url, company.name)
+        with session() as db:
+            board = db.get(Company, company.id)
+            run = db.get(CrawlRun, run_id)
+            if board is None or run is None:
+                raise RuntimeError("Crawl registry entry disappeared")
+            if (
+                board.ats_type == "generic"
+                and board.discovery_source.startswith(("commoncrawl", "wdc"))
+                and len({job.company_name.casefold() for job in result.jobs}) > MAX_EMPLOYERS
+            ):
+                raise Aggregator
+            summary = persist(db, board, run, result)
+            if board.discovery_source.startswith(("commoncrawl", "wdc")) and result.jobs:
+                # Discovered boards are registered under their URL slug; adopt the
+                # employer name the feed itself reports.
+                names = Counter(job.company_name for job in result.jobs)
+                board.name = names.most_common(1)[0][0][:300]
+            # Save validators atomically with membership, never before parsing/ingestion.
+            if result.complete:
+                for url, values in pending.items():
+                    db.merge(HttpResource(url=url, **values))
+        logger.info(
+            "%s: %s, %s seen, %s accepted%s",
+            company.name,
+            summary["status"],
+            summary["seen"],
+            "unchanged" if summary["unchanged"] else summary["accepted"],
+            f" ({', '.join(sorted(result.warnings))})" if result.warnings else "",
+        )
+        return summary
+    except Exception as exc:
+        # A removed board answers 404/410; disable it instead of requesting it every crawl.
+        gone = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410)
+        status = "aggregator" if isinstance(exc, Aggregator) else "gone" if gone else "failed"
+        # Never log bodies, contact data, descriptions, or query strings.
+        with session() as db:
+            now = datetime.now(UTC)
+            run = db.get(CrawlRun, run_id)
+            board = db.get(Company, company.id)
+            if run is not None:
+                run.status, run.error_code = "failed", type(exc).__name__
+                run.finished_at = now
+            if board is not None:
+                # One 404 can be a single page or a blip; only a second "gone" in a row
+                # disables the board. seed() re-enables curated boards.
+                disable = status == "aggregator" or (
+                    status == "gone" and board.last_crawl_status == "gone"
+                )
+                board.last_crawl_status = (
+                    "failed:" + type(exc).__name__ if status == "failed" else status
+                )
+                board.last_crawled_at = now
+                if disable:
+                    board.enabled = False
+                    # Never crawled again, so nothing else would close its jobs.
+                    job_ids = set(
+                        db.scalars(
+                            update(JobSource)
+                            .where(
+                                JobSource.company_id == company.id, JobSource.closed_at.is_(None)
+                            )
+                            .values(closed_at=now)
+                            .returning(JobSource.job_id)
+                        )
+                    )
+                    db.flush()
+                    for job_id in job_ids:
+                        refresh_canonical(db, job_id)
+        logger.warning("%s: %s, %s", company.name, status, describe(exc))
+        return {
+            "company": company.name,
+            "status": status,
+            "error": type(exc).__name__,
+        }
 
 
 def crawl():

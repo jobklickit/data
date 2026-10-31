@@ -71,6 +71,11 @@ class SearchFilters(BaseModel):
     required_text: list[LocationText] = Field(default_factory=list, max_length=10)
     excluded_text: list[LocationText] = Field(default_factory=list, max_length=10)
     text_scope: Literal["both", "title", "description"] = "both"
+    # Workplace countries (ISO codes). Every crawled job is stored; this default keeps the
+    # DACH focus, and "ANY" includes jobs elsewhere or with an unknown country.
+    countries: list[str] = Field(default_factory=lambda: ["DE", "AT", "CH"], max_length=30)
+    companies: list[LocationText] = Field(default_factory=list, max_length=20)
+    excluded_companies: list[LocationText] = Field(default_factory=list, max_length=20)
     # Cosine similarity a meaning-only match must reach; keyword matches always count.
     min_similarity: float = Field(0.82, ge=0, le=1)
     offer_type: Offer | None = None
@@ -145,6 +150,26 @@ class SearchFilters(BaseModel):
             for value in values
             if value != "" and (not isinstance(value, str) or value.strip())
         ]
+
+    @field_validator("countries", mode="before")
+    @classmethod
+    def country_codes(cls, values):
+        if isinstance(values, str):
+            values = [values]
+        codes = [str(value).strip().upper() for value in values or [] if str(value).strip()]
+        if not codes or any(
+            not (code == "ANY" or re.fullmatch(r"[A-Z]{2}", code)) for code in codes
+        ):
+            raise ValueError("Länder als ISO-Codes angeben (z. B. DE, AT) oder ANY")
+        return ["ANY"] if "ANY" in codes else list(dict.fromkeys(codes))
+
+    @field_validator("companies", "excluded_companies", mode="before")
+    @classmethod
+    def company_names(cls, values):
+        if not isinstance(values, (list, tuple)) or len(values) > 20:
+            raise ValueError("Höchstens 20 Unternehmen pro Zustand")
+        names = [value.strip() if isinstance(value, str) else value for value in values]
+        return list(dict.fromkeys(name for name in names if name != ""))
 
     @field_validator("regions", "excluded_regions")
     @classmethod
@@ -468,6 +493,23 @@ def conditions(db: Session, filters: SearchFilters) -> list:
                 *(func.lower(column).contains(term.lower(), autoescape=True) for column in columns)
             )
             where.append(mention if required else ~mention)
+    if "ANY" not in filters.countries:
+        # A workplace in a selected country, or no workplace at all (e.g. fully remote
+        # without a place); jobs only in an unknown country need "ANY".
+        where.append(
+            or_(
+                select(JobLocation.id)
+                .where(JobLocation.job_id == Job.id, JobLocation.country.in_(filters.countries))
+                .exists(),
+                ~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists(),
+            )
+        )
+    # Exact employer names, case-insensitive, as offered by the company suggestions.
+    company = func.lower(Job.company_name)
+    if filters.companies:
+        where.append(company.in_([name.lower() for name in filters.companies]))
+    if filters.excluded_companies:
+        where.append(company.not_in([name.lower() for name in filters.excluded_companies]))
     where.extend(geography_conditions(db, filters))
     return where
 
@@ -563,6 +605,8 @@ def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid")
         "page": filters.page,
         "has_more": len(ranked) > start + PAGE_SIZE,
         "candidate_count": len(ranked),
+        # Every matching job in rank order, for the map; SearchResponse drops it from the API.
+        "ids": [job_id for job_id, _ in ranked],
     }
 
 

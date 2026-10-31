@@ -209,3 +209,69 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
     with pytest.raises(Unavailable):
         asyncio.run(module.crawl_all())
     assert events == ["expiry", "committed", "HTTP client"]
+
+
+def test_discovered_site_naming_many_employers_is_disabled_as_aggregator(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    board = SimpleNamespace(
+        ats_type="generic", discovery_source="wdc:2024-12", enabled=True, last_crawl_status=None
+    )
+    run = SimpleNamespace(id=1, status="running")
+    db = Mock(spec=Session)
+    db.execute.return_value.all.return_value = []
+    db.scalars.return_value = []  # Open source memberships closed with the board.
+    db.get.side_effect = lambda model, _: board if model is Company else run
+
+    @contextmanager
+    def database():
+        yield db
+
+    jobs = [
+        SourceJob(str(n), "Pflegekraft", f"Arbeitgeber {n}", "Text", f"https://x.de/{n}")
+        for n in range(module.MAX_EMPLOYERS + 1)
+    ]
+
+    class Board:
+        async def crawl(self, fetcher, url, company):
+            return CrawlResult(jobs, complete=False)
+
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "Generic", Board)
+    monkeypatch.setattr(module, "persist", lambda *args: pytest.fail("aggregator persisted"))
+    client = SimpleNamespace(begin_task=lambda: {})
+    company = SimpleNamespace(id=1, name="x.de", ats_type="generic", board_url="https://x.de/")
+    summary = asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
+    assert summary["status"] == "aggregator"
+    assert (board.enabled, board.last_crawl_status) == (False, "aggregator")
+    assert "UPDATE job_sources SET closed_at" in str(db.scalars.call_args.args[0])
+
+
+def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):
+    import httpx
+
+    from jobsearch.ingestion import crawl as module
+
+    board = SimpleNamespace(enabled=True, last_crawl_status=None)
+    run = SimpleNamespace(id=1, status="running")
+    db = Mock(spec=Session)
+    db.scalars.return_value = []
+    db.get.side_effect = lambda model, _: board if model is Company else run
+
+    @contextmanager
+    def database():
+        yield db
+
+    class Removed:
+        async def crawl(self, fetcher, url, company):
+            request = httpx.Request("GET", url)
+            raise httpx.HTTPStatusError("x", request=request, response=httpx.Response(404))
+
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "Greenhouse", Removed)
+    client = SimpleNamespace(begin_task=lambda: {})
+    company = SimpleNamespace(id=1, name="g", ats_type="greenhouse", board_url="https://g.io/")
+    asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
+    assert (board.enabled, board.last_crawl_status) == (True, "gone")
+    asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
+    assert (board.enabled, board.last_crawl_status) == (False, "gone")

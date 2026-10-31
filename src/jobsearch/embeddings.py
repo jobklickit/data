@@ -27,7 +27,7 @@ class Encoder:
         self.model = library.SentenceTransformer(
             config.embedding_model,
             revision=config.embedding_revision,
-            device="cpu",
+            device=config.embedding_device,
             local_files_only=not download,
             trust_remote_code=False,
         )

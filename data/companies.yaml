@@ -86,6 +86,17 @@ companies:
     ats_type: generic
     board_url: https://jobs.christophsbad-klinikgruppe.de/sitemap.xml.gz
     discovery_source: https://jobs.christophsbad-klinikgruppe.de/
+  # BITE's shared job sitemap (432 JobPosting JSON-LD pages, many employers), verified
+  # 2026-10-28. Partial: the generic page budget covers part of it per crawl.
+  # JavaScript job list, but a sitemap of 144 JSON-LD job pages, verified 2026-10-28.
+  - name: Universitätsklinikum Tübingen
+    ats_type: generic
+    board_url: https://jobs.medizin.uni-tuebingen.de/sitemap.xml
+    discovery_source: https://jobs.medizin.uni-tuebingen.de/Jobs
+  - name: BITE Stellenbörse
+    ats_type: generic
+    board_url: https://jobs.b-ite.com/sitemap.xml.gz
+    discovery_source: https://jobs.b-ite.com/
   # A verified individual posting, not SAP's complete employer inventory.
   - name: SAP (SuccessFactors-Einzelanzeigenpilot)
     ats_type: successfactors
@@ -97,3 +108,14 @@ companies:
     board_url: https://join.vector.com/sitemap.xml
     discovery_source: https://jobs.vector.com/global/our-jobs
     enabled: false
+  # JSON index of detail links; each detail page carries JSON-LD JobPosting (checked 2026-10-27).
+  - name: Breuninger
+    ats_type: generic
+    board_url: https://www.e-breuninger.de/de/joboffers.json
+    discovery_source: https://www.e-breuninger.de/de/karriere/stellenangebote/
+  # Own Drupal career site: server-rendered list, JSON-LD detail pages (checked 2026-10-29).
+  # More complete than its JOIN page (5 vs 2 postings).
+  - name: Pulvermüller Bad Heizung
+    ats_type: generic
+    board_url: https://pulvermueller.de/karriere/stellenangebote
+    discovery_source: https://pulvermueller.de/karriere/stellenangebote

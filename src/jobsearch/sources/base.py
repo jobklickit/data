@@ -4,6 +4,10 @@ from decimal import Decimal
 from typing import Protocol
 
 
+class FeedError(ValueError):
+    """A source we cannot use. Its message is ours (no response content), so safe to log."""
+
+
 @dataclass
 class Location:
     city: str

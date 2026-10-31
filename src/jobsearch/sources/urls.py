@@ -2,6 +2,8 @@ import ipaddress
 import socket
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from jobsearch.sources.base import FeedError
+
 BLOCKED_DOMAINS = frozenset(
     {
         "linkedin.com",
@@ -32,14 +34,14 @@ def safe_url(url: str) -> str:
     p = urlsplit(url)
     host = (p.hostname or "").lower().rstrip(".")
     if p.scheme != "https" or not host or p.username or p.password or p.port not in (None, 443):
-        raise ValueError("Only public HTTPS posting URLs are accepted")
+        raise FeedError("Only public HTTPS posting URLs are accepted")
     if any(host == d or host.endswith("." + d) for d in BLOCKED_DOMAINS):
-        raise ValueError("Commercial job-board URL rejected")
+        raise FeedError("Commercial job-board URL rejected")
     if host == "localhost" or host.endswith((".local", ".internal")):
-        raise ValueError("Private host rejected")
+        raise FeedError("Private host rejected")
     try:
         if not ipaddress.ip_address(host).is_global:
-            raise ValueError("Private address rejected")
+            raise FeedError("Private address rejected")
     except ValueError as exc:
         if "Private address" in str(exc):
             raise
@@ -49,7 +51,7 @@ def safe_url(url: str) -> str:
         if not k.lower().startswith(("utm_", "referrer", "tracking"))
     ]
     if any("@" in v for _, v in params) or "@" in p.path:
-        raise ValueError("Contact-bearing URL rejected")
+        raise FeedError("Contact-bearing URL rejected")
     return urlunsplit(("https", host, p.path or "/", urlencode(params), ""))
 
 
@@ -58,4 +60,4 @@ def public_host(url: str) -> None:
     host = urlsplit(safe_url(url)).hostname
     for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM):
         if not ipaddress.ip_address(info[4][0]).is_global:
-            raise ValueError("DNS resolved to a private address")
+            raise FeedError("DNS resolved to a private address")

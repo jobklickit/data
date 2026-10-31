@@ -41,6 +41,11 @@ class IndexSummary(BaseModel):
     closed_jobs: int
     employer_names: int
     located_jobs: int
+    # Open jobs the default (DACH) search covers, those only abroad, and those whose
+    # workplace country is unknown; the three add up to open_jobs.
+    default_country_jobs: int = 0
+    other_country_jobs: int = 0
+    unknown_country_jobs: int = 0
     valid_embeddings: int
     missing_embeddings: int
     stale_embeddings: int
@@ -135,6 +140,7 @@ class StatsView(BaseModel):
     boards_total: int
     boards_enabled: int
     boards_disabled: int
+    boards_unlisted: int = 0
     board_status_totals: dict[str, int]
     enabled_board_status_totals: dict[str, int]
     boards: list[BoardStats]

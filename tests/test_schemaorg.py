@@ -157,3 +157,16 @@ def test_current_posting_wins_over_an_expired_copy_of_the_same_source_id():
     parsed = parse_document(document(nodes), URL, "Registry", now=NOW)
     assert len(parsed.jobs) == 1 and parsed.expired_count == 1
     assert parsed.expired_source_ids == []
+
+
+def test_identifier_that_is_an_employer_url_does_not_merge_postings():
+    from jobsearch.sources.schemaorg import _identity
+
+    node = {"identifier": {"value": "https://ZMVZ-Nord.softgarden.io/#organization"}}
+    assert _identity(node, "https://x.softgarden.io/job/1", "https://x.softgarden.io/job/1") == (
+        "https://x.softgarden.io/job/1",
+        "https://x.softgarden.io/job/1",
+    )
+    assert _identity({"identifier": {"value": 64228263}}, "https://a.de/j", "https://a.de/j")[
+        0
+    ] == ("64228263")

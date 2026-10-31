@@ -1,7 +1,13 @@
 <script module lang="ts">
   type Point = [number, number] | { lat: number; lng: number };
+  interface Bounds { pad(ratio: number): Bounds; contains(point: Point): boolean }
   interface MapObject {
     attributionControl: { setPrefix(value: boolean): void };
+    on(name: string, handler: () => void): MapObject;
+    getZoom(): number;
+    getMaxZoom(): number;
+    getBounds(): Bounds;
+    project(point: Point, zoom: number): { x: number; y: number };
     fitBounds(bounds: Point[], options?: Record<string, unknown>): void;
     invalidateSize(options?: Record<string, unknown>): void;
     remove(): void;
@@ -21,6 +27,7 @@
     marker(point: Point, options: Record<string, unknown>): Layer;
     circle(point: Point, options: Record<string, unknown>): Layer;
     circleMarker(point: Point, options: Record<string, unknown>): Layer;
+    divIcon(options: Record<string, unknown>): unknown;
     Icon: { Default: { imagePath: string } };
   }
   let consentGranted = false;
@@ -70,6 +77,12 @@
   let canvas: HTMLDivElement;
   let map: MapObject | undefined;
   let layers: LayerGroup | undefined;
+  let markers: LayerGroup | undefined;
+  let data: MapPoint[] = [];
+  let selectedId = '';
+  let fitted: unknown[] = [];
+  // Grid cell edge in screen pixels: points closer than this at the current zoom merge.
+  const CELL = 60;
   let observer: ResizeObserver | undefined;
   let disposed = true;
   let frame: number | undefined;
@@ -91,25 +104,87 @@
     if (url) {
       const link = document.createElement('a');
       link.href = url;
+      link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = 'Originalanzeige öffnen';
       node.append(link);
     }
     return node;
   }
+  function clusterPopup(members: MapPoint[]): HTMLElement {
+    const node = document.createElement('div');
+    const heading = document.createElement('p');
+    heading.className = 'job-map-popup-title';
+    heading.textContent = `${members.length} Stellen · ${members[0].location_text}`;
+    const list = document.createElement('ul');
+    list.className = 'job-map-cluster-list';
+    for (const point of members.slice(0, 20)) {
+      const url = safeOriginalUrl(point.canonical_url);
+      const label = document.createElement(url ? 'a' : 'span');
+      if (url) Object.assign(label, { href: url, target: '_blank', rel: 'noopener noreferrer' });
+      label.textContent = `${point.title} · ${point.company_name}`;
+      const item = document.createElement('li');
+      item.append(label);
+      list.append(item);
+    }
+    node.append(heading, list);
+    if (members.length > 20) {
+      const more = document.createElement('p');
+      more.className = 'job-map-popup-note';
+      more.textContent = `+ ${members.length - 20} weitere`;
+      node.append(more);
+    }
+    return node;
+  }
+  // ponytail: grid clustering in screen pixels, recomputed on every move; fine for the
+  // 10k point cap, switch to a spatial index (supercluster) if that cap is raised a lot.
+  function render() {
+    const L = leaflet();
+    if (!map || !markers || !L || disposed) return;
+    markers.clearLayers();
+    const zoom = map.getZoom();
+    const view = map.getBounds().pad(.5);
+    const cells = new Map<string, MapPoint[]>();
+    for (const point of data) {
+      if (!view.contains([point.lat, point.lon])) continue;
+      const { x, y } = map.project([point.lat, point.lon], zoom);
+      const key = `${Math.floor(x / CELL)}:${Math.floor(y / CELL)}`;
+      const cell = cells.get(key);
+      if (cell) cell.push(point);
+      else cells.set(key, [point]);
+    }
+    for (const members of cells.values()) {
+      const first = members[0];
+      const zIndexOffset = members.some(point => point.id === selectedId) ? 1000 : 0;
+      if (members.length === 1) {
+        L.marker([first.lat, first.lon], { title: first.title, alt: 'Stellenstandort', keyboard: true, zIndexOffset })
+          .bindPopup(popup(first)).addTo(markers);
+        continue;
+      }
+      const centre: Point = [
+        members.reduce((sum, point) => sum + point.lat, 0) / members.length,
+        members.reduce((sum, point) => sum + point.lon, 0) / members.length,
+      ];
+      const size = members.length < 10 ? 30 : members.length < 100 ? 36 : 44;
+      const cluster = L.marker(centre, {
+        icon: L.divIcon({ html: `<span>${members.length}</span>`, className: 'job-map-cluster', iconSize: [size, size] }),
+        title: `${members.length} Stellen`, alt: `${members.length} Stellen`, keyboard: true, zIndexOffset,
+      }).addTo(markers);
+      // Many jobs share one city or postcode point; zooming never splits those, so list them.
+      const samePlace = members.every(point => point.lat === first.lat && point.lon === first.lon);
+      if (samePlace || zoom >= map.getMaxZoom()) cluster.bindPopup(clusterPopup(members));
+      else cluster.on('click', () => map?.fitBounds(members.map(point => [point.lat, point.lon]), { padding: [24, 24] }));
+    }
+  }
   function update(snapshot: { points: MapPoint[]; areas: MapArea[]; selected: string }) {
     const L = leaflet();
     if (!map || !layers || !L || disposed) return;
     layers.clearLayers();
-    const visiblePoints = snapshot.points.slice(0, 200).filter(valid);
+    const visiblePoints = snapshot.points.filter(valid);
     const visibleAreas = snapshot.areas.slice(0, 60).filter(area => valid(area) && area.radius_km >= 1 && area.radius_km <= 500);
-    const pointBounds: Point[] = [];
-    for (const point of visiblePoints) {
-      const centre: Point = [point.lat, point.lon];
-      pointBounds.push(centre);
-      L.marker(centre, { title: point.title, alt: 'Stellenstandort', keyboard: true, zIndexOffset: point.id === snapshot.selected ? 1000 : 0 })
-        .bindPopup(popup(point)).addTo(layers);
-    }
+    data = visiblePoints;
+    selectedId = snapshot.selected;
+    const pointBounds: Point[] = visiblePoints.map(point => [point.lat, point.lon]);
     const areaBounds: Point[] = [];
     for (const area of visibleAreas) {
       const centre: Point = [area.lat, area.lon];
@@ -124,11 +199,16 @@
       areaBounds.push(circle.getBounds().getSouthWest(), circle.getBounds().getNorthEast());
     }
     map.invalidateSize({ pan: false });
-    if (areaBounds.length) map.fitBounds(areaBounds, { padding: [14, 14], maxZoom: 13, animate: false });
+    // Selecting a job must not snap the view back; only a new result set refits it.
+    const refit = snapshot.points !== fitted[0] || snapshot.areas !== fitted[1];
+    fitted = [snapshot.points, snapshot.areas];
+    if (!refit) render();
+    else if (areaBounds.length) map.fitBounds(areaBounds, { padding: [14, 14], maxZoom: 13, animate: false });
     else if (pointBounds.length) map.fitBounds(pointBounds, { padding: [18, 18], maxZoom: 12, animate: false });
     else map.fitBounds([[45.8, 5.8], [55.1, 17.2]], { animate: false });
+    if (refit) render();
     const included = visibleAreas.filter(area => !area.excluded).length;
-    status = `${included} Suchgebiete · ${visibleAreas.length - included} ausgeschlossene Gebiete · ${visiblePoints.length} Kartenpunkte der angezeigten Stellen.`;
+    status = `${included} Suchgebiete · ${visibleAreas.length - included} ausgeschlossene Gebiete · ${visiblePoints.length} Kartenpunkte aller passenden Stellen.`;
   }
   async function openMap() {
     if (loading || ready || error) return;
@@ -154,6 +234,8 @@
         reported = true;
       }).addTo(map);
       layers = L.layerGroup().addTo(map);
+      markers = L.layerGroup().addTo(map);
+      map.on('moveend', render);
       observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (canvas.offsetWidth && canvas.offsetHeight) map?.invalidateSize({ pan: false }); }) : undefined;
       observer?.observe(canvas);
       update({ points, areas, selected });
@@ -168,7 +250,7 @@
   $effect(() => {
     const snapshot = { points, areas, selected };
     if (!ready || !map) return;
-    if (error) layers?.clearLayers();
+    if (error) { layers?.clearLayers(); markers?.clearLayers(); data = []; }
     else update(snapshot);
   });
   $effect(() => {
@@ -185,7 +267,7 @@
 </script>
 
 <details class="job-map-panel" bind:open={expanded}>
-  <summary>Karte · Suchgebiete<InfoTip label="Hinweis zur Karte" text="Blau: Suchgebiete. Rot gestrichelt: ausgeschlossene Gebiete. Kreise zeigen Luftlinie, keine Fahrzeit. Kartenpunkte sind teilweise ungefähre Orts- oder PLZ-Punkte und zeigen die bekannten Arbeitsorte der angezeigten Stellen." /></summary>
+  <summary>Karte · Suchgebiete<InfoTip label="Hinweis zur Karte" text="Blau: Suchgebiete. Rot gestrichelt: ausgeschlossene Gebiete. Kreise zeigen Luftlinie, keine Fahrzeit. Kartenpunkte sind teilweise ungefähre Orts- oder PLZ-Punkte und zeigen die bekannten Arbeitsorte aller passenden Stellen. Zahlen fassen nahe Stellen zusammen; hineinzoomen oder anklicken teilt sie auf." /></summary>
   {#if regions.length || excludedRegions.length || includeRemoteAnywhere}
     <p class="hint map-filter-summary">
       {#if regions.length}Bundesländer: {regions.map(code => regionLabels[code] || code).join(', ')}.{/if}

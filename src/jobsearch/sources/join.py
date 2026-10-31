@@ -1,0 +1,60 @@
+"""JOIN (join.com) company pages.
+
+`https://join.com/companies/{slug}` embeds its job list in Next.js `__NEXT_DATA__`
+(5 per page, `?page=N`); each job page carries JSON-LD JobPosting. robots.txt only
+disallows `/*/lp/`. The job sitemaps answered 403 (Cloudflare) and are not used.
+"""
+
+import json
+import logging
+import re
+
+import httpx
+
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, SourceJob
+from jobsearch.sources.http import bare_url
+from jobsearch.sources.schemaorg import parse_job_postings
+
+logger = logging.getLogger(__name__)
+NEXT_DATA = re.compile(rb'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+MAX_PAGES = 20
+MAX_JOBS = 100
+
+
+def listing(content: bytes) -> tuple[list[dict], int]:
+    """Jobs of one company page and the page count; the state sits under `initialState`
+    or `pageData` depending on how the page was rendered."""
+    match = NEXT_DATA.search(content)
+    if not match:
+        raise FeedError("JOIN page without __NEXT_DATA__")
+    props = json.loads(match[1])["props"]["pageProps"]
+    state = props.get("initialState") or props.get("pageData") or {}
+    jobs = state.get("jobs")
+    if not isinstance(jobs, dict) or not isinstance(jobs.get("items"), list):
+        raise FeedError("JOIN page without a job list")
+    return jobs["items"], int((jobs.get("pagination") or {}).get("pageCount") or 1)
+
+
+class Join:
+    async def crawl(self, fetcher: Fetcher, url: str, company: str) -> CrawlResult:
+        base = url.split("?")[0].rstrip("/")
+        response = await fetcher.get(base)
+        items, pages = listing(response.content)
+        complete = pages <= MAX_PAGES
+        for page in range(2, min(pages, MAX_PAGES) + 1):
+            items += listing((await fetcher.get(f"{base}?page={page}")).content)[0]
+        jobs: list[SourceJob] = []
+        for item in items[:MAX_JOBS]:
+            try:
+                page = await fetcher.get(f"{base}/{item['idParam']}")
+                posting = parse_job_postings(page.content, str(page.url), company)[0]
+            except (httpx.HTTPError, ValueError, IndexError, KeyError):
+                logger.info("%s: no usable posting for JOIN job %s", company, item.get("id"))
+                complete = False
+                continue
+            # JOIN re-posts jobs under new ids and redirects; keep the listing id stable.
+            posting.source_job_id = str(item["id"])
+            posting.canonical_url = bare_url(page.url)
+            jobs.append(posting)
+        complete = complete and len(items) <= MAX_JOBS
+        return CrawlResult(jobs, complete=complete, warnings=[] if complete else ["join_partial"])

@@ -16,7 +16,7 @@ from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
 from jobsearch.ingestion.privacy import clean_text
-from jobsearch.sources.base import CrawlResult, Fetcher, Location, SourceJob
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 from jobsearch.sources.http import CrawlDenied
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.schemaorg import PostingDocument, parse_document
@@ -74,7 +74,7 @@ class SuccessFactors:
             else getattr(settings(), "successfactors_max_pages", 100)
         )
         if self.max_pages < 1:
-            raise ValueError("SuccessFactors needs a positive page budget")
+            raise FeedError("SuccessFactors needs a positive page budget")
 
     @staticmethod
     def parse(content: bytes, url: str, company: str) -> PostingDocument:
@@ -168,7 +168,7 @@ class SuccessFactors:
     async def crawl(self, fetcher: Fetcher, url: str, company: str) -> CrawlResult:
         url = safe_url(url)
         if not _job_url(url) and not urlsplit(url).path.casefold().endswith((".xml", ".xml.gz")):
-            raise ValueError("Configure an explicit public sitemap XML or job-page URL")
+            raise FeedError("Configure an explicit public sitemap XML or job-page URL")
         maps: deque[str] = deque()
         pages: deque[str] = deque()
         queued: set[str] = set()
@@ -263,7 +263,7 @@ class SuccessFactors:
                     )
                     kind = root.tag.rsplit("}", 1)[-1]
                     if kind not in {"urlset", "sitemapindex"}:
-                        raise ValueError("Unsupported SuccessFactors sitemap")
+                        raise FeedError("Unsupported SuccessFactors sitemap")
                     if kind == "urlset":
                         enumerated = True
                     entries = list(root)

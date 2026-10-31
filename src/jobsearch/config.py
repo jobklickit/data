@@ -15,8 +15,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://jobsearch:local-development-only@localhost:5432/jobsearch"
     crawler_contact_url: str = ""
     crawl_interval_seconds: float = Field(2, ge=1)
-    crawl_global_concurrency: int = Field(2, ge=1, le=8)
-    crawl_max_bytes: int = Field(8_388_608, ge=1024)
+    # Requests in flight across all hosts; each host still gets one per crawl_interval.
+    crawl_global_concurrency: int = Field(8, ge=1, le=32)
+    # Large Greenhouse boards with content=true reach ~45 MB (Anduril, 2026-10). Peak crawl
+    # memory is about 2 x crawl_max_bytes x crawl_global_concurrency (~1 GB at defaults);
+    # lower either if the crawl container is tight.
+    crawl_max_bytes: int = Field(67_108_864, ge=1024)
     generic_max_pages: int = Field(50, ge=1, le=500)
     generic_max_depth: int = Field(2, ge=0, le=5)
     successfactors_max_pages: int = Field(100, ge=1, le=500)
@@ -28,6 +32,8 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(384, ge=1, le=2000)
     embedding_batch_size: int = Field(16, ge=1, le=128)
     embedding_threads: int = Field(2, ge=1, le=16)
+    # "mps" (Apple GPU) or "cuda" speed up `jobsearch embed` when supported.
+    embedding_device: Literal["cpu", "mps", "cuda"] = "cpu"
     embedding_query_prefix: str = "query: "
     embedding_passage_prefix: str = "passage: "
     near_duplicate_similarity: float = Field(0.985, ge=0.9, le=1)

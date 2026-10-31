@@ -11,7 +11,7 @@
 
 <article class={standalone ? 'job-detail' : 'preview-body card'} aria-labelledby={standalone ? 'job-title' : undefined}>
   <div class="preview-heading">
-    {#if standalone}<h1 id="job-title">{job.title}</h1>{:else}<h3><a href={job.canonical_url} rel="noopener noreferrer">{job.title}</a></h3>{/if}
+    {#if standalone}<h1 id="job-title">{job.title}</h1>{:else}<h3><a href={job.canonical_url} target="_blank" rel="noopener noreferrer">{job.title}</a></h3>{/if}
     <p class="company">{job.company_name} · {job.location_label}</p>
   </div>
   {#if job.location_names.length > 1 || standalone}
@@ -26,6 +26,6 @@
     <dt>Quelle</dt><dd>{job.source} · Zuletzt gesehen am <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time></dd>
   </dl>
   <p class="preview-snippet">{job.snippet}</p>
-  <div class="preview-actions"><a class="btn btn-primary" href={job.canonical_url} rel="noopener noreferrer">Originalanzeige öffnen<span class="sr-only">: {job.title}</span><Icon name="external" /></a><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a class="btn" href={job.similar_url}>Ähnliche Stellen</a>{/if}</div>
+  <div class="preview-actions"><a class="btn btn-primary" href={job.canonical_url} target="_blank" rel="noopener noreferrer">Originalanzeige öffnen<span class="sr-only">: {job.title} (öffnet neuen Tab)</span><Icon name="external" /></a><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a class="btn" href={job.similar_url}>Ähnliche Stellen</a>{/if}</div>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
 </article>

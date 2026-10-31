@@ -1,8 +1,11 @@
 import argparse
 import csv
+import gzip
 import io
 import json
 import logging
+import re
+import sys
 import zipfile
 from pathlib import Path
 
@@ -38,6 +41,8 @@ def seed(path: Path) -> int:
                         "name": row["name"],
                         "ats_type": row["ats_type"],
                         "discovery_source": row["discovery_source"],
+                        # The registry is authoritative: re-enables a board a crawl disabled.
+                        "enabled": row.get("enabled", True),
                     },
                 )
             )
@@ -96,6 +101,129 @@ def import_places(path: Path) -> int:
     return len(records)
 
 
+CITY_NAME = re.compile(r"^[A-Za-zÀ-ɏ' .()\-]{3,60}$")
+
+
+def import_cities(path: Path) -> int:
+    """Replace world_cities from a manually obtained GeoNames cities15000.zip/.txt
+    (download.geonames.org/export/dump/, CC BY 4.0); Latin-script name variants only."""
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            text = archive.read(path.stem + ".txt").decode("utf-8")
+    else:
+        text = path.read_text()
+    best: dict[tuple[str, str], dict] = {}
+    for row in csv.reader(io.StringIO(text), delimiter="\t", quoting=csv.QUOTE_NONE):
+        if len(row) < 15 or not row[8] or not row[14].isdigit():
+            continue
+        city = dict(country=row[8], population=int(row[14]), lat=float(row[4]), lon=float(row[5]))
+        for name in {row[1], row[2], *row[3].split(",")}:
+            if CITY_NAME.match(name):
+                key = (name.casefold(), row[8])
+                if key not in best or best[key]["population"] < city["population"]:
+                    best[key] = {"name_key": key[0], **city}
+    from jobsearch.db.models import WorldCity
+
+    with session() as db:
+        db.execute(delete(WorldCity))
+        values = list(best.values())
+        for start in range(0, len(values), 2000):
+            db.execute(insert(WorldCity).values(values[start : start + 2000]))
+    return len(best)
+
+
+def discover(paths: list[Path], source: str, min_postings: int = 1, max_employers: int = 5) -> dict:
+    """Register discovered boards; existing registry rows are left untouched.
+
+    `wdc:*` sources read Web Data Commons JobPosting quads and register each employer
+    career host as a generic board; anything else reads Common Crawl CDX lines.
+    """
+    from urllib.parse import urlsplit
+
+    from jobsearch.sources.commoncrawl import Board, boards
+    from jobsearch.sources.wdc import sites
+
+    def lines():
+        count = 0
+        for line in raw_lines():
+            count += 1
+            if count % 1_000_000 == 0:
+                print(f"discover: {count:,} index lines read", file=sys.stderr, flush=True)
+            yield line
+
+    def raw_lines():
+        for path in paths:
+            if str(path) == "-":
+                # Stream `cc-ranges … | sh | jobsearch discover -` without storing ~14 GB.
+                yield from sys.stdin
+                continue
+            opener = gzip.open if path.suffix == ".gz" else open
+            with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
+                yield from handle
+
+    with session() as db:
+        known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
+    if source.startswith("wdc"):
+        # ponytail: few distinct hiringOrganization names = one employer; job boards and
+        # staffing portals name many. Hosts without names pass; the crawl filters further.
+        found = [
+            Board("generic", site.host, f"https://{site.host}/")
+            for site in sites(lines())
+            if site.postings >= min_postings
+            and site.employers <= max_employers
+            and site.host not in known
+        ]
+    else:
+        # A career host already registered under another URL (e.g. its sitemap) is skipped.
+        found = [
+            item
+            for item in boards(lines())
+            if item.ats_type != "generic" or urlsplit(item.board_url).hostname not in known
+        ]
+    with session() as db:
+        added = 0
+        for item in found:
+            added += (
+                db.execute(
+                    insert(Company)
+                    .values(
+                        name=item.slug,
+                        ats_type=item.ats_type,
+                        board_url=item.board_url,
+                        discovery_source=source,
+                    )
+                    .on_conflict_do_nothing(index_elements=[Company.board_url])
+                    .returning(Company.id)
+                ).first()
+                is not None
+            )
+    return {"found": len(found), "added": added}
+
+
+def discover_pending(root: Path = Path("data")) -> None:
+    """Register boards from discovery files not imported yet (see docs/sources.md).
+
+    Each Common Crawl CDX file and WDC release is read once; a `.imported` marker next
+    to it records that, since a WDC release takes minutes to parse.
+    """
+    inputs = [(cdx, [cdx], "commoncrawl:" + cdx.stem) for cdx in root.glob("commoncrawl/*.cdx")]
+    inputs += [
+        (release, sorted(release.glob("part_*.gz")), "wdc:" + release.name)
+        for release in root.glob("wdc/*")
+        if release.is_dir()
+    ]
+    for path, files, source in sorted(inputs):
+        marker = path.with_name(path.name + ".imported")
+        if not files or marker.exists():
+            continue
+        logger.info("Discovering boards from %s", path)
+        logger.info("%s: %s", source, discover(files, source))
+        try:
+            marker.touch()
+        except OSError:
+            logger.warning("Cannot mark %s as imported; it is read again next crawl", path)
+
+
 def main():
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("jobsearch").setLevel(logging.INFO)
@@ -104,8 +232,22 @@ def main():
     sub.add_parser("migrate", help="Apply generated Alembic revisions")
     p = sub.add_parser("seed")
     p.add_argument("--file", type=Path, default=Path("data/companies.yaml"))
+    p = sub.add_parser("import-cities", help="Load GeoNames cities15000 for city → country")
+    p.add_argument("file", type=Path)
     p = sub.add_parser("import-places")
     p.add_argument("file", type=Path)
+    p = sub.add_parser("cc-ranges", help="Print curl commands for the Common Crawl index blocks")
+    p.add_argument("cluster_idx", type=Path)
+    p.add_argument("--crawl", required=True, help="Crawl ID, e.g. CC-MAIN-2026-43")
+    p.add_argument(
+        "--career-sites", action="store_true", help="All DACH hosts, for career subdomains"
+    )
+    p = sub.add_parser("discover", help="Register job boards from Common Crawl or WDC files")
+    p.add_argument("files", type=Path, nargs="+")
+    p.add_argument("--source", default="commoncrawl", help="Recorded discovery_source")
+    p.add_argument("--min-postings", type=int, default=1, help="WDC: postings per host")
+    p.add_argument("--max-employers", type=int, default=5, help="WDC: distinct employers")
+    sub.add_parser("suggestions", help="List open employer suggestions from the website")
     p = sub.add_parser("create-key")
     p.add_argument("--label", default="local-development")
     p = sub.add_parser("revoke-key")
@@ -126,6 +268,28 @@ def main():
         from jobsearch.stats import database_stats
 
         print(json.dumps(database_stats(), ensure_ascii=False, indent=2))
+    elif args.command == "cc-ranges":
+        from jobsearch.sources.commoncrawl import CAREER_PREFIXES, PREFIXES, range_commands
+
+        prefixes = CAREER_PREFIXES if args.career_sites else PREFIXES
+        print("\n".join(range_commands(args.cluster_idx, args.crawl, prefixes)))
+    elif args.command == "suggestions":
+        from jobsearch.db.models import EmployerSuggestion
+
+        with session() as db:
+            rows = db.scalars(
+                select(EmployerSuggestion)
+                .where(EmployerSuggestion.status == "open")
+                .order_by(EmployerSuggestion.created_at)
+            )
+            for row in rows:
+                print(
+                    json.dumps({"id": row.id, "url": row.url, "note": row.note}, ensure_ascii=False)
+                )
+    elif args.command == "discover":
+        print(json.dumps(discover(args.files, args.source, args.min_postings, args.max_employers)))
+    elif args.command == "import-cities":
+        print(json.dumps({"names": import_cities(args.file)}))
     elif args.command == "import-places":
         print(json.dumps({"places": import_places(args.file)}))
     elif args.command == "create-key":
@@ -164,6 +328,7 @@ def main():
                 command.upgrade(Config("alembic.ini"), "head")
                 logger.info("Loading company registry")
                 seed(Path("data/companies.yaml"))
+                discover_pending()
                 print(json.dumps(crawl(), ensure_ascii=False, indent=2))
                 logger.info("Loading the local CPU embedding model")
                 encoder = Encoder()

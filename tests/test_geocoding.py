@@ -24,12 +24,17 @@ def place(city, postal_code="10115", lat=52.516666666667, lon=13.383333333333, r
     )
 
 
-def database(rows):
+def database(rows, cities=()):
     """Tiny row selector: real SQLAlchemy predicates are compiled, with no live database."""
     db = Mock(spec=Session)
 
     def select_rows(statement):
         params = statement.compile().params
+        if "world_cities" in str(statement):
+            name = next(v for k, v in params.items() if k.startswith("name_key_"))
+            country = next((v for k, v in params.items() if k.startswith("country_")), None)
+            matches = [c for c in cities if c.name_key == name and country in (None, c.country)]
+            return sorted(matches, key=lambda c: -c.population)[:2]
         city = next((value for key, value in params.items() if key.startswith("city_key_")), None)
         code = next(
             (value for key, value in params.items() if key.startswith("postal_code_")), None
@@ -198,7 +203,7 @@ def test_postcode_search_does_not_confuse_iso_and_geonames_state_names():
     assert conditions(database(rows), SearchFilters(location="70173"))
 
 
-def test_unresolved_live_location_does_not_mean_source_job_disappeared(monkeypatch):
+def test_unresolved_location_is_kept_as_possibly_european(monkeypatch):
     from jobsearch.ingestion.store import persist
 
     previous_seen = datetime.now(UTC) - timedelta(days=1)
@@ -223,7 +228,7 @@ def test_unresolved_live_location_does_not_mean_source_job_disappeared(monkeypat
     db = Mock(spec=Session)
     db.get.return_value = source
     db.scalars.return_value = []
-    monkeypatch.setattr("jobsearch.ingestion.store.supported_locations", lambda db, locations: [])
+    monkeypatch.setattr("jobsearch.ingestion.store.job_locations", lambda db, locations: [])
     raw = SourceJob(
         "live-job",
         "Junior IT",
@@ -237,8 +242,9 @@ def test_unresolved_live_location_does_not_mean_source_job_disappeared(monkeypat
     assert source.last_run_id == run.id
     assert source.last_seen_at > previous_seen
     assert summary["seen"] == 1
-    assert summary["accepted"] == 0
-    assert summary["skipped_no_german_location"] == 1
+    # An unknown place may be European: kept.
+    assert summary["accepted"] == 1
+    assert summary["outside_europe"] == 0
 
 
 def test_geonames_rows_skip_company_postcodes_and_code_regions():
@@ -270,3 +276,128 @@ def test_austrian_and_swiss_workplaces_are_kept_but_other_countries_are_not():
     assert supported_locations(db, [Location("Zürich", country="CH")])[0].country == "CH"
     assert supported_locations(db, [Location("Paris", country="FR")]) == []
     assert supported_locations(db, [Location("Wien, France")]) == []
+
+
+def test_job_locations_keep_every_named_workplace():
+    from jobsearch.ingestion.geocode import job_locations
+
+    berlin = place("Berlin")
+    berlin.country = "DE"
+    from jobsearch.db.models import WorldCity
+
+    def city(name, country, population, lat=1.0):
+        return WorldCity(name_key=name, country=country, population=population, lat=lat, lon=2.0)
+
+    cities = [
+        city("munich", "DE", 1_260_000, lat=48.14),
+        city("amsterdam", "NL", 741_000),
+        city("paris", "FR", 2_100_000),
+        city("paris", "US", 25_000),
+        city("springfield", "US", 167_000),
+        city("springfield", "US2", 155_000),
+        city("geneva", "CH", 200_000),
+    ]
+    result = job_locations(
+        database([berlin], cities),
+        [
+            Location("Berlin"),
+            Location("Warszawa", country="PL"),
+            Location("Rom, Italien"),
+            Location("Paris, France"),
+            Location("Dänemark Remote"),
+            Location("Munich"),
+            Location("Amsterdam"),
+            Location("Remote - United States"),
+            Location("DEU"),
+            Location("Springfield"),
+            Location("Geneva, GE"),
+            Location("Sankt Gallen, SG"),
+            Location(""),
+        ],
+    )
+    assert [(loc.city, loc.country) for loc in result] == [
+        ("Berlin", "DE"),
+        ("Warszawa", "PL"),
+        ("Rom", "IT"),
+        ("Paris", "FR"),
+        ("Dänemark Remote", "DK"),
+        ("Munich", "DE"),
+        ("Amsterdam", "NL"),
+        ("Remote - United States", "US"),
+        ("DEU", "DE"),
+        ("Springfield", ""),  # two similar-sized cities: stays unknown
+        ("Geneva", "CH"),  # canton GE, not Georgia
+        ("Sankt Gallen", ""),  # canton SG, not Singapore: kept as possibly European
+    ]
+    assert result[0].lat is not None and result[1].lat is None
+    assert (result[5].lat, result[5].precision) == (48.14, "city_point")
+
+
+def test_city_name_maps_to_its_dominant_state():
+    from jobsearch.ingestion.geocode import dominant
+
+    def row(region, i):
+        p = place("Hamburg", f"2{i:04d}", region=region)
+        p.country = "DE"
+        return p
+
+    hamburg = [row("DE-HH", i) for i in range(30)] + [row("DE-SH", 99)]
+    assert {p.region for p in dominant(hamburg)} == {"DE-HH"}
+    neudorf = [row("DE-SN", 1), row("DE-ST", 2), row("DE-BY", 3)]
+    assert dominant(neudorf) == neudorf
+
+
+def test_same_name_places_in_one_country_give_the_country_without_coordinates():
+    def row(region, lat):
+        p = place("Frankfurt", "", lat=lat, region=region)
+        p.country = "DE"
+        return p
+
+    db = database([row("DE-HE", 50.11), row("DE-BB", 52.34)])
+    [frankfurt] = supported_locations(db, [Location("Frankfurt")])
+    assert (frankfurt.country, frankfurt.lat, frankfurt.region) == ("DE", None, None)
+
+
+def test_jobs_only_outside_europe_are_not_stored(monkeypatch):
+    from jobsearch.ingestion.store import persist
+
+    places = {
+        "Costa Mesa": [Location("Costa Mesa", country="US")],
+        "Berlin": [Location("Berlin", country="DE")],
+    }
+    monkeypatch.setattr(
+        "jobsearch.ingestion.store.job_locations",
+        lambda db, locations: [p for loc in locations for p in places[loc.city]],
+    )
+    stored = []
+    monkeypatch.setattr(
+        "jobsearch.ingestion.store.normalize",
+        lambda raw, *args: stored.append(raw.source_job_id) or (_ for _ in ()).throw(StopIteration),
+    )
+    company = Company(
+        id=1, name="E", ats_type="greenhouse", board_url="https://e/x", discovery_source="s"
+    )
+    db = Mock(spec=Session)
+    db.get.return_value = None
+
+    def job(job_id, *cities):
+        return SourceJob(
+            job_id,
+            "Engineer",
+            "E",
+            "Text",
+            f"https://e/{job_id}",
+            locations=[Location(c) for c in cities],
+        )
+
+    us_only, mixed = job("us", "Costa Mesa"), job("mixed", "Costa Mesa", "Berlin")
+    try:
+        persist(
+            db,
+            company,
+            CrawlRun(id=2, company_id=1, scope="x"),
+            CrawlResult([us_only, mixed], complete=True),
+        )
+    except StopIteration:
+        pass
+    assert stored == ["mixed"]  # the US-only job never reaches normalization or storage

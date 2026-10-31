@@ -88,14 +88,18 @@ def test_missing_production_build_is_a_clear_service_unavailable_response(tmp_pa
         ("/assets/missing.js", 404, "no-store"),
         ("/static/style.css", 503, "no-store"),
         ("/", 200, "no-store"),
-        ("/web/search", 200, "no-store"),
+        ("/web/search", 200, "public, max-age=60"),
+        ("/web/suggest", 200, "public, max-age=60"),
+        ("/web/search", 422, "no-store"),
         ("/api/v1/search", 200, "no-store"),
         ("/web/jobs/id", 200, "no-store"),
         ("/web/stats", 200, "no-store"),
         ("/health", 200, "no-store"),
     ],
 )
-def test_only_successful_static_assets_are_cacheable(monkeypatch, path, status, expected):
+def test_only_successful_static_assets_and_anonymous_searches_are_cacheable(
+    monkeypatch, path, status, expected
+):
     monkeypatch.setattr(frontend, "settings", lambda: SimpleNamespace(frontend_dev_url=""))
     assert frontend.cache_control(path, status) == expected
 

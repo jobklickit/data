@@ -5,7 +5,7 @@ let counter = 0;
 
 // Svelte action: a small combobox list under the input, filled while the user types.
 // Native <datalist> popups cannot be styled, so this renders its own listbox.
-export function suggest(node: HTMLInputElement, kind: 'place' | 'text') {
+export function suggest(node: HTMLInputElement, kind: 'place' | 'text' | 'company') {
   const list = document.createElement('ul');
   list.id = `suggest-${++counter}`;
   list.className = 'suggest-list';

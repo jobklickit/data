@@ -129,6 +129,8 @@ def stats_document(view: StatsView) -> str:
         "",
         "Der Index ist unvollständig. Quellen können mehrere Arbeitgeber enthalten; "
         "eine Stelle kann mehrere Quellen haben. Quellenzahlen nicht addieren.",
+        f"Nicht aufgeführt: {view.boards_unlisted} Quellen ohne offene Stellen und ohne "
+        "Fehler (noch nicht abgerufen, leer oder als entfernt erkannt).",
         "",
     ]
     for board in view.boards:

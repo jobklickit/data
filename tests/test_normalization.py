@@ -92,3 +92,36 @@ def test_remove_tracking_keep_job_identity():
     assert safe_url("https://example.org/careers?gh_jid=12&utm_source=x#apply") == (
         "https://example.org/careers?gh_jid=12"
     )
+
+
+def test_titles_lose_decorative_symbols_but_keep_names_and_brackets():
+    from jobsearch.ingestion.normalize import clean_title
+
+    assert clean_title("➥ Rettungssanitäter (m/w/d) ab 01.04.2027") == (
+        "Rettungssanitäter (m/w/d) ab 01.04.2027"
+    )
+    assert clean_title("🚀 Sales Manager – Berlin ✨") == "Sales Manager – Berlin"
+    assert clean_title("★ | Werkstudent IT") == "Werkstudent IT"
+    assert clean_title("(Senior) Engineer 360° C++/C#") == "(Senior) Engineer 360° C++/C#"
+    assert clean_title("[Ausbildung] Koch") == "[Ausbildung] Koch"
+    assert clean_title(
+        "Ausbildung zum An\u00adla\u00adgen\u00adme\u00adcha\u00adni\u00adker SHK"
+    ) == ("Ausbildung zum Anlagenmechaniker SHK")
+
+
+def test_location_text_keeps_offices_outside_supported_countries():
+    from jobsearch.ingestion.normalize import normalize
+    from jobsearch.sources.base import Location, SourceJob
+
+    raw = SourceJob(
+        source_job_id="2844992",
+        title="Junior Business Development Manager (m/w/d) Italien in Kopenhagen",
+        company_name="Brüning Group Danmark ApS",
+        description="Aufgaben",
+        canonical_url="https://example.jobs.personio.de/job/2844992",
+        locations=[Location("Dänemark Remote"), Location("Bremen"), Location("Rom, Italien")],
+    )
+    resolved = [Location("Bremen", country="DE", region="DE-HB")]
+    assert normalize(raw, "personio", resolved).fields["location_text"] == (
+        "Bremen; Dänemark Remote; Rom, Italien"
+    )

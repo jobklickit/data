@@ -9,7 +9,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
-from jobsearch.sources.base import Location, SourceJob
+from jobsearch.sources.base import FeedError, Location, SourceJob
 from jobsearch.sources.urls import safe_url
 
 
@@ -30,7 +30,7 @@ def _objects(value):
         current = stack.pop()
         examined += 1
         if examined > 20_000:
-            raise ValueError("Structured-data object budget exceeded")
+            raise FeedError("Structured-data object budget exceeded")
         if isinstance(current, dict):
             yield current
             stack.extend(reversed(list(current.values())))
@@ -175,7 +175,9 @@ def _identity(node: dict, url: str, fallback: str) -> tuple[str, str]:
     if isinstance(identifier, dict):
         identifier = identifier.get("value")
     identifier = _text(identifier)
-    if not identifier or len(identifier) > 256 or "@" in identifier:
+    # Some sites put the employer's URL ("https://x.softgarden.io/#organization") here,
+    # identical on every posting; only a non-URL value identifies the job itself.
+    if not identifier or len(identifier) > 256 or "@" in identifier or "://" in identifier:
         identifier = canonical
     return identifier, canonical
 
@@ -183,7 +185,7 @@ def _identity(node: dict, url: str, fallback: str) -> tuple[str, str]:
 def _posting(node: dict, url: str, company: str, references: dict, fallback: str) -> SourceJob:
     title, description = _text(node.get("title")), _text(node.get("description"))
     if not title or not description:
-        raise ValueError("Incomplete JobPosting")
+        raise FeedError("Incomplete JobPosting")
     identifier, canonical = _identity(node, url, fallback)
     employer = _resolve(node.get("hiringOrganization", {}), references)
     employer = _text(employer.get("name")) if isinstance(employer, dict) else ""
@@ -222,7 +224,7 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
 
 def _microdata(scope: Tag, depth: int = 0) -> dict:
     if depth >= 32:
-        raise ValueError("Microdata nesting budget exceeded")
+        raise FeedError("Microdata nesting budget exceeded")
     result: dict = {"@type": _tokens(scope.get("itemtype"))}
     for element in scope.select("[itemprop]"):
         if element.find_parent(attrs={"itemscope": True}) is not scope:
@@ -268,7 +270,7 @@ def parse_document(
             for node in _objects(json.loads(script.string or script.get_text())):
                 objects.append(node)
                 if len(objects) >= 20_000:
-                    raise ValueError("Structured-data object budget exceeded")
+                    raise FeedError("Structured-data object budget exceeded")
         except (ValueError, TypeError, RecursionError):
             result.complete = False
         if len(objects) >= 20_000:

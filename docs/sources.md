@@ -8,10 +8,10 @@ does not establish unrestricted rights to republish its descriptions.
 
 ## Implemented job sources
 
-The versioned [`data/companies.yaml`](../data/companies.yaml) contains **23 registered
-boards, 22 enabled in the seed**: the original 20 Personio/Greenhouse boards, a generic
-Christophsbad board, a one-posting SAP SuccessFactors pilot, and a disabled Vector
-entry. Every crawl refreshes registry names/type/discovery metadata and adds new seed
+The versioned [`data/companies.yaml`](../data/companies.yaml) contains **25 registered
+boards, 24 enabled in the seed**: the original 20 Personio/Greenhouse boards, generic
+Christophsbad, Breuninger and BITE boards, a one-posting SAP SuccessFactors pilot, and a
+disabled Vector entry. Every crawl refreshes registry names/type/discovery metadata and adds new seed
 rows, preserving existing enabled states and crawl history. This is a starting sample,
 not complete coverage of German employers or entry-level sectors. A board may close, move, or return
 no suitable German positions after verification.
@@ -26,6 +26,13 @@ current robots policy again; a historical successful probe does not authorize ac
 | Bundesagentur für Arbeit | `/pc/v6/jobs`, then `/pc/v4/jobdetails/{base64(refnr)}` | One v6 search using `X-API-Key: jobboerse-jobsuche` returned 200. Actual fields include `ergebnisliste`, `referenznummer`, `firma` and `stellenlokationen`. V4 details were documentation-verified, not live-verified here. Access remains unresolved and the adapter is disabled by default. |
 | Generic JobPosting | Registered career-page or sitemap URL; JSON-LD, then microdata | Bounded same-origin discovery; no JavaScript execution or remote JSON-LD context requests. The [Christophsbad sitemap](https://jobs.christophsbad-klinikgruppe.de/sitemap.xml.gz) and a structured posting were verified. The `.gz` URL returned plain XML in the probe; genuine gzip is also byte-bounded. Generic inventory is always partial. |
 | SAP SuccessFactors | Explicit public sitemap or `/job/` URL | A [SAP Werkstudent posting](https://careers.sap.com/job/Walldorf-Working-Student-%28fmd%29-Audit-Support%2C-Product-Onboarding-and-Automation-in-IT-Security-69190/1445663233/) provided server-rendered microdata. The seed covers that individual posting only. Java-style UTC dates and standard public-page location markup are supported; no authenticated API or internal services are used. |
+| softgarden | `https://{tenant}.career.softgarden.de/jobs.feed.json`; older `{tenant}.softgarden.io` tenants via `/de/vacancies` | The feed is a schema.org `DataFeed` of complete `JobPosting` items with an ETag; robots allowed all paths in the 27 October 2026 probe. Some tenants redirect to a custom domain, whose robots policy then applies. `.softgarden.io` tenants are first tried at `{tenant}.career.softgarden.de/jobs.feed.json` (often redirected to the employer's own domain); only where that answers 400/404 is their server-rendered vacancy list crawled by the generic adapter, which stays partial. This also keeps request volume down: during a crawl, Cloudflare in front of softgarden.io answered 403 to page-by-page crawling of many tenants, so all `*.softgarden.io` tenants now share one request slot and interval (robots.txt stays per tenant). |
+| Recruitee | `https://{slug}.recruitee.com/api/offers/` | Public JSON of published offers with locations, salary and remote/hybrid flags; robots disallowed only `/v/` in the 28 October 2026 probe. Vendor documentation announces token authentication from 10 February 2027, after which this route needs re-verification. |
+| d.vinci | `https://{slug}.dvinci-easy.com` or `.dvinci-hr.com` + `/jobPublication/list.json` | Public JSON of published jobs; robots allowed it. The feed also contains each job's responsible recruiter (name, e-mail, phone); the adapter reads only listed job fields and never that object. |
+| Teamtailor | `https://{slug}.teamtailor.com/jobs.rss?per_page=500` | Public RSS with locations, department and remote status; robots disallowed only app/messaging paths in the 28 October 2026 probe. Without `per_page` the feed stops at 100 items, so a full 500-item page is treated as partial. Regional `{slug}.na/.au.teamtailor.com` tenants are not discovered. |
+| Workable | `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Public widget JSON of published jobs with descriptions and country codes; `apply.workable.com` robots allowed all paths in the 28 October 2026 probe. Hidden locations are skipped. |
+| BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
+| rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
 
 Primary interface references: [Personio XML feeds](https://developer.personio.de/docs/retrieving-open-job-positions),
 [Greenhouse Job Board API](https://docs.greenhouse.io/job-board.html),
@@ -49,6 +56,10 @@ An occasional BA detail 404 does not establish closure.
 
 ### Generic and SuccessFactors freshness
 
+A generic source may also start from a JSON job index (e.g. Breuninger's
+`/de/joboffers.json`): every same-origin job-path URL in it becomes a detail candidate,
+and the detail pages' JSON-LD is parsed as usual.
+
 Generic discovery is capped by `GENERIC_MAX_PAGES` (50) and `GENERIC_MAX_DEPTH` (2);
 SuccessFactors has a separate page budget (100). Parsing and link frontiers have
 additional limits. Discovery and oldest-known posting rechecks share the budget so
@@ -68,16 +79,109 @@ a background scheduler. A live source observation takes precedence over conflict
 closure evidence in the same crawl. Canonical jobs remain open when another eligible
 source is still open.
 
+## Board discovery (Common Crawl)
+
+Personio and Greenhouse boards are discovered from the
+[Common Crawl](https://commoncrawl.org/) URL index instead of being added by hand.
+Both `index.commoncrawl.org` and `data.commoncrawl.org` disallow robots, so the
+application never fetches them; an operator downloads the relevant index blocks once
+per Common Crawl release (about 15 MB), as with GeoNames:
+
+```sh
+curl -sSfO https://data.commoncrawl.org/cc-index/collections/CC-MAIN-2026-43/indexes/cluster.idx
+uv run jobsearch cc-ranges cluster.idx --crawl CC-MAIN-2026-43 | sh > cdx.txt
+uv run jobsearch discover cdx.txt --source commoncrawl:CC-MAIN-2026-43
+```
+
+`cc-ranges` prints `curl` commands for only the index blocks covering
+`*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor and Workable. `discover` registers each
+distinct board (Personio prefers the `.de` host) with that `discovery_source`; existing
+registry rows, including disabled ones, are never changed. CC-MAIN-2026-43 yielded 2,272
+Personio, 3,839 Greenhouse, 71 softgarden-feed and 274 softgarden.io boards. Teamtailor and
+Workable were added later (CC-MAIN-2026-43: 675 and 3,819 tenants). Workday
+(robots 401) and `*.successfactors.eu` (robots `Disallow: /`) tenants are not usable;
+neither are SmartRecruiters (`api.smartrecruiters.com` disallows all but LinkedInBot),
+Ashby (robots 401) or JOIN (job sitemap behind a Cloudflare challenge), as probed on
+28 October 2026. Lever is usable but CC-MAIN-2026-43 lists only 267 boards.
+Discovered boards adopt the employer name their feed reports after a crawl. Older releases add boards the newest one missed.
+
+Discovered boards are crawled like seeded ones, with the same robots and rate rules.
+A board whose feed answers 404/410 is disabled with status `gone` instead of being
+requested again. Boards crawl concurrently (`CRAWL_GLOBAL_CONCURRENCY × 4` workers,
+interleaved by source type); HTTP stays capped by the global limit and per-origin
+intervals, so the shared Greenhouse API host is still requested at most every two seconds.
+
+### Employer career sites (Web Data Commons)
+
+Career sites that are not on a supported ATS are found through
+[Web Data Commons](https://webdatacommons.org/structureddata/), which publishes the
+schema.org `JobPosting` data it extracts from Common Crawl. Its download host allowed
+all robots in the 28 October 2026 probe; the operator still downloads the files once
+per release (2024-12: 14 files, 4.9 GB) and the application only reads them:
+
+```sh
+curl -sSf --create-dirs -o 'data/wdc/2024-12/part_#1.gz' 'https://data.dws.informatik.uni-mannheim.de/structureddata/2024-12/quads/classspecific/JobPosting/part_[0-13].gz'
+uv run jobsearch discover data/wdc/2024-12/part_*.gz --source wdc:2024-12
+```
+
+Every `.de`/`.at`/`.ch` host with at least `--min-postings` (default 1) JobPosting pages
+and at most `--max-employers` (5) distinct `hiringOrganization` names becomes a generic
+board at its bare origin (2024-12: 9,725 hosts). The employer limit keeps job boards,
+newspapers and staffing portals out: they name many employers and are not original
+postings. Hosts already registered
+and hosts of supported ATS vendors are skipped. Employers on `.com` and other domains
+are not found this way.
+
+A generic board registered at a bare origin starts from the `Sitemap:` records in
+the site's robots.txt, else `/sitemap.xml`, then its home page, so a JavaScript job
+list with a sitemap of JSON-LD pages (e.g. Universitätsklinikum Tübingen) is still
+read. The release is about two years old: moved or closed sites fail or are disabled
+as `gone` like any other board.
+
+`make crawl` registers boards from every discovery file not imported yet before it
+crawls, so the manual `discover` calls above are optional. Downloaded discovery inputs
+live in the gitignored `data/commoncrawl/` (cluster index and `*.cdx` lines, reduced to
+one line per host and first path segment) and `data/wdc/<release>/`; a `.imported`
+marker records each one. Neither folder is copied into the image.
+
+WDC releases are yearly. Career sites newer than the release come from the current
+Common Crawl URL index: `cc-ranges --career-sites` prints the commands for its whole
+DACH part (CC-MAIN-2026-43: 13.6 GB) and `discover` registers every career subdomain
+(`karriere.`, `jobs.`, `stellen.`, `bewerbung.` and similar) as a generic board, plus
+career paths on main sites (`pulvermueller.de/karriere/stellenangebote`) when a host has
+at least two indexed URLs under `/karriere`, `/jobs`, `/stellenangebote`, `/stellen` or
+`/career(s)`; the board starts at the deepest list path seen. Stream it instead of
+storing it: `cc-ranges … --career-sites | sh | jobsearch discover - --source …`. The
+URL index has no page content, so such a host is only a candidate; a site without
+structured job data yields nothing.
+
+JOIN company pages (`join.com/companies/{slug}`) are discovered from the same index:
+their embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON-LD.
+All JOIN companies share one host and its two-second interval.
+
+A discovered generic board whose crawl names more than five employers is a job board,
+not an employer site. It is disabled with status `aggregator` before anything is
+stored, whichever discovery found it.
+
+Visitors can propose further employers at `/vorschlagen`. The form stores only the
+validated https URL, an optional note (≤300 characters) and the time, at most five
+submissions per minute and pseudonymized IP; `jobsearch suggestions` lists open entries
+for an operator to vet against these rules.
+
 ## Shared HTTP behavior
 
 - A real `CRAWLER_CONTACT_URL` is required. The User-Agent identifies `OffeneJobsuche`
   and includes that URL. No browser impersonation, login, CAPTCHA solving or protection
   circumvention is implemented.
 - Robots uses the selected agent group, longest matching rule, `Allow` precedence on
-  ties and wildcard matching. Missing 404/410 policies permit access; unavailable,
-  denied or unexpected policies stop the request.
+  ties and wildcard matching. Missing 404/410 policies permit access; up to five
+  robots redirects are followed (RFC 9309), and the policy found there applies to the
+  original host; unavailable, denied or unexpected policies stop the request.
 - Requests are serialized per origin. The default minimum interval is two seconds,
-  with a global concurrency cap of two and any larger source crawl-delay respected.
+  with a global cap of eight requests in flight across origins (`CRAWL_GLOBAL_CONCURRENCY`,
+  at most 32) and any larger source crawl-delay respected.
+- A board whose last successful crawl found no open job is rechecked after seven days
+  instead of every crawl; most Greenhouse boards hold no DACH vacancies.
 - HTTP 429/502/503/504 receive bounded exponential backoff with jitter or `Retry-After`.
   Long cooldowns stop that crawl instead of repeatedly hitting the source.
 - For whole-board feeds, ETag/Last-Modified validators are committed only with a
@@ -115,7 +219,7 @@ more specific input. Unsupported localities can still reduce ingestion coverage.
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings`, then `/{postingId}` | API-host robots disallowed crawling. A documented endpoint alone does not satisfy this project's access policy. [Vendor documentation](https://developers.smartrecruiters.com/docs/endpoints). |
 | Workable | Public account endpoint redirects toward `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | The tested account returned 404; a populated feed remains unverified. [Vendor documentation](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page). |
 
-Common Crawl company discovery, scheduled source polling and nationwide completeness
+Scheduled source polling and nationwide completeness
 remain future work.
 
 ### Vector / SAP SuccessFactors investigation

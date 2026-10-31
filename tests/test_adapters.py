@@ -62,3 +62,20 @@ def test_not_modified_is_explicit_and_not_empty_board():
     result = asyncio.run(Greenhouse().crawl(Fetcher(), "https://example.org", "Beispiel"))
     assert result.unchanged
     assert result.complete
+
+
+def test_greenhouse_null_location_names_become_unknown_not_errors():
+    from jobsearch.ingestion.geocode import supported_locations
+    from jobsearch.sources.greenhouse import Greenhouse
+
+    job = {
+        "id": 1,
+        "title": "Engineer",
+        "content": "<p>Text</p>",
+        "absolute_url": "https://job-boards.greenhouse.io/x/jobs/1",
+        "location": {"name": None},
+        "offices": [{"location": None, "name": None}],
+    }
+    [parsed] = Greenhouse.parse({"jobs": [job], "meta": {"total": 1}}, "x")
+    assert [location.city for location in parsed.locations] == [""]
+    assert supported_locations(None, parsed.locations) == []

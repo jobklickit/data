@@ -1,6 +1,6 @@
 from defusedxml.ElementTree import fromstring
 
-from jobsearch.sources.base import CrawlResult, Fetcher, Location, SourceJob
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 
 
 class Personio:
@@ -14,13 +14,13 @@ class Personio:
     def parse(content: bytes, url: str, company: str) -> list[SourceJob]:
         root = fromstring(content)
         if root.tag != "workzag-jobs":
-            raise ValueError("Unexpected Personio feed root")
+            raise FeedError("Unexpected Personio feed root")
         jobs = []
         for p in root.findall("position"):
             job_id = p.findtext("id", "").strip()
             title = p.findtext("name", "").strip()
             if not job_id or not title:
-                raise ValueError("Incomplete Personio position")
+                raise FeedError("Incomplete Personio position")
             descriptions = p.findall("jobDescriptions/jobDescription")
             description = "\n".join(
                 f"<h2>{d.findtext('name', '')}</h2>\n{d.findtext('value', '')}"

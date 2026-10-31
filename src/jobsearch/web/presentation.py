@@ -218,6 +218,13 @@ def filter_chips(filters: SearchFilters) -> list[dict[str, str]]:
         values = getattr(filters, name)
         for index, term in enumerate(values):
             add(f"{scope} {prefix}: „{term}“", **{name: values[:index] + values[index + 1 :]})
+    if filters.countries != ["DE", "AT", "CH"]:
+        label = "ganz Europa" if filters.countries == ["ANY"] else ", ".join(filters.countries)
+        add(f"Länder: {label}", countries=["DE", "AT", "CH"])
+    for name, prefix in (("companies", "Unternehmen"), ("excluded_companies", "Ohne Unternehmen")):
+        values = getattr(filters, name)
+        for index, company in enumerate(values):
+            add(f"{prefix}: {company}", **{name: values[:index] + values[index + 1 :]})
     if filters.text_scope != "both" and (filters.required_text or filters.excluded_text):
         add(
             "Textfilter nur in "

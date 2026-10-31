@@ -116,9 +116,13 @@ with `Authorization` or `X-API-Key`. `X-Cache` reports `MISS`, `HIT`, `REVALIDAT
 not another database; recreating the proxy clears it. Preview disables both browser
 and proxy asset caching, so refreshing still shows static CSS edits.
 
-HTML, searches, job JSON, statistics, health checks and API responses remain
-`no-store`; closed jobs and IP/key quotas always go through FastAPI. The existing
-query-embedding LRU still saves CPU. Nginx limits outstanding dynamic requests to
+Anonymous `/web/search` and `/web/suggest` responses are `public, max-age=60`: Nginx
+keeps them in a separate 24 MiB tmpfs zone, collapses identical concurrent requests into
+one upstream call and serves the stale copy while refreshing. A job closed by a crawl
+can therefore appear for up to a minute; cached hits skip the IP quota. The search
+header's index counts are likewise recomputed at most once a minute per process. HTML,
+job JSON, statistics, health checks and API responses remain `no-store`; IP/key quotas
+apply to everything that reaches FastAPI. The query-embedding LRU still saves CPU. Nginx limits outstanding dynamic requests to
 8 per client and 32 overall, returning 429 with `Retry-After: 1` when full. This
 protects a single worker from excessive concurrent requests; it does not increase
 CPU inference capacity. Load/latency on the target host still needs measurement.
@@ -188,10 +192,14 @@ PostgreSQL; no online geocoder calls occur.
 # Postcodes for Germany, Austria and Switzerland, downloaded manually from
 # https://download.geonames.org/export/zip/ (its robots.txt forbids automated fetching):
 uv run jobsearch import-places data/geonames/DE.zip   # likewise AT.zip, CH.zip
+# City → country (and point) worldwide, e.g. "Munich", "Amsterdam" (export/dump/):
+uv run jobsearch import-cities data/geonames/cities15000.zip
 ```
 
 Each import replaces that country's postcodes. German company postcodes ("70131 LBS Süd")
-and Swiss PO-box rows are skipped. Jobs are kept when their workplace is in DE, AT or CH.
+and Swiss PO-box rows are skipped. Jobs are stored when a workplace is in Europe (or
+unknown); search shows DE/AT/CH by default, `countries=ANY` or ISO codes widen it to the
+rest of Europe, and the sidebar has a matching checkbox.
 Lookup coordinates are approximate: matching postal rows yield `postal_centroid`
 values, while city lookups average distinct imported points as `city_centroid` values.
 Valid coordinates supplied by a job feed retain their source precision.

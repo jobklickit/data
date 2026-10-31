@@ -352,3 +352,86 @@ def test_crawl_delay_is_honored(no_network):
     asyncio.run(run())
     assert no_network[1] > 8  # First listing request already honors the robots delay.
     assert any(delay > 8 for delay in no_network)
+
+
+def test_robots_redirect_is_followed_and_its_policy_applies(no_network):
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        if request.url.host == "old.example.org" and request.url.path == "/robots.txt":
+            return httpx.Response(301, headers={"Location": "https://new.example.org/robots.txt"})
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private")
+        return httpx.Response(200, json={"jobs": []})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handler)) as client:
+            await client.get("https://old.example.org/jobs")
+            with pytest.raises(CrawlDenied):
+                await client.get("https://old.example.org/private")
+
+    asyncio.run(run())
+    assert requests == [
+        "https://old.example.org/robots.txt",
+        "https://new.example.org/robots.txt",
+        "https://old.example.org/jobs",
+    ]
+
+
+def test_robots_sitemap_records_are_global():
+    from jobsearch.sources.robots import RobotsPolicy
+
+    policy = RobotsPolicy(
+        "Sitemap: https://a.de/s.xml\nUser-agent: *\nDisallow: /x\nSitemap: https://a.de/t.xml"
+    )
+    assert policy.sitemaps == ["https://a.de/s.xml", "https://a.de/t.xml"]
+
+
+def test_describe_names_status_and_url_without_query():
+    from jobsearch.sources.base import FeedError
+    from jobsearch.sources.http import describe
+
+    request = httpx.Request("GET", "https://jobs.example.de/stellen/1?token=secret&mail=a@b.de")
+    error = httpx.HTTPStatusError("x", request=request, response=httpx.Response(403))
+    assert describe(error) == "HTTP 403 https://jobs.example.de/stellen/1"
+    assert describe(httpx.ConnectTimeout("x", request=request)) == (
+        "ConnectTimeout https://jobs.example.de/stellen/1"
+    )
+    assert describe(CrawlDenied("robots.txt disallows https://a.de/x")) == (
+        "CrawlDenied: robots.txt disallows https://a.de/x"
+    )
+    assert describe(KeyError("secret body")) == "KeyError"
+    # Parsing errors quote feed values; only our own FeedError messages are logged.
+    assert describe(ValueError("Invalid isoformat string: 'secret'")) == "ValueError"
+    assert describe(FeedError("Unexpected Workable feed")) == (
+        "FeedError: Unexpected Workable feed"
+    )
+
+
+def test_softgarden_io_tenants_share_one_request_slot():
+    from jobsearch.sources.http import politeness_slot
+
+    assert politeness_slot("https://dkrz.softgarden.io") == "https://softgarden.io"
+    assert politeness_slot("https://aga.softgarden.io") == "https://softgarden.io"
+    assert (
+        politeness_slot("https://dkrz.career.softgarden.de") == "https://dkrz.career.softgarden.de"
+    )
+    assert politeness_slot("https://x.jobs.personio.de") == "https://x.jobs.personio.de"
+
+
+def test_second_softgarden_tenant_waits_for_the_shared_interval(no_network):
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(200, json={})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handler)) as client:
+            await client.get("https://a.softgarden.io/de/vacancies")
+            await client.get("https://b.softgarden.io/de/vacancies")
+
+    asyncio.run(run())
+    # a: robots, page; b: robots, page. Every request after the first waits ~2 s,
+    # also across tenants; separate origins would not wait before b's robots.txt.
+    assert len([delay for delay in no_network if delay > 1]) == 3

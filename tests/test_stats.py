@@ -87,3 +87,43 @@ def test_disabled_board_without_crawl_run_keeps_registry_status(monkeypatch):
     assert board["last_crawl_status"] == "disabled_access_unresolved"
     assert board["status_label"] == "Zugriff ungeklärt"
     assert board["last_crawled_at"] is None
+
+
+def test_quiet_boards_are_counted_but_not_listed(monkeypatch):
+    def board(board_id, status, open_jobs):
+        return {
+            "id": board_id,
+            "name": f"B{board_id}",
+            "ats_type": "generic",
+            "enabled": True,
+            "last_crawl_status": status,
+            "last_crawled_at": None,
+            "active_source_entries": open_jobs,
+            "open_jobs_from_board": open_jobs,
+            "last_run_status": None,
+            "last_run_started_at": None,
+            "last_run_finished_at": None,
+            "last_run_seen": None,
+            "last_run_complete": None,
+            "last_run_error_code": None,
+        }
+
+    db = MagicMock()
+    db.execute.return_value.mappings.return_value = [
+        board(1, "success", 3),
+        board(2, "success", 0),
+        board(3, None, 0),
+        board(4, "gone", 0),
+        board(5, "failed:CrawlDenied", 0),
+    ]
+
+    @contextmanager
+    def session():
+        yield db
+
+    monkeypatch.setattr(stats, "session", session)
+    monkeypatch.setattr(stats, "index_summary", lambda _: {})
+    result = stats.database_stats()
+    assert [row["id"] for row in result["boards"]] == [1, 5]
+    assert (result["boards_total"], result["boards_unlisted"]) == (5, 3)
+    assert result["board_status_totals"]["not_crawled"] == 1

@@ -73,6 +73,8 @@ class Group:
 class RobotsPolicy:
     def __init__(self, content: str):
         self.groups: list[Group] = []
+        # Sitemap records are global (RFC 9309 §2.3.5), independent of any group.
+        self.sitemaps: list[str] = []
         group = Group()
         has_records = False
         for line in content.lstrip("\ufeff").splitlines():
@@ -81,7 +83,9 @@ class RobotsPolicy:
                 continue
             key, value = (part.strip() for part in line.split(":", 1))
             key = key.lower()
-            if key == "user-agent":
+            if key == "sitemap":
+                self.sitemaps.append(value)
+            elif key == "user-agent":
                 if has_records:
                     self.groups.append(group)
                     group, has_records = Group(), False

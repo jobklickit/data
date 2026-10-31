@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from jobsearch.attributes import RULE_VERSION, extract_attributes
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
-from jobsearch.ingestion.geocode import supported_locations
+from jobsearch.ingestion.geocode import EUROPE, job_locations
 from jobsearch.ingestion.normalize import NormalizedJob, normalize
 from jobsearch.sources.base import CrawlResult
 
@@ -124,7 +124,7 @@ def refresh_canonical(db: Session, job_id) -> None:
 
 def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -> dict:
     now = datetime.now(UTC)
-    accepted, skipped_location = 0, 0
+    accepted, outside = 0, 0
     closed_ids = set(result.closed_source_ids)
     observed_ids = set()
     if result.unchanged:
@@ -153,16 +153,16 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 if expires <= now:
                     closed_ids.add(raw.source_job_id)
                     continue
-            observed_ids.add(raw.source_job_id)
-            locations = supported_locations(db, raw.locations)
-            existing = db.get(JobSource, (company.id, raw.source_job_id))
-            if not locations:
-                skipped_location += 1
-                if existing:
-                    # Still present at the source: failed/limited geocoding is not disappearance.
-                    existing.last_seen_at = now
-                    existing.last_run_id = run.id
+            # Only European (or possibly European) jobs are kept: a job whose known
+            # workplaces all lie outside Europe is neither stored nor embedded, and an
+            # earlier copy closes like any job that left the feed.
+            locations = job_locations(db, raw.locations)
+            if locations and all(loc.country and loc.country not in EUROPE for loc in locations):
+                outside += 1
+                closed_ids.add(raw.source_job_id)  # Also on partial crawls: it moved abroad.
                 continue
+            observed_ids.add(raw.source_job_id)
+            existing = db.get(JobSource, (company.id, raw.source_job_id))
             accepted += 1
             normalized: NormalizedJob = normalize(raw, company.ats_type, locations)
             if existing:
@@ -246,6 +246,6 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
         "seen": run.seen_count,
         "unchanged": result.unchanged,
         "accepted": None if result.unchanged else accepted,
-        "skipped_no_german_location": None if result.unchanged else skipped_location,
+        "outside_europe": None if result.unchanged else outside,
         "warnings": sorted(set(result.warnings)),
     }

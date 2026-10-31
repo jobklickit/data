@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+from jobsearch.ingestion.geocode import COUNTRIES
 from jobsearch.ingestion.privacy import clean_text
 from jobsearch.sources.base import Location, SourceJob
 from jobsearch.sources.urls import safe_url
@@ -61,8 +62,26 @@ def salary_amount(value: Decimal | None) -> Decimal | None:
     return amount
 
 
+# Symbols that belong to names or units, although Unicode files them with decorations.
+KEPT_SYMBOLS = set("°©®™")
+
+
+def clean_title(value: str) -> str:
+    """Drop decorative symbols ("➥ Ausbildung …", "🚀 Sales …") and the separators they
+    leave behind; letters, digits, brackets and ordinary punctuation stay."""
+    # Decorative symbols go, and so do invisible format characters such as soft hyphens
+    # ("An\u00adla\u00adgen\u00adme\u00adcha\u00adni\u00adker"), which break text search.
+    text = "".join(
+        char
+        for char in unicodedata.normalize("NFC", value)
+        if unicodedata.category(char) not in ("So", "Cf") or char in KEPT_SYMBOLS
+    )
+    text = " ".join(text.split())
+    return text.strip(" -–—|:•·*>~_").strip()
+
+
 def normalize(job: SourceJob, source: str, locations: list[Location]) -> NormalizedJob:
-    title = clean_text(job.title, remove_contact_sections=False)
+    title = clean_title(clean_text(job.title, remove_contact_sections=False))
     company = clean_text(job.company_name, remove_contact_sections=False)
     description = clean_text(job.description)
     if not title or not company:
@@ -103,7 +122,12 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
     ]:
         if re.search(pattern, title + " " + job.employment_hint, re.I):
             employment.append(kind)
-    location_text = "; ".join(dict.fromkeys(loc.city for loc in locations))
+    # Resolved (DACH) places first, then every other office the source names, so a job
+    # listed for "Dänemark Remote; Bremen; Rom, Italien" isn't shown as a Bremen job.
+    offices = [clean_text(loc.city, remove_contact_sections=False) for loc in job.locations]
+    dach = [loc.city for loc in locations if loc.country in COUNTRIES]
+    others = [office for office in offices if office and office.split(",")[0].strip() not in dach]
+    location_text = "; ".join(dict.fromkeys(dach + others))
     minimum, maximum = salary_amount(job.salary_min), salary_amount(job.salary_max)
     if minimum is not None and maximum is not None and minimum > maximum:
         raise ValueError("Minimum salary exceeds maximum")

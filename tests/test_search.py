@@ -302,7 +302,11 @@ def test_geography_uses_same_office_for_workplace_exclusion_and_strict_mode_is_s
     options = dict(regions=["BW"], excluded_regions=["BE"], include_remote_anywhere=True)
     sql = str(
         select(Job.id)
-        .where(*conditions(MagicMock(), SearchFilters.model_validate(options)))
+        .where(
+            *conditions(
+                MagicMock(), SearchFilters.model_validate({**options, "countries": ["ANY"]})
+            )
+        )
         .compile(dialect=postgresql.dialect())
     )
     assert sql.count("EXISTS") == 1
@@ -313,7 +317,9 @@ def test_geography_uses_same_office_for_workplace_exclusion_and_strict_mode_is_s
         .where(
             *conditions(
                 MagicMock(),
-                SearchFilters.model_validate({**options, "exclude_location_mode": "job"}),
+                SearchFilters.model_validate(
+                    {**options, "exclude_location_mode": "job", "countries": ["ANY"]}
+                ),
             )
         )
         .compile(dialect=postgresql.dialect())
@@ -325,14 +331,16 @@ def test_geography_uses_same_office_for_workplace_exclusion_and_strict_mode_is_s
 def test_no_geographic_filter_does_not_require_a_location_row():
     sql = str(
         select(Job.id)
-        .where(*conditions(MagicMock(), SearchFilters()))
+        .where(*conditions(MagicMock(), SearchFilters(countries=["ANY"])))
         .compile(dialect=postgresql.dialect())
     )
     assert "job_locations" not in sql
 
 
 def test_map_point_requirement_is_an_outer_and_that_remote_cannot_bypass():
-    filters = SearchFilters(regions=["BW"], include_remote_anywhere=True, located_only=True)
+    filters = SearchFilters(
+        regions=["BW"], include_remote_anywhere=True, located_only=True, countries=["ANY"]
+    )
     expressions = conditions(MagicMock(), filters)
     assert len(expressions) == 3  # Open job AND geographic union AND a known map point.
     geography = str(expressions[1].compile(dialect=postgresql.dialect()))
@@ -344,7 +352,9 @@ def test_map_point_requirement_is_an_outer_and_that_remote_cannot_bypass():
 
 
 def test_remote_anywhere_without_a_positive_area_means_fully_remote_only():
-    expressions = conditions(MagicMock(), SearchFilters(include_remote_anywhere=True))
+    expressions = conditions(
+        MagicMock(), SearchFilters(include_remote_anywhere=True, countries=["ANY"])
+    )
     compiled = select(Job.id).where(*expressions).compile(dialect=postgresql.dialect())
     assert "remote" in compiled.params.values()
     assert "jobs.remote_type =" in str(compiled)
@@ -403,6 +413,7 @@ def test_legacy_and_plural_choices_union_within_groups_but_keep_other_filters_an
         regions=["BW"],
         include_remote_anywhere=True,
         required_text=["Python"],
+        countries=["ANY"],
     )
     predicates = conditions(MagicMock(), filters)
     compiled = select(Job.id).where(*predicates).compile(dialect=postgresql.dialect())
@@ -412,3 +423,30 @@ def test_legacy_and_plural_choices_union_within_groups_but_keep_other_filters_an
     assert "jobs.employment_type &&" in str(compiled)
     assert "jobs.employment_type @>" not in str(compiled)
     assert len(predicates) == 5  # Open AND offer OR-group AND hours OR-group AND text AND geo.
+
+
+def test_company_filters_trim_dedupe_and_match_exact_names_case_insensitively():
+    filters = SearchFilters(companies=[" Celonis ", "", "Celonis"], excluded_companies=["Randstad"])
+    assert filters.companies == ["Celonis"]
+    sql = " ".join(
+        str(item.compile(compile_kwargs={"literal_binds": True}))
+        for item in conditions(MagicMock(), filters)
+    )
+    assert "lower(jobs.company_name) IN ('celonis')" in sql
+    assert "(lower(jobs.company_name) NOT IN ('randstad'))" in sql
+    with pytest.raises(ValueError):
+        SearchFilters(companies=[f"c{i}" for i in range(21)])
+
+
+def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction():
+    sql = str(
+        select(Job.id)
+        .where(*conditions(MagicMock(), SearchFilters()))
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "job_locations.country IN ('DE', 'AT', 'CH')" in sql
+    assert "NOT (EXISTS" in sql
+    assert SearchFilters(countries=["nl", "NL", "de"]).countries == ["NL", "DE"]
+    assert SearchFilters(countries=["any", "DE"]).countries == ["ANY"]
+    with pytest.raises(ValueError):
+        SearchFilters(countries=["Germany"])

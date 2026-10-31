@@ -1,3 +1,4 @@
+import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -10,8 +11,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
-from sqlalchemy import func, literal, select
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import String, func, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from starlette.concurrency import run_in_threadpool
 
 from jobsearch.api import discovery, frontend, markdown
@@ -23,7 +25,7 @@ from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
+from jobsearch.db.models import Company, EmployerSuggestion, Job, JobLocation, JobSource, Place
 from jobsearch.embeddings import Encoder, InferenceBusy
 from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
@@ -36,6 +38,7 @@ from jobsearch.search import (
     search,
     search_areas,
 )
+from jobsearch.sources.urls import safe_url
 from jobsearch.stats import database_stats, index_summary
 from jobsearch.web.presentation import (
     EMPLOYMENT,
@@ -49,6 +52,18 @@ from jobsearch.web.presentation import (
 )
 
 WEB = Path(__file__).parents[1] / "web"
+MAP_POINT_LIMIT = 10_000
+# ponytail: per-process TTL, no invalidation on crawl; counts lag up to a minute.
+_minute_cache: dict[str, tuple[int, dict]] = {}
+
+
+def per_minute(key: str, compute) -> dict:
+    """Whole-table counts that change once per crawl; recompute at most once a minute."""
+    bucket = int(time.monotonic() // 60)
+    cached = _minute_cache.get(key)
+    if cached is None or cached[0] != bucket:
+        cached = _minute_cache[key] = (bucket, compute())
+    return cached[1]
 
 
 @asynccontextmanager
@@ -63,7 +78,7 @@ async def lifespan(app: FastAPI):
             search=mcp_search,
             get_job=lambda job_id: api_job(job_id),
             get_attributes=lambda: attribute_catalog(),
-            get_database_stats=lambda: database_stats(),
+            get_database_stats=lambda: per_minute("stats", database_stats),
         ),
         allowed_hosts=[
             parsed_origin.netloc,
@@ -117,6 +132,9 @@ FILTER_LABELS = {
     "required_text": "Pflichttext",
     "excluded_text": "Ausgeschlossener Text",
     "text_scope": "Textbereich",
+    "countries": "Land",
+    "companies": "Unternehmen",
+    "excluded_companies": "Ausgeschlossenes Unternehmen",
     "offer_type": "Angebotsart",
     "offer_types": "Angebotsart",
     "employment_type": "Arbeitszeit",
@@ -211,6 +229,10 @@ async def headers_and_budget(request: Request, call_next):
 def check_ip_budget(request: Request) -> None:
     path = request.url.path
     with session() as db:
+        if path == "/web/employer-suggestions":
+            # A rarely used form; a small bucket keeps it from being used as a mail drop.
+            rate_limit(db, "employer:" + ip_identity(request), 5)
+            return
         if path == "/web/suggest":
             # Typing-ahead is cheap SQL; give it its own bucket so it never eats search budget.
             rate_limit(db, "suggest:" + ip_identity(request), 120)
@@ -410,14 +432,15 @@ def web_search(
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
-        summary = index_summary(db)
+        summary = per_minute("summary", lambda: index_summary(db))
         try:
             areas = search_areas(db, filters)
             first_area = next((area for area in areas if not area["excluded"]), None)
             if first_area is not None:
                 origin = {key: first_area[key] for key in ("lat", "lon")}
             # Validate before decoration: its dict expansion must never copy internal fields.
-            payload = SearchResponse.model_validate(search(db, request.app.state.encoder, filters))
+            found = search(db, request.app.state.encoder, filters)
+            payload = SearchResponse.model_validate(found)
             results = [
                 decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
                 for position, hit in enumerate(payload.results, start=1)
@@ -426,32 +449,51 @@ def web_search(
             if results:
                 degree_status(db, results)
                 selected_job = next((job for job in results if job["id"] == selected), results[0])
-            visible = {job["id"]: job for job in results}
-            if visible:
-                for job_id, lat, lon, city, precision in db.execute(
+            # Every matching job, not just this page; the map clusters them client-side.
+            # ponytail: rides on every search even with the map closed and is capped at
+            # MAP_POINT_LIMIT; move to a /web/map endpoint fetched on open if payloads hurt.
+            rank = {
+                job_id: position
+                for position, job_id in enumerate(
+                    found.get("ids", [hit.id for hit in payload.results])[:MAP_POINT_LIMIT]
+                )
+            }
+            if rank:
+                # Rank order before the limit, so the cap drops the least relevant rows; one
+                # array parameter joined WITH ORDINALITY (array_position per row is O(n²)).
+                ranked = (
+                    func.unnest(
+                        literal(list(rank), ARRAY(JobLocation.job_id.type)),
+                    )
+                    .table_valued("job_id", with_ordinality="position")
+                    .render_derived()
+                )
+                rows = db.execute(
                     select(
                         JobLocation.job_id,
+                        Job.title,
+                        Job.company_name,
+                        Job.canonical_url,
                         JobLocation.lat,
                         JobLocation.lon,
                         JobLocation.city,
                         JobLocation.precision,
                     )
-                    .where(
-                        JobLocation.job_id.in_(visible),
-                        JobLocation.lat.is_not(None),
-                        JobLocation.lon.is_not(None),
-                    )
-                    .order_by(JobLocation.job_id, JobLocation.id)
-                    .limit(200)
-                ):
-                    job = visible[job_id]
+                    .join(ranked, ranked.c.job_id == JobLocation.job_id)
+                    .join(Job, Job.id == JobLocation.job_id)
+                    .where(JobLocation.lat.is_not(None), JobLocation.lon.is_not(None))
+                    .order_by(ranked.c.position, JobLocation.id)
+                    # Jobs can list many workplaces; bound the rows, not just the job ids.
+                    .limit(MAP_POINT_LIMIT)
+                )
+                for job_id, title, company, url, lat, lon, city, precision in rows:
                     points.append(
                         {
                             "id": job_id,
-                            "title": job["title"],
-                            "company_name": job["company_name"],
+                            "title": title,
+                            "company_name": company,
                             "location_text": city,
-                            "canonical_url": job["canonical_url"],
+                            "canonical_url": url,
                             "lat": float(lat),
                             "lon": float(lon),
                             "precision": precision,
@@ -496,11 +538,27 @@ def web_job(job_id: UUID, filters: Annotated[SearchFilters, Query()]):
 
 @app.get("/web/suggest", include_in_schema=False)
 def web_suggest(
-    kind: Literal["place", "text"], q: Annotated[str, Query(min_length=2, max_length=100)]
+    kind: Literal["place", "text", "company"],
+    q: Annotated[str, Query(min_length=2, max_length=100)],
 ) -> list[dict]:
     prefix = q.strip().lower()
     if kind == "place":
         return place_suggestions(prefix)
+    if kind == "company":
+        # Names of employers with open jobs, most open jobs first; a word inside the name
+        # also matches ("Bosch" finds "Robert Bosch GmbH").
+        query = (
+            select(Job.company_name, func.count().cast(String))
+            .where(
+                Job.closed_at.is_(None),
+                func.lower(Job.company_name).contains(prefix, autoescape=True),
+            )
+            .group_by(Job.company_name)
+            .order_by(func.count().desc(), Job.company_name)
+        )
+        with session() as db:
+            rows = db.execute(query.limit(10)).all()
+        return [{"value": name, "label": f"{count} offen"} for name, count in rows]
     else:
         # ponytail: splits open job titles per request; precompute a word table if jobs reach ~100k.
         word = (
@@ -595,15 +653,41 @@ def located(db, suggestion: dict) -> dict:
     return suggestion
 
 
+class EmployerSuggestionIn(BaseModel):
+    url: str = Field(max_length=500)
+    note: str = Field("", max_length=300)
+
+
+@app.post("/web/employer-suggestions", status_code=201, include_in_schema=False)
+def suggest_employer(suggestion: EmployerSuggestionIn) -> dict:
+    try:
+        url = safe_url(suggestion.url.strip())
+    except ValueError:
+        raise HTTPException(
+            422,
+            "Bitte die https-Adresse einer Karriereseite angeben. "
+            "Kommerzielle Jobbörsen nehmen wir nicht auf.",
+        ) from None
+    with session() as db:
+        # Only URL, note and time are stored; no IP address or contact data.
+        db.execute(
+            insert(EmployerSuggestion)
+            .values(url=url, note=" ".join(suggestion.note.split()) or None)
+            .on_conflict_do_nothing(index_elements=[EmployerSuggestion.url])
+        )
+    return {"url": url}
+
+
 @app.get("/web/stats", response_model=StatsView, include_in_schema=False)
 def web_statistics():
-    return database_stats()
+    return per_minute("stats", database_stats)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/statistik", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/merkliste", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/vorschlagen", response_class=HTMLResponse, include_in_schema=False)
 def frontend_page(request: Request):
     if markdown.wants_markdown(request.headers.get("Accept", "")):
         if request.url.path == "/":
@@ -620,10 +704,17 @@ def frontend_page(request: Request):
             )
         if request.url.path == "/statistik":
             return markdown.response(
-                markdown.stats_document(StatsView.model_validate(database_stats()))
+                markdown.stats_document(
+                    StatsView.model_validate(per_minute("stats", database_stats))
+                )
             )
         if request.url.path == "/docs":
             return markdown.response(discovery.api_markdown())
+        if request.url.path == "/vorschlagen":
+            return markdown.response(
+                "# Arbeitgeber vorschlagen\n\nDas Formular sendet die https-Adresse einer "
+                "Karriereseite per `POST /web/employer-suggestions` (JSON: `url`, `note`).\n"
+            )
         return markdown.response(
             "# Merkliste\n\nGemerkte Stellen sind ausschließlich im localStorage deines Browsers. "
             "Es gibt keine serverseitige Merkliste und keinen API-Zugriff darauf.\n"

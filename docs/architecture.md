@@ -138,6 +138,17 @@ Actual latency, RAM and relevance still need measurement on the target server an
 
 ## Compound geographic and text eligibility
 
+Only European jobs are stored. While a feed is ingested, each workplace is resolved:
+DACH places via the postcode table, other cities via GeoNames cities15000 (country and
+city point), and country names in the text ("Remote - United States"). A job whose known
+workplaces all lie outside Europe is skipped before normalization and embedding; jobs
+with an unknown or missing workplace are kept as possibly European. `countries` (default
+`DE`, `AT`, `CH`) then selects jobs with a workplace in those countries or with no
+workplace at all; `ANY` shows all stored (European) jobs.
+To save crawl effort, a board whose open jobs are all outside Europe (known non-European
+countries only) is rechecked weekly instead of every crawl; unknown or missing workplaces
+count as possibly European.
+
 The primary city/browser origin and radius remain compatible with older URLs.
 `locations` and `location_radii` add up to five paired areas; the corresponding
 `excluded_*` lists add up to five exclusions. Validators trim empty form rows while

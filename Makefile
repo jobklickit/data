@@ -10,7 +10,7 @@ preview:
 	fi
 	docker compose -f compose.yaml -f compose.dev.yaml up --no-deps proxy
 crawl:
-	docker compose run --build --rm --no-deps app jobsearch crawl
+	docker compose run --build --rm --no-deps -v ./data:/app/data app jobsearch crawl
 key:
 	docker compose run --rm --no-deps app jobsearch create-key
 stats:

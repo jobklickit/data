@@ -2,19 +2,60 @@ import asyncio
 import random
 import time
 from collections import defaultdict
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
 from jobsearch.config import Settings
+from jobsearch.sources.base import FeedError
 from jobsearch.sources.robots import RobotsPolicy
 from jobsearch.sources.urls import public_host, safe_url
+
+# Validators seen by the current crawl task; boards crawl concurrently, each in its own task.
+_pending: ContextVar[dict[str, dict[str, str | None]] | None] = ContextVar("pending", default=None)
 
 
 class CrawlDenied(Exception):
     """Access could not be established; never try a workaround."""
+
+
+# ponytail: tenants of these platforms share one backend (and Cloudflare, which answered
+# 403 to many softgarden.io tenants crawled in parallel); they share one request slot and
+# interval. Add platforms here when they throttle too.
+SHARED_PLATFORMS = (".softgarden.io",)
+
+
+def politeness_slot(origin: str) -> str:
+    """The key requests queue on: the origin, or the platform its tenants share."""
+    host = urlsplit(origin).hostname or ""
+    return next(
+        (f"https://{suffix[1:]}" for suffix in SHARED_PLATFORMS if host.endswith(suffix)), origin
+    )
+
+
+def bare_url(url) -> str:
+    """URL for logs: no query string or fragment, which may carry tokens or contact data."""
+    parts = urlsplit(str(url))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def describe(exc: Exception) -> str:
+    """A log-safe reason with the URL involved, e.g. "HTTP 403 https://host/path"."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code} {bare_url(exc.request.url)}"
+    if isinstance(exc, httpx.RequestError):
+        try:
+            return f"{type(exc).__name__} {bare_url(exc.request.url)}"
+        except RuntimeError:  # httpx raises when no request is attached
+            return type(exc).__name__
+    if isinstance(exc, (CrawlDenied, FeedError)):
+        # Our own messages: they name URLs and limits, never response content. A plain
+        # ValueError (int(), fromisoformat()) can quote feed values, so only its class.
+        return f"{type(exc).__name__}: {str(exc)[:300]}"
+    return type(exc).__name__
 
 
 class PoliteClient:
@@ -37,8 +78,22 @@ class PoliteClient:
         self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.next_request: dict[str, float] = defaultdict(float)
         self.robots: dict[str, RobotsPolicy] = {}
+        # One robots.txt fetch per origin, even when many boards on a shared host start at once.
+        self.robots_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.delays: dict[str, float] = {}
-        self.pending_validators: dict[str, dict[str, str | None]] = {}
+
+    @property
+    def pending_validators(self) -> dict[str, dict[str, str | None]]:
+        if (pending := _pending.get()) is None:
+            pending = self.begin_task()
+        return pending
+
+    @staticmethod
+    def begin_task() -> dict[str, dict[str, str | None]]:
+        """Start collecting validators for the calling task only, e.g. one board crawl."""
+        pending: dict[str, dict[str, str | None]] = {}
+        _pending.set(pending)
+        return pending
 
     async def __aenter__(self):
         return self
@@ -48,8 +103,9 @@ class PoliteClient:
 
     async def _request(self, url: str, headers: dict[str, str]) -> httpx.Response:
         origin = f"https://{urlsplit(url).netloc}"
-        async with self.locks[origin]:
-            delay = max(0, self.next_request[origin] - time.monotonic())
+        slot = politeness_slot(origin)
+        async with self.locks[slot]:
+            delay = max(0, self.next_request[slot] - time.monotonic())
             await asyncio.sleep(delay)
             async with self.global_limit:
                 await asyncio.to_thread(public_host, url)
@@ -72,32 +128,46 @@ class PoliteClient:
                             request=response.request,
                         )
                 finally:
-                    self.next_request[origin] = time.monotonic() + self.delays.get(
+                    self.next_request[slot] = time.monotonic() + self.delays.get(
                         origin, self.config.crawl_interval_seconds
                     )
 
     async def _robots(self, url: str) -> None:
         origin = f"https://{urlsplit(url).netloc}"
-        if origin not in self.robots:
-            response = await self._request_with_retries(origin + "/robots.txt", {})
-            if response.status_code in (404, 410):
-                parser = RobotsPolicy("User-agent: *\nAllow: /")
-            elif response.status_code == 200 and "<html" not in response.text[:200].lower():
-                parser = RobotsPolicy(response.text)
-            else:
-                raise CrawlDenied(f"Robots unavailable: HTTP {response.status_code}")
-            self.robots[origin] = parser
-            self.delays[origin] = max(
-                self.config.crawl_interval_seconds,
-                float(parser.crawl_delay(self.user_agent) or 0),
-                float(parser.crawl_delay("*") or 0),
-            )
-            # Apply a newly learned crawl-delay to the gap immediately after robots too.
-            self.next_request[origin] = max(
-                self.next_request[origin], time.monotonic() + self.delays[origin]
-            )
+        async with self.robots_locks[origin]:
+            if origin not in self.robots:
+                response = await self._request_with_retries(origin + "/robots.txt", {})
+                # RFC 9309 §2.3.1.2: follow at least five redirects; the policy found there
+                # applies to the original host. Each hop passes the same URL safety checks.
+                for _ in range(5):
+                    if response.status_code not in (301, 302, 303, 307, 308):
+                        break
+                    target = safe_url(urljoin(str(response.url), response.headers["Location"]))
+                    response = await self._request_with_retries(target, {})
+                if response.status_code in (404, 410):
+                    parser = RobotsPolicy("User-agent: *\nAllow: /")
+                elif response.status_code == 200 and "<html" not in response.text[:200].lower():
+                    parser = RobotsPolicy(response.text)
+                else:
+                    # Name where redirects ended: a hosted tenant that no longer exists sends its
+                    # robots.txt to the vendor's home page (e.g. https://recruitee.com/).
+                    ended = bare_url(response.url)
+                    via = "" if ended == origin + "/robots.txt" else f" (redirected to {ended})"
+                    kind = "HTML" if response.status_code == 200 else f"HTTP {response.status_code}"
+                    raise CrawlDenied(f"Robots unavailable ({kind}): {origin}/robots.txt{via}")
+                self.robots[origin] = parser
+                self.delays[origin] = max(
+                    self.config.crawl_interval_seconds,
+                    float(parser.crawl_delay(self.user_agent) or 0),
+                    float(parser.crawl_delay("*") or 0),
+                )
+                # Apply a newly learned crawl-delay to the gap immediately after robots too.
+                slot = politeness_slot(origin)
+                self.next_request[slot] = max(
+                    self.next_request[slot], time.monotonic() + self.delays[origin]
+                )
         if not self.robots[origin].can_fetch(self.user_agent, url):
-            raise CrawlDenied("Robots disallows this resource")
+            raise CrawlDenied(f"robots.txt disallows {bare_url(url)}")
 
     async def _request_with_retries(self, url: str, headers: dict[str, str]) -> httpx.Response:
         for attempt in range(4):
@@ -116,6 +186,11 @@ class PoliteClient:
                 raise CrawlDenied("Invalid or long source cooldown; retry a later crawl")
             await asyncio.sleep(wait)
         raise AssertionError("Retry loop exhausted without a response")
+
+    async def sitemaps(self, url: str) -> list[str]:
+        """Sitemap URLs the origin's robots.txt advertises."""
+        await self._robots(url)
+        return self.robots[f"https://{urlsplit(url).netloc}"].sitemaps
 
     async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
         return await self._get(url, headers=headers, conditional=True, same_origin=False)
@@ -138,7 +213,9 @@ class PoliteClient:
             if response.status_code in (301, 302, 303, 307, 308):
                 target = safe_url(urljoin(url, response.headers["Location"]))
                 if same_origin and urlsplit(target).netloc != origin:
-                    raise CrawlDenied("Redirect leaves the configured source origin")
+                    raise CrawlDenied(
+                        f"Redirect leaves the configured source origin: {bare_url(target)}"
+                    )
                 if urlsplit(target).hostname != urlsplit(url).hostname:
                     headers = None  # Do not forward BA's key to another host.
                 url = target

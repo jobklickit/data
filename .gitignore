@@ -13,3 +13,5 @@ evaluation/report.json
 *.dump
 *.backup
 data/geonames/
+data/commoncrawl/
+data/wdc/

@@ -214,3 +214,81 @@ def test_expired_record_plus_invalid_record_does_not_close_entire_known_generic_
     )
     assert result.closed_source_ids == ["expired"]
     assert result.closed_urls == []
+
+
+def test_json_index_links_are_detail_candidates():
+    from jobsearch.sources.generic import _links
+
+    index = (
+        b'{"filter": {"city": ["Stuttgart"]}, "results": ['
+        b'{"title": "Koch", "city": "Stuttgart",'
+        b' "detaillink": "https://www.example.de/de/stellenangebot/1/"},'
+        b'{"title": "Fremd", "detaillink": "https://other.example/de/stellenangebot/2/"},'
+        b'{"title": "Shop", "detaillink": "https://www.example.de/de/damen/"},'
+        b'{"fieldofwork": "Ausbildung / Studium", "detaillink": "/de/stellenangebot/3/"}]}'
+    )
+    seed = "https://www.example.de/de/joboffers.json"
+    assert _links(index, seed, seed) == (
+        [
+            "https://www.example.de/de/stellenangebot/1/",
+            "https://www.example.de/de/stellenangebot/3/",
+        ],
+        False,
+    )
+
+
+def test_bare_origin_starts_from_robots_sitemaps_and_survives_a_broken_home_page(monkeypatch):
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=50, generic_max_depth=2)
+    )
+    root = "https://example.org/"
+    sitemap = "https://example.org/jobs-sitemap.xml"
+
+    class RobotsFetcher(RecordedFetcher):
+        async def sitemaps(self, url):
+            return ["https://elsewhere.org/sitemap.xml", sitemap]
+
+    fetcher = RobotsFetcher(
+        {
+            sitemap: f"<urlset><url><loc>{SEED}/jobs/42</loc></url></urlset>".encode(),
+            SEED + "/jobs/42": job_body(),
+            root: (500, b"down"),
+        }
+    )
+    result = asyncio.run(Generic().crawl(fetcher, root, "Example"))
+    assert len(result.jobs) == 1
+    assert fetcher.calls == [sitemap, root, SEED + "/jobs/42"]
+
+
+def test_missing_guessed_sitemap_is_not_reported_as_unavailable():
+    import asyncio
+
+    import httpx
+
+    from jobsearch.sources.generic import Generic
+
+    class Portal:
+        known_sources = {}
+
+        async def sitemaps(self, url):
+            return []
+
+        async def get(self, url, headers=None):
+            request = httpx.Request("GET", url)
+            if url.endswith("/sitemap.xml"):
+                raise httpx.HTTPStatusError("x", request=request, response=httpx.Response(404))
+            return httpx.Response(200, text="<html><body>Karriere</body></html>", request=request)
+
+    result = asyncio.run(Generic().crawl(Portal(), "https://portal.example.de/", "x"))
+    assert "resource_unavailable" not in result.warnings
+
+
+def test_rexx_detail_pages_count_as_job_links():
+    from jobsearch.sources.generic import _candidate
+
+    seed = "https://ihk-rheinhessen-portal.rexx-systems.com/stellenangebote.html"
+    detail = (
+        "https://ihk-rheinhessen-portal.rexx-systems.com/Teamleiterin-Ausbildung-mwd-de-j76.html"
+    )
+    assert _candidate(detail, seed, seed) == detail
+    assert _candidate("/impressum.html", seed, seed) is None

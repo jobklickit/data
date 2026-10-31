@@ -4,7 +4,7 @@ export interface Filters {
   locations: string[]; location_radii: number[]; excluded_locations: string[]; excluded_location_radii: number[];
   regions: string[]; excluded_regions: string[]; include_remote_anywhere: boolean;
   exclude_location_mode: 'workplace' | 'job'; located_only: boolean;
-  required_text: string[]; excluded_text: string[]; text_scope: 'both' | 'title' | 'description'; min_similarity: number;
+  required_text: string[]; excluded_text: string[]; countries: string[]; companies: string[]; excluded_companies: string[]; text_scope: 'both' | 'title' | 'description'; min_similarity: number;
   offer_type: string | null; offer_types: string[]; employment_type: string | null; employment_types: string[];
   entry_level: boolean; remote: string | null; remote_modes: string[];
   posted_days: number | null; seen_days: number | null; salary_known: boolean;
@@ -43,7 +43,8 @@ export interface MapPoint {
 export interface MapArea { lat: number; lon: number; radius_km: number; label: string; excluded: boolean }
 export interface IndexSummary {
   total_jobs: number; open_jobs: number; closed_jobs: number; employer_names: number;
-  enabled_boards: number; located_jobs: number; valid_embeddings: number; missing_embeddings: number;
+  enabled_boards: number; located_jobs: number;
+  default_country_jobs: number; other_country_jobs: number; unknown_country_jobs: number; valid_embeddings: number; missing_embeddings: number;
   stale_embeddings: number; pending_embeddings: number; located_percent: number | null; embedding_percent: number | null;
   captured_at: string; last_crawl_attempt: string | null; model_key: string;
 }
@@ -63,6 +64,6 @@ export interface BoardStats {
   last_run_seen: number | null; last_run_complete: boolean | null; last_run_status: string | null;
 }
 export interface StatsView {
-  summary: IndexSummary; boards: BoardStats[]; boards_total: number; boards_enabled: number; boards_disabled: number;
+  summary: IndexSummary; boards: BoardStats[]; boards_total: number; boards_enabled: number; boards_disabled: number; boards_unlisted: number;
   board_status_totals: Record<string, number>; enabled_board_status_totals: Record<string, number>;
 }

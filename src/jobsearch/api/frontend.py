@@ -45,6 +45,9 @@ def frontend_csp() -> str:
     )
 
 
+SHORT_LIVED = frozenset({"/web/search", "/web/suggest"})
+
+
 def cache_control(path: str, status_code: int) -> str:
     """Only successful static resources may enter browser/reverse-proxy caches."""
     if status_code not in {200, 304} or dev_origin():
@@ -55,6 +58,10 @@ def cache_control(path: str, status_code: int) -> str:
     if path.startswith("/static/"):
         # Unhashed CSS/vendor URLs are stable; keep their freshness short.
         return "public, max-age=300, must-revalidate"
+    if path in SHORT_LIVED:
+        # Anonymous, identical for everyone and refreshed once per crawl: a minute of
+        # staleness lets the proxy answer repeated searches without the model or database.
+        return "public, max-age=60"
     return "no-store"
 
 

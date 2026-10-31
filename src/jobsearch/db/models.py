@@ -209,6 +209,20 @@ class Place(Base):
     lon: Mapped[float]
 
 
+class WorldCity(Base):
+    """GeoNames cities15000: name variants of cities worldwide with country and point.
+
+    Resolves places the DACH postcode table cannot: foreign cities ("Amsterdam") and English
+    names of DACH cities ("Munich")."""
+
+    __tablename__ = "world_cities"
+    name_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    country: Mapped[str] = mapped_column(String(2), primary_key=True)
+    population: Mapped[int] = mapped_column(BigInteger)
+    lat: Mapped[float]
+    lon: Mapped[float]
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -218,6 +232,17 @@ class ApiKey(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     requests_per_minute: Mapped[int]
     __table_args__ = (CheckConstraint("requests_per_minute > 0", name="positive_limit"),)
+
+
+class EmployerSuggestion(Base):
+    """A career page proposed by a visitor, for an operator to vet with the crawler rules."""
+
+    __tablename__ = "employer_suggestions"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    status: Mapped[str] = mapped_column(String(20), server_default="open")
 
 
 class RateLimitBucket(Base):

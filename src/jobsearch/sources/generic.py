@@ -4,6 +4,7 @@ HTML discovery cannot certify a complete employer inventory. These crawls always
 remain partial so redesigns, JavaScript shells and missing links never close jobs.
 """
 
+import json
 import logging
 import re
 from collections import deque
@@ -16,15 +17,18 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
-from jobsearch.sources.base import CrawlResult, Fetcher
-from jobsearch.sources.http import CrawlDenied
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher
+from jobsearch.sources.http import CrawlDenied, describe
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.schemaorg import parse_document
 from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
 
 logger = logging.getLogger(__name__)
-JOB_PATH = re.compile(r"(?:job|career|karriere|stellen|vacanc|position|recruit|ausbildung)", re.I)
+# Job-ish path words, plus rexx detail pages ("/Teamleiterin-Ausbildungsberatung-mwd-de-j76.html").
+JOB_PATH = re.compile(
+    r"(?:job|career|karriere|stellen|vacanc|position|recruit|ausbildung)|-j\d+\.html$", re.I
+)
 ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)", re.I)
 
 
@@ -65,12 +69,47 @@ def _is_sitemap(content: bytes) -> bool:
     return bool(re.search(rb"<(?:[\w.-]+:)?(?:urlset|sitemapindex)(?:\s|>)", stripped[:2048]))
 
 
-def _links(content: bytes, current: str, seed: str) -> tuple[list[str], bool]:
+def _json(content: bytes):
+    """A JSON job index such as Breuninger's /de/joboffers.json, or None."""
+    if content.lstrip()[:1] not in (b"{", b"["):
+        return None
+    try:
+        return json.loads(content)
+    except ValueError:
+        return None
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _links(content: bytes, current: str, seed: str, data=...) -> tuple[list[str], bool]:
+    if data is ...:  # Callers that already parsed pass the result; large indexes parse once.
+        data = _json(content)
+    if data is not None:
+        # Any same-origin job-path URL in the index is a candidate detail page.
+        # Only URL-shaped strings: filter labels such as "Ausbildung / Studium" also
+        # contain slashes but are not links.
+        candidates = [
+            value
+            for value in _strings(data)
+            if value.startswith(("https://", "http://", "/")) and not re.search(r"\s", value)
+        ][:5001]
+        return [url for href in candidates[:5000] if (url := _candidate(href, current, seed))], len(
+            candidates
+        ) > 5000
     if _is_sitemap(content):
         root = fromstring(content)
         kind = root.tag.rsplit("}", 1)[-1]
         if kind not in {"urlset", "sitemapindex"}:
-            raise ValueError("Unexpected sitemap root")
+            raise FeedError("Unexpected sitemap root")
         candidates = []
         for element in root.iter():
             if element.tag.rsplit("}", 1)[-1] == "loc":
@@ -98,7 +137,16 @@ class Generic:
         max_pages = getattr(config, "generic_max_pages", 50)
         max_depth = getattr(config, "generic_max_depth", 2)
         queue = deque([(seed, 0)])
-        scheduled = {seed}
+        guessed_sitemap = None
+        if urlsplit(seed).path in {"", "/"} and hasattr(fetcher, "sitemaps"):
+            # A bare origin (WDC discovery) starts from its advertised sitemaps, else the
+            # conventional one; the home page itself stays the last fallback.
+            advertised = [u for u in await fetcher.sitemaps(seed) if _origin(u) == _origin(seed)]
+            if not advertised:
+                guessed_sitemap = urljoin(seed, "/sitemap.xml")
+                advertised = [guessed_sitemap]
+            queue.extendleft((u, 0) for u in reversed(advertised[:5]))
+        scheduled = {url for url, _ in queue}
         jobs = {}
         closed = set()
         closed_urls = set()
@@ -146,7 +194,8 @@ class Generic:
                 if _origin(final_url) != _origin(seed):
                     raise CrawlDenied("Generic source redirected outside its registered origin")
                 recognized = False
-                if not _is_sitemap(content):
+                data = _json(content)
+                if not _is_sitemap(content) and data is None:
                     document = parse_document(content, final_url, company)
                     recognized = document.recognized
                     warnings.update(document.warnings)
@@ -170,7 +219,7 @@ class Generic:
                     if depth >= max_depth and not recognized:
                         warnings.add("discovery_depth_budget")
                     continue  # Detail pages are leaves, never a springboard into other site areas.
-                links, truncated = _links(content, final_url, seed)
+                links, truncated = _links(content, final_url, seed, data)
                 if truncated:
                     warnings.add("discovery_link_budget")
                 for target in links:
@@ -196,11 +245,15 @@ class Generic:
                     closed.add(known_sources[current])
                     closed_urls.add(current)
                     continue
-                if fetched == 1:
+                if (
+                    current == guessed_sitemap
+                    and isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response.status_code in (404, 410)
+                ):
+                    continue  # Only a conventional guess; many portals simply have none.
+                if current == seed and not jobs and not queue:
                     raise
-                logger.warning(
-                    "Generic detail/discovery resource unavailable: %s", type(exc).__name__
-                )
+                logger.info("%s: skipped %s", company, describe(exc))
                 warnings.add("resource_unavailable")
         if queue or known_queue:
             warnings.add("discovery_page_budget")

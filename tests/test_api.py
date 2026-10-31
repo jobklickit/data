@@ -35,11 +35,17 @@ def test_static_cache_headers_survive_conditional_requests_and_errors_do_not_cac
     assert web.client.get("/static/missing.css").headers["Cache-Control"] == "no-store"
 
 
-@pytest.mark.parametrize("path", ["/", "/web/search", "/web/stats", "/web/config", "/health"])
+@pytest.mark.parametrize("path", ["/", "/web/stats", "/web/config", "/health"])
 def test_proxy_facing_dynamic_responses_remain_uncacheable(web, path):
     response = web.client.get(path)
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_anonymous_search_is_briefly_cacheable(web):
+    response = web.client.get("/web/search")
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "public, max-age=60"
 
 
 def test_markdown_search_returns_live_public_results_and_same_encoder(web):
@@ -188,6 +194,7 @@ def web(monkeypatch):
     summary = MagicMock(return_value=statistics_payload()["summary"])
     monkeypatch.setattr(app_module, "database_stats", statistics)
     monkeypatch.setattr(app_module, "index_summary", summary)
+    monkeypatch.setattr(app_module, "_minute_cache", {})
     areas = MagicMock(return_value=[])
     monkeypatch.setattr(app_module, "search_areas", areas)
 
@@ -396,7 +403,18 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
             "evidence": "PRIVATE_AREA",
         }
     ]
-    web.db.execute.return_value = [(JOB_ID, 48.7, 9.1, "Stuttgart", "city")]
+    web.db.execute.return_value = [
+        (
+            JOB_ID,
+            hit["title"],
+            hit["company_name"],
+            hit["canonical_url"],
+            48.7,
+            9.1,
+            "Stuttgart",
+            "city",
+        )
+    ]
     response = web.client.get("/web/search?q=Computer")
     assert response.status_code == 200
     body = response.json()
@@ -411,6 +429,28 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
     for forbidden in ("PRIVATE_", "description_text", 'embedding"', "content_hash", "evidence"):
         assert forbidden not in response.text
     assert "set-cookie" not in response.headers
+
+
+def test_map_points_cover_every_ranked_job_not_just_the_page(web):
+    other = UUID("00000000-0000-0000-0000-000000000009")
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [public_hit()],
+        "page": 1,
+        "has_more": True,
+        "candidate_count": 2,
+        "ids": [other, JOB_ID],
+    }
+    # The database orders rows by rank (array_position) before applying the point limit.
+    web.db.execute.return_value = [
+        (other, "Folgeseite", "B GmbH", "https://example.org/b", 52.5, 13.4, "Berlin", "city"),
+        (JOB_ID, "Seite", "A GmbH", "https://example.org/a", 48.7, 9.1, "Stuttgart", "city"),
+    ]
+    body = web.client.get("/web/search").json()
+    assert [point["id"] for point in body["map_points"]] == [str(other), str(JOB_ID)]
+    assert body["map_points"][0]["title"] == "Folgeseite"
+    assert body["map_points"][0]["company_name"] == "B GmbH"
+    assert body["result_count"] == 1
 
 
 def test_public_search_selection_falls_back_to_visible_results_and_degree_conflicts_are_explicit(
@@ -630,3 +670,26 @@ def test_suggestions_return_value_label_pairs_and_reject_short_input(web, monkey
     ]
     assert web.client.get("/web/suggest", params={"kind": "place", "q": "7"}).status_code == 422
     assert web.client.get("/web/suggest", params={"kind": "other", "q": "70"}).status_code == 422
+
+
+def test_employer_suggestions_accept_public_career_pages_only(web):
+    ok = web.client.post(
+        "/web/employer-suggestions",
+        json={
+            "url": " https://www.e-breuninger.de/de/karriere/?utm_source=x ",
+            "note": " Kaufhaus ",
+        },
+    )
+    assert ok.status_code == 201
+    assert ok.json() == {"url": "https://www.e-breuninger.de/de/karriere/"}
+    for url in (
+        "http://example.de/jobs",
+        "https://www.linkedin.com/company/x",
+        "https://localhost/",
+    ):
+        rejected = web.client.post("/web/employer-suggestions", json={"url": url})
+        assert rejected.status_code == 422
+    too_long = web.client.post(
+        "/web/employer-suggestions", json={"url": "https://a.de/", "note": "x" * 301}
+    )
+    assert too_long.status_code == 422

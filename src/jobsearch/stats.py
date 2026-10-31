@@ -4,12 +4,13 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.models import Company, CrawlRun, Job, JobEmbedding, JobLocation, JobSource
+from jobsearch.ingestion.geocode import COUNTRIES
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -41,6 +42,11 @@ def _error_code(value: str | None) -> str | None:
     return value if value and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", value) else None
 
 
+# Board statuses without open jobs that need no row of their own: never crawled, crawled
+# empty, or disabled automatically for a known reason.
+QUIET_STATUSES = frozenset({None, "success", "gone", "aggregator"})
+
+
 def index_summary(db: Session) -> dict:
     config = settings()
     current = (
@@ -70,6 +76,18 @@ def index_summary(db: Session) -> dict:
         .exists()
     )
     open_job = Job.closed_at.is_(None)
+    # Same rule as the default search: a DACH workplace, or no workplace at all.
+    in_dach = (
+        select(JobLocation.id)
+        .where(JobLocation.job_id == Job.id, JobLocation.country.in_(COUNTRIES))
+        .exists()
+    )
+    placeless = ~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists()
+    unknown_country = (
+        select(JobLocation.id)
+        .where(JobLocation.job_id == Job.id, func.coalesce(JobLocation.country, "") == "")
+        .exists()
+    )
     enabled_boards = (
         select(func.count()).select_from(Company).where(Company.enabled.is_(True)).scalar_subquery()
     )
@@ -87,6 +105,12 @@ def index_summary(db: Session) -> dict:
                 .filter(open_job)
                 .label("employer_names"),
                 func.count(Job.id).filter(and_(open_job, located)).label("located_jobs"),
+                func.count(Job.id)
+                .filter(and_(open_job, or_(in_dach, placeless)))
+                .label("default_country_jobs"),
+                func.count(Job.id)
+                .filter(and_(open_job, ~in_dach, unknown_country))
+                .label("unknown_country_jobs"),
                 func.count(Job.id).filter(and_(open_job, valid)).label("valid_embeddings"),
                 func.count(Job.id).filter(and_(open_job, ~current)).label("missing_embeddings"),
                 func.count(Job.id)
@@ -107,6 +131,8 @@ def index_summary(db: Session) -> dict:
             "closed_jobs",
             "employer_names",
             "located_jobs",
+            "default_country_jobs",
+            "unknown_country_jobs",
             "valid_embeddings",
             "missing_embeddings",
             "stale_embeddings",
@@ -117,6 +143,9 @@ def index_summary(db: Session) -> dict:
     return {
         **summary,
         "pending_embeddings": open_count - summary["valid_embeddings"],
+        "other_country_jobs": open_count
+        - summary["default_country_jobs"]
+        - summary["unknown_country_jobs"],
         "located_percent": summary["located_jobs"] / open_count * 100 if open_count else None,
         "embedding_percent": summary["valid_embeddings"] / open_count * 100 if open_count else None,
         "last_crawl_attempt": _iso(counts["last_crawl_attempt"]),
@@ -210,14 +239,23 @@ def database_stats() -> dict:
         enabled_statuses = Counter(
             row["last_crawl_status"] or "not_crawled" for row in boards if row["enabled"]
         )
+        # Tens of thousands of discovered boards are never crawled or empty; listing them
+        # made the page ~20 MB. Show boards with open jobs or an unexplained status; the
+        # status totals above still count every board.
+        listed = [
+            row
+            for row in boards
+            if row["open_jobs_from_board"] or row["last_crawl_status"] not in QUIET_STATUSES
+        ]
         return {
             "summary": summary,
             "boards_total": len(boards),
+            "boards_unlisted": len(boards) - len(listed),
             "boards_enabled": sum(1 for row in boards if row["enabled"]),
             "boards_disabled": sum(1 for row in boards if not row["enabled"]),
             "board_status_totals": dict(sorted(all_statuses.items())),
             "enabled_board_status_totals": dict(sorted(enabled_statuses.items())),
-            "boards": boards,
+            "boards": listed,
             "counting_note": (
                 "Current database state, not the number added by the latest crawl. "
                 "Employer names are distinct Job.company_name labels, "

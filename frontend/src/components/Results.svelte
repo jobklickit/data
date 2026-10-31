@@ -14,6 +14,7 @@
   // Without a query the server only sorts; rank "—" and a sort-only reason add nothing.
   const ranked = $derived(view.results.some(job => job.rank_label !== '—'));
   const first = $derived((view.page - 1) * 100 + 1);
+  const allCountries = $derived(searchURL(view.filters, { countries: ['ANY'], page: 1 }));
   const known = (label: string) => label === 'k. A.' ? '–' : label;
   function navigate(event: MouseEvent, url: string) {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -38,7 +39,7 @@
   <h2 id="result-title" class="sr-only">{view.filters.q ? `Ergebnisse für „${view.filters.q}“` : 'Entdecke offene Stellen'}</h2>
   <div class="results-list">
     <div class="results-toolbar">
-      <p class="result-count">{#if view.result_count}<strong>{first}–{first + view.result_count - 1}</strong> von {view.candidate_count} Treffern{:else}<strong>0 Treffer</strong>{/if}</p>
+      <p class="result-count">{#if view.result_count}<strong>{first}–{first + view.result_count - 1}</strong> von {view.candidate_count} Treffern{:else}<strong>0 Treffer</strong>{/if}{#if !view.filters.countries.includes('ANY')}<span class="hint"> in Deutschland, Österreich und der Schweiz · <a href={allCountries} onclick={event => navigate(event, allCountries)}>auch andere Länder und Stellen ohne erkennbares Land</a></span>{/if}</p>
       <label class="sort-control">Sortieren <select id="sort" bind:value={sortValue} onchange={() => onNavigate(searchURL(view.filters, { sort: sortValue, page: 1 }))}>{#each config.sort_options as option}<option value={option.value}>{option.label}</option>{/each}</select></label>
     </div>
     {#if view.active_filters.length}<ul class="active-filters" aria-label="Aktive Regeln">{#each view.active_filters as active}<li><a class="filter-chip" href={active.url} aria-label={`Filter ${active.label} entfernen`} onclick={event => navigate(event, active.url)}>{active.label}<Icon name="x" /></a></li>{/each}</ul>{/if}
