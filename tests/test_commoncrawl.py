@@ -72,6 +72,7 @@ def test_crawl_imports_each_discovery_file_once(tmp_path, monkeypatch):
     (tmp_path / "wdc/empty").mkdir()
     calls = []
     monkeypatch.setattr(cli, "discover", lambda files, source: calls.append(source) or {})
+    monkeypatch.setattr(cli, "retype", dict)
     cli.discover_pending(tmp_path)
     cli.discover_pending(tmp_path)
     assert calls == ["commoncrawl:CC-MAIN-2026-43", "wdc:2024-12"]

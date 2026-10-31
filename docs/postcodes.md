@@ -1,7 +1,7 @@
 # German towns and postcodes: coverage and sources
 
 Research checked on **24 October 2026**. Location lookup uses imported GeoNames
-postal data. `jobsearch import-places` accepts manually obtained `DE.zip`, `AT.zip`
+postal data. `jobdata import-places` accepts manually obtained `DE.zip`, `AT.zip`
 and `CH.zip` postal files. Each import replaces the country's lookup rows. German
 company postcodes and Swiss rows without an accuracy marker are excluded. No
 geographic dataset is bundled. English feed names “Vienna” and “Zurich” resolve
@@ -32,7 +32,7 @@ as a complete address register.
 
 The small archive contains UTF-8, tab-separated `DE.txt`: country, PLZ, place name,
 state and lower administrative names/codes, estimated WGS84 latitude/longitude, and
-an accuracy marker. The existing `jobsearch import-places` command already reads this
+an accuracy marker. The existing `jobdata import-places` command already reads this
 format without a new dependency. Downloads work without a key; the index is rebuilt
 daily. A new archive date does not prove that every underlying entry was updated.
 
@@ -209,7 +209,7 @@ the pinned compressed asset. It labels `source_verification=unverified_uncompres
 even when an operator separately performed the checksum/decompression step above.
 Keep that preparation evidence with the review artifact.
 
-This CSV intentionally does not match `jobsearch import-places`' GeoNames format.
+This CSV intentionally does not match `jobdata import-places`' GeoNames format.
 The existing `Place` table cannot represent these area points' source/license/precision
 and has mandatory town/state assumptions that this dataset cannot satisfy. A future
 importer needs suitable provenance storage and a clear precedence policy before

@@ -32,7 +32,7 @@ SQLAlchemy declarative models are the schema source of truth. The main definitio
 are in [`db/models.py`](../src/jobsearch/db/models.py), with attribute and optional
 enrichment tables in the adjacent model modules. Alembic discovers their shared
 metadata, generates revisions with `make migration MESSAGE="..."`, and applies them
-with `make migrate` / `jobsearch migrate`. Applied revisions are retained; the project
+with `make migrate` / `jobdata migrate`. Applied revisions are retained; the project
 has no custom SQL migration runner or handwritten schema SQL file.
 
 Generated revisions still need review for renames, destructive operations and data

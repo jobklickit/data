@@ -55,7 +55,7 @@ Current database counts are public at <http://localhost:8000/statistik>, with a 
 summary on the homepage. The source table scrolls within the application window;
 its column headers sort the displayed snapshot locally in either direction.
 `make stats` prints the same read-only snapshot as JSON
-(`uv run jobsearch stats` for host development): open/closed jobs, distinct employer
+(`uv run jobdata stats` for host development): open/closed jobs, distinct employer
 names, enabled boards, location/embedding coverage and each board's crawl state.
 These describe the current index, not only jobs added in the last crawl. A source board
 is not necessarily one employer, and one canonical job can have several source entries.
@@ -63,7 +63,7 @@ is not necessarily one employer, and one canonical job can have several source e
 The website needs no key. `make key` prints a public-API key once; use it in
 `X-API-Key` for `/api/v1/*`. This is different from your model-provider key.
 Keys are stored hashed, individually rate-limited, and revocable with
-`jobsearch revoke-key UUID`. `GET /health` is public.
+`jobdata revoke-key UUID`. `GET /health` is public.
 
 The browser uses public `/web/config`, `/web/search`, `/web/jobs/{id}` and `/web/stats`
 JSON endpoints. These share the website IP budget (20 requests/minute by default)
@@ -163,9 +163,9 @@ uv sync
 make frontend-install       # Node 24+, npm ci from frontend/package-lock.json
 docker compose up -d db
 make migrate
-uv run jobsearch seed
+uv run jobdata seed
 uv sync --extra embeddings
-uv run jobsearch prepare-model
+uv run jobdata prepare-model
 make frontend-dev           # terminal 1: local Vite server on port 5173
 # In terminal 2:
 make dev                    # Python on localhost:8000, using FRONTEND_DEV_URL
@@ -191,9 +191,9 @@ PostgreSQL; no online geocoder calls occur.
 ```sh
 # Postcodes for Germany, Austria and Switzerland, downloaded manually from
 # https://download.geonames.org/export/zip/ (its robots.txt forbids automated fetching):
-uv run jobsearch import-places data/geonames/DE.zip   # likewise AT.zip, CH.zip
+uv run jobdata import-places data/geonames/DE.zip   # likewise AT.zip, CH.zip
 # City → country (and point) worldwide, e.g. "Munich", "Amsterdam" (export/dump/):
-uv run jobsearch import-cities data/geonames/cities15000.zip
+uv run jobdata import-cities data/geonames/cities15000.zip
 ```
 
 Each import replaces that country's postcodes. German company postcodes ("70131 LBS Süd")

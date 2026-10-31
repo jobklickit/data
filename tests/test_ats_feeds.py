@@ -4,8 +4,11 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from jobsearch.sources.commoncrawl import boards
+from jobsearch.sources import commoncrawl
+from jobsearch.sources.ashby import Ashby
+from jobsearch.sources.commoncrawl import boards, vendor_feed
 from jobsearch.sources.dvinci import DVinci
+from jobsearch.sources.lever import Lever
 from jobsearch.sources.recruitee import Recruitee
 from jobsearch.sources.teamtailor import Teamtailor
 from jobsearch.sources.workable import Workable
@@ -228,3 +231,86 @@ def test_discovery_registers_dach_career_subdomains_but_not_vendor_hosts():
         ("generic", "https://jobs.beispiel.ch/"),
         ("generic", "https://karriere.example.de/"),
     ]
+
+
+def test_lever_posting_joins_sections_and_keeps_single_country():
+    [job] = Lever.parse(
+        [
+            {
+                "id": "abc",
+                "text": "Werkstudent Backend (m/w/d)",
+                "categories": {"commitment": "Working Student", "allLocations": ["Bochum"]},
+                "country": "DE",
+                "description": "<p>Intro</p>",
+                "lists": [{"text": "Aufgaben", "content": "<li>Code</li>"}],
+                "additional": "<p>Benefits</p>",
+                "hostedUrl": "https://jobs.lever.co/beispiel/abc",
+                "applyUrl": "https://jobs.lever.co/beispiel/abc/apply",
+                "createdAt": 1785155309260,
+                "workplaceType": "hybrid",
+            }
+        ],
+        "Beispiel",
+    )
+    assert (job.locations[0].city, job.locations[0].country) == ("Bochum", "DE")
+    assert "<h3>Aufgaben</h3><ul><li>Code</li></ul>" in job.description
+    assert job.description.endswith("<p>Benefits</p>") and job.posted_at.year == 2026
+    with pytest.raises(ValueError):
+        Lever.parse({"ok": False}, "x")
+
+
+def test_ashby_reads_listing_and_skips_postings_placed_abroad():
+    listing = (
+        b'<script>window.__appData = {"organization": {"name": "Beispiel"}, "jobBoard": '
+        b'{"jobPostings": [{"id": "de1", "locationName": "Berlin", "secondaryLocations": [], '
+        b'"workplaceType": "Remote"}, {"id": "us1", "locationName": "Remote - United States", '
+        b'"secondaryLocations": []}]}};\n</script>'
+    )
+    detail = (
+        b'<script type="application/ld+json">{"@context": "https://schema.org/", "@type": '
+        b'"JobPosting", "title": "Werkstudent (m/w/d)", "description": "<p>Aufgaben</p>", '
+        b'"hiringOrganization": {"name": "Beispiel"}, "jobLocation": {"@type": "Place", '
+        b'"address": {"addressLocality": "Berlin", "addressCountry": "DE"}}}</script>'
+    )
+    requested = []
+
+    class Fetch:
+        async def get(self, url, headers=None):
+            requested.append(url)
+            return httpx.Response(200, content=detail if url.endswith("de1") else listing)
+
+    result = asyncio.run(Ashby().crawl(Fetch(), "https://jobs.ashbyhq.com/beispiel", "x"))
+    assert requested == [
+        "https://jobs.ashbyhq.com/beispiel",
+        "https://jobs.ashbyhq.com/beispiel/de1",
+    ]
+    [job] = result.jobs
+    assert (job.source_job_id, job.company_name, job.remote_hint) == ("de1", "Beispiel", "remote")
+    assert result.complete
+
+
+def test_discovery_registers_lever_and_ashby_boards():
+    found = boards(
+        [
+            "co,lever,jobs)/beispiel/abc 2026 {}",
+            "co,lever,eu,jobs)/euro 2026 {}",
+            "co,lever,jobs)/robots.txt 2026 {}",
+            "com,ashbyhq,jobs)/mistral.ai/123 2026 {}",
+            "com,ashbyhq,jobs)/api/x 2026 {}",
+        ]
+    )
+    assert [(b.ats_type, b.board_url) for b in found] == [
+        ("ashby", "https://jobs.ashbyhq.com/mistral.ai"),
+        ("lever", "https://api.lever.co/v0/postings/beispiel?mode=json"),
+        ("lever", "https://api.eu.lever.co/v0/postings/euro?mode=json"),
+    ]
+
+
+def test_career_domain_cnamed_to_an_ats_reads_the_vendor_feed(monkeypatch):
+    names = {
+        "jobs.example.de": ("secure.recruitee.com", ["jobs.example.de"], []),
+        "karriere.example.de": ("lb.example.net", ["karriere.example.de"], []),
+    }
+    monkeypatch.setattr(commoncrawl.socket, "gethostbyname_ex", names.__getitem__)
+    assert vendor_feed("jobs.example.de") == ("recruitee", "https://jobs.example.de/api/offers/")
+    assert vendor_feed("karriere.example.de") is None

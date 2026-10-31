@@ -25,3 +25,18 @@ def test_sites_count_postings_and_distinct_employers():
         "garbage",
     ]
     assert sites(lines) == [Site("jobboard.ch", 2, 2), Site("karriere.example.de", 2, 1)]
+
+
+def test_sites_outside_dach_tlds_count_only_dach_located_postings():
+    country = "<http://schema.org/addressCountry>"
+    url = "<https://jobs.example.com/jobs/{}>"
+    lines = [
+        *page("jobs.example.com", 1, "Example SE"),
+        f'_:a1 {country} "Deutschland"@de {url.format(1)}   .',
+        *page("jobs.example.com", 2, "Example SE"),
+        f'_:a2 {country} "US" {url.format(2)}   .',
+        *page("jobs.example.com", 3, "Example SE"),
+        f"_:a3 {country} _:c3 {url.format(3)}   .",
+        f'_:c3 {NAME} "Austria"@en {url.format(3)}   .',
+    ]
+    assert sites(lines) == [Site("jobs.example.com", 2, 1)]

@@ -7,6 +7,7 @@ docs/sources.md); this module only reads those local files.
 
 import bisect
 import re
+import socket
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +46,8 @@ PATTERNS = {
         r"^(de|at|ch),([a-z0-9][a-z0-9-]{0,62})(,www)?\)/"
         r"(karriere|jobs|stellenangebote|stellen|career|careers)(?:/([a-z0-9-]+))?(?:[/?.\s]|$)"
     ),
+    "lever": re.compile(r"^co,lever,(eu,)?jobs\)/([a-z0-9][a-z0-9_.-]{0,99})(?:[/?\s]|$)"),
+    "ashby": re.compile(r"^com,ashbyhq,jobs\)/([a-z0-9][a-z0-9_.-]{0,99})(?:[/?\s]|$)"),
     "greenhouse": re.compile(
         r"^io,greenhouse,(?:job-)?boards\)/([a-z0-9][a-z0-9_-]{0,99})(?:[/?\s]|$)"
     ),
@@ -64,6 +67,9 @@ PREFIXES = (
     "com,teamtailor,",
     "com,workable,apply)",
     "com,join)/companies/",
+    "co,lever,jobs)/",
+    "co,lever,eu,jobs)/",
+    "com,ashbyhq,jobs)/",
 )
 # The vendors' own subdomains, which are not customer boards.
 VENDOR_HOSTS = {
@@ -94,6 +100,8 @@ MIN_CAREER_URLS = 2
 NOT_BOARDS = {"embed", "api", "v1", "robots.txt", "sitemap.xml", "favicon.ico", "jobs", "search"}
 # Path segments under apply.workable.com that are not accounts.
 NOT_WORKABLE = {"j", "api", "robots", "careers"}
+# Paths under jobs.lever.co / jobs.ashbyhq.com that are not boards.
+NOT_HOSTED = {"api", "robots.txt", "sitemap.xml", "favicon.ico", "b", "meeting"}
 
 
 @dataclass(frozen=True)
@@ -118,6 +126,10 @@ def board(ats_type: str, slug: str, tld: str = "de", host: str = "") -> Board:
         url = f"https://join.com/companies/{slug}"
     elif ats_type == "workable":
         url = f"https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true"
+    elif ats_type == "lever":
+        url = f"https://api.{host}lever.co/v0/postings/{slug}?mode=json"
+    elif ats_type == "ashby":
+        url = f"https://jobs.ashbyhq.com/{slug}"
     else:
         url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
     return Board(ats_type, slug, url)
@@ -191,6 +203,12 @@ def boards(lines: Iterable[str]) -> list[Board]:
             found.setdefault(("join", match[1]), board("join", match[1]))
         elif (match := PATTERNS["workable"].match(line)) and match[1] not in NOT_WORKABLE:
             found.setdefault(("workable", match[1]), board("workable", match[1]))
+        elif (match := PATTERNS["lever"].match(line)) and match[2] not in NOT_HOSTED:
+            found.setdefault(
+                ("lever", match[2]), board("lever", match[2], host="eu." if match[1] else "")
+            )
+        elif (match := PATTERNS["ashby"].match(line)) and match[1] not in NOT_HOSTED:
+            found.setdefault(("ashby", match[1]), board("ashby", match[1]))
         elif (match := PATTERNS["career"].match(line)) and match[2] not in CAREER_VENDORS:
             host = f"{match[3]}.{match[2]}.{match[1]}"
             found.setdefault(("generic", host), Board("generic", host, f"https://{host}/"))
@@ -203,3 +221,31 @@ def boards(lines: Iterable[str]) -> list[Board]:
         path = max(paths, key=lambda value: (value.count("/"), paths.count(value)))
         found.setdefault(("generic", host), Board("generic", host, f"https://{host}{path}"))
     return sorted(found.values(), key=lambda item: (item.ats_type, item.slug))
+
+
+# Career domains of employers that point (CNAME) at an ATS we read; the vendor's feed
+# also answers on the employer's domain (verified 2026-10-31 for each one).
+CNAME_FEEDS = {
+    ".recruitee.com": ("recruitee", "/api/offers/"),
+    ".career.softgarden.de": ("softgarden", "/jobs.feed.json"),
+    ".dvinci-hr.com": ("dvinci", "/jobPublication/list.json"),
+    ".dvinci-easy.com": ("dvinci", "/jobPublication/list.json"),
+    ".teamtailor.com": ("teamtailor", "/jobs.rss?per_page=500"),
+}
+
+
+def vendor_feed(host: str) -> tuple[str, str] | None:
+    """(ats_type, feed URL) when `host` is a CNAME to a supported ATS, else None.
+
+    karriere.example.de crawled as a generic site is partial; the vendor feed on the same
+    host is the complete board, so its closed jobs drop out instead of going stale.
+    """
+    try:
+        canonical, aliases, _ = socket.gethostbyname_ex(host)
+    except OSError:
+        return None
+    for name in [canonical, *aliases]:
+        for suffix, (ats_type, path) in CNAME_FEEDS.items():
+            if name.rstrip(".").endswith(suffix):
+                return ats_type, f"https://{host}{path}"
+    return None

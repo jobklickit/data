@@ -12,12 +12,14 @@ from jobsearch.db import session
 from jobsearch.db.models import Company, CrawlRun, HttpResource, JobLocation, JobSource
 from jobsearch.ingestion.geocode import EUROPE
 from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
+from jobsearch.sources.ashby import Ashby
 from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import Generic
 from jobsearch.sources.greenhouse import Greenhouse
 from jobsearch.sources.http import PoliteClient, describe
 from jobsearch.sources.join import Join
+from jobsearch.sources.lever import Lever
 from jobsearch.sources.personio import Personio
 from jobsearch.sources.recruitee import Recruitee
 from jobsearch.sources.softgarden import Softgarden
@@ -160,6 +162,8 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
             "dvinci": DVinci(),
             "teamtailor": Teamtailor(),
             "workable": Workable(),
+            "lever": Lever(),
+            "ashby": Ashby(),
         }[company.ats_type]
         fetcher: Fetcher = client
         if company.ats_type in {"generic", "successfactors", "softgarden"}:

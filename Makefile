@@ -10,11 +10,11 @@ preview:
 	fi
 	docker compose -f compose.yaml -f compose.dev.yaml up --no-deps proxy
 crawl:
-	docker compose run --build --rm --no-deps -v ./data:/app/data app jobsearch crawl
+	docker compose run --build --rm --no-deps -v ./data:/app/data app jobdata crawl
 key:
-	docker compose run --rm --no-deps app jobsearch create-key
+	docker compose run --rm --no-deps app jobdata create-key
 stats:
-	docker compose run --build --rm --no-deps app jobsearch stats
+	docker compose run --build --rm --no-deps app jobdata stats
 test:
 	uv run pytest
 check:
@@ -26,7 +26,7 @@ check:
 check-proxy:
 	docker compose exec proxy nginx -t
 evaluate:
-	docker compose run --rm --no-deps app jobsearch evaluate
+	docker compose run --rm --no-deps app jobdata evaluate
 migration:
 	uv run alembic revision --autogenerate -m "$(MESSAGE)"
 migrate:
@@ -43,6 +43,6 @@ frontend-build:
 frontend-dev:
 	npm --prefix frontend run dev
 enrich:
-	docker compose run --build --rm --no-deps app jobsearch enrich
+	docker compose run --build --rm --no-deps app jobdata enrich
 check-db:
 	uv run alembic check

@@ -31,6 +31,8 @@ current robots policy again; a historical successful probe does not authorize ac
 | d.vinci | `https://{slug}.dvinci-easy.com` or `.dvinci-hr.com` + `/jobPublication/list.json` | Public JSON of published jobs; robots allowed it. The feed also contains each job's responsible recruiter (name, e-mail, phone); the adapter reads only listed job fields and never that object. |
 | Teamtailor | `https://{slug}.teamtailor.com/jobs.rss?per_page=500` | Public RSS with locations, department and remote status; robots disallowed only app/messaging paths in the 28 October 2026 probe. Without `per_page` the feed stops at 100 items, so a full 500-item page is treated as partial. Regional `{slug}.na/.au.teamtailor.com` tenants are not discovered. |
 | Workable | `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Public widget JSON of published jobs with descriptions and country codes; `apply.workable.com` robots allowed all paths in the 28 October 2026 probe. Hidden locations are skipped. |
+| Lever | `https://api.lever.co/v0/postings/{slug}?mode=json`; EU tenants `api.eu.lever.co` | Public JSON of every published posting with description sections, locations and country; `api.lever.co` robots allowed all paths with a one-second crawl delay in the 31 October 2026 probe. The feed carries no employer name, so the board keeps its slug. Live check: 120 postings for `sonarsource`, equal to the feed. |
+| Ashby | Board page `https://jobs.ashbyhq.com/{slug}` (`window.__appData`), then `/{slug}/{id}` | The board page embeds the job list (title, location names, workplace type); each job page carries JSON-LD JobPosting. `jobs.ashbyhq.com` robots disallows `/api/`, `/b/` and `/meeting/`; the API host answered 401, so it is not used. All tenants share one host. Postings whose listed places all name a non-DACH country are not fetched, and at most 200 job pages are read per board. Live check (31 October 2026): 38 of 41 voize postings, the other three listed abroad. |
 | BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
 | rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
 
@@ -89,20 +91,24 @@ per Common Crawl release (about 15 MB), as with GeoNames:
 
 ```sh
 curl -sSfO https://data.commoncrawl.org/cc-index/collections/CC-MAIN-2026-43/indexes/cluster.idx
-uv run jobsearch cc-ranges cluster.idx --crawl CC-MAIN-2026-43 | sh > cdx.txt
-uv run jobsearch discover cdx.txt --source commoncrawl:CC-MAIN-2026-43
+uv run jobdata cc-ranges cluster.idx --crawl CC-MAIN-2026-43 | sh > cdx.txt
+uv run jobdata discover cdx.txt --source commoncrawl:CC-MAIN-2026-43
 ```
 
 `cc-ranges` prints `curl` commands for only the index blocks covering
-`*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor and Workable. `discover` registers each
+`*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor, Workable, Lever and Ashby. `discover` registers each
 distinct board (Personio prefers the `.de` host) with that `discovery_source`; existing
 registry rows, including disabled ones, are never changed. CC-MAIN-2026-43 yielded 2,272
 Personio, 3,839 Greenhouse, 71 softgarden-feed and 274 softgarden.io boards. Teamtailor and
 Workable were added later (CC-MAIN-2026-43: 675 and 3,819 tenants). Workday
 (robots 401) and `*.successfactors.eu` (robots `Disallow: /`) tenants are not usable;
 neither are SmartRecruiters (`api.smartrecruiters.com` disallows all but LinkedInBot),
-Ashby (robots 401) or JOIN (job sitemap behind a Cloudflare challenge), as probed on
-28 October 2026. Lever is usable but CC-MAIN-2026-43 lists only 267 boards.
+the Ashby API (robots 401; its public board pages are read instead) or JOIN (job sitemap
+behind a Cloudflare challenge), as probed on 28 October 2026. CC-MAIN-2026-43 lists 267
+Lever and 1,080 Ashby boards. Probed on 31 October 2026 and not adopted: BambooHR (4 DACH
+postings among 368 on 50 sampled boards), Rippling (no description on public pages),
+SmartRecruiters job pages (microdata without description), Factorial, Pinpoint and Kenjo
+(robots `Disallow: /`), crt.sh certificate search (robots `Disallow: /`).
 Discovered boards adopt the employer name their feed reports after a crawl. Older releases add boards the newest one missed.
 
 Discovered boards are crawled like seeded ones, with the same robots and rate rules.
@@ -121,16 +127,19 @@ per release (2024-12: 14 files, 4.9 GB) and the application only reads them:
 
 ```sh
 curl -sSf --create-dirs -o 'data/wdc/2024-12/part_#1.gz' 'https://data.dws.informatik.uni-mannheim.de/structureddata/2024-12/quads/classspecific/JobPosting/part_[0-13].gz'
-uv run jobsearch discover data/wdc/2024-12/part_*.gz --source wdc:2024-12
+uv run jobdata discover data/wdc/2024-12/part_*.gz --source wdc:2024-12
 ```
 
-Every `.de`/`.at`/`.ch` host with at least `--min-postings` (default 1) JobPosting pages
+Every `.de`/`.at`/`.ch` host, and every other host for its pages whose own `addressCountry`
+names Germany, Austria or Switzerland (`jobs.ikea.com`, `karriere.marbach.com`; one of the 14
+2024-12 files alone added 387 such hosts to 596 DACH-domain ones), with at least
+`--min-postings` (default 1) JobPosting pages
 and at most `--max-employers` (5) distinct `hiringOrganization` names becomes a generic
 board at its bare origin (2024-12: 9,725 hosts). The employer limit keeps job boards,
 newspapers and staffing portals out: they name many employers and are not original
 postings. Hosts already registered
-and hosts of supported ATS vendors are skipped. Employers on `.com` and other domains
-are not found this way.
+and hosts of supported ATS vendors are skipped. Releases imported before 31 October 2026
+only covered DACH domains; rerun `discover` on them to add the others.
 
 A generic board registered at a bare origin starts from the `Sitemap:` records in
 the site's robots.txt, else `/sitemap.xml`, then its home page, so a JavaScript job
@@ -151,9 +160,23 @@ DACH part (CC-MAIN-2026-43: 13.6 GB) and `discover` registers every career subdo
 career paths on main sites (`pulvermueller.de/karriere/stellenangebote`) when a host has
 at least two indexed URLs under `/karriere`, `/jobs`, `/stellenangebote`, `/stellen` or
 `/career(s)`; the board starts at the deepest list path seen. Stream it instead of
-storing it: `cc-ranges … --career-sites | sh | jobsearch discover - --source …`. The
+storing it: `cc-ranges … --career-sites | sh | jobdata discover - --source …`. The
 URL index has no page content, so such a host is only a candidate; a site without
 structured job data yields nothing.
+
+Many employers run their career subdomain on an ATS under a CNAME
+(`jobs.schrunz.de → secure.recruitee.com`). In a 600-host sample of CC-MAIN-2026-43 career
+subdomains, 364 had a CNAME: 23 Recruitee, 23 softgarden, 14 SuccessFactors (`jobs2web.com`),
+6 d.vinci and 3 Teamtailor, plus 85 BITE and 34 rexx hosts that the generic adapter already
+reads (SuccessFactors `jobs2web.com` hosts served JavaScript shells for Vonovia and stay
+generic). After each discovery import, and on `jobdata retype`, every generic board whose
+host resolves to Recruitee, softgarden, d.vinci or Teamtailor switches to that
+vendor's feed on the employer's own host (`/api/offers/`, `/jobs.feed.json`, …; all four
+answered there on 31 October 2026). A partial generic crawl becomes a complete feed, so closed
+jobs drop out. Only type and URL change; `enabled` stays. Feed IDs differ from the generic
+URL keys, so the first feed crawl closes the board's earlier jobs and stores each posting as
+a new job once. DNS lookups are not HTTP requests; the feed
+request itself goes through the usual robots and rate rules.
 
 JOIN company pages (`join.com/companies/{slug}`) are discovered from the same index:
 their embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON-LD.
@@ -165,7 +188,7 @@ stored, whichever discovery found it.
 
 Visitors can propose further employers at `/vorschlagen`. The form stores only the
 validated https URL, an optional note (≤300 characters) and the time, at most five
-submissions per minute and pseudonymized IP; `jobsearch suggestions` lists open entries
+submissions per minute and pseudonymized IP; `jobdata suggestions` lists open entries
 for an operator to vet against these rules.
 
 ## Shared HTTP behavior
@@ -196,7 +219,7 @@ for an operator to vet against these rules.
 
 ## Offline geographic data
 
-`jobsearch import-places` imports operator-obtained GeoNames `DE`, `AT` or `CH`
+`jobdata import-places` imports operator-obtained GeoNames `DE`, `AT` or `CH`
 `.zip`/`.txt` files into PostgreSQL; workplaces in all three countries are accepted.
 The dataset is [CC BY 4.0 with attribution](https://download.geonames.org/export/zip/).
 Each import replaces the country's lookup rows. German company postcodes and Swiss
@@ -213,11 +236,7 @@ more specific input. Unsupported localities can still reduce ingestion coverage.
 
 | Source | Documented public interface | Verification caveat |
 | --- | --- | --- |
-| Lever | `https://api.lever.co/v0/postings/{slug}?mode=json`; EU host `api.eu.lever.co` | A bounded global request returned JSON; both robots policies specified a one-second delay. [Vendor documentation](https://github.com/lever/postings-api). |
-| Ashby | `https://api.ashbyhq.com/posting-api/job-board/{slug}` | Robots probe returned 401, so no posting request followed. [Vendor documentation](https://developers.ashbyhq.com/docs/public-job-posting-api). |
-| Recruitee | `https://{slug}.recruitee.com/api/offers/` | Sample boards redirected; no usable feed was live-verified. The [authentication documentation](https://docs.recruitee.com/reference/authentication-1) requires tokens from 10 February 2027 and distinguishes XML feeds. |
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings`, then `/{postingId}` | API-host robots disallowed crawling. A documented endpoint alone does not satisfy this project's access policy. [Vendor documentation](https://developers.smartrecruiters.com/docs/endpoints). |
-| Workable | Public account endpoint redirects toward `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | The tested account returned 404; a populated feed remains unverified. [Vendor documentation](https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page). |
 
 Scheduled source polling and nationwide completeness
 remain future work.

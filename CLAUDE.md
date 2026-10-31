@@ -1,6 +1,6 @@
 ## Purpose
 
-isru_isak is the job database behind jobklick.it. jobklick.it and its users are the
+jobdata is the job database behind jobklick.it. jobklick.it and its users are the
 only consumers that count. Before adding a feature, name who needs it now; if the
 answer is "a draft standard" or "might be useful", don't build it — ask first.
 

@@ -27,7 +27,7 @@ Configure an operator-issued key in the client's **secret HTTP header settings**
 
 This is an endpoint/header fragment; each MCP client has its own configuration
 format. The operator uses `make key` to provision a key, and
-`jobsearch revoke-key UUID` to revoke it. Keys are hashed server-side and never
+`jobdata revoke-key UUID` to revoke it. Keys are hashed server-side and never
 belong in a URL or client-side website configuration. Each HTTP request, including
 initialization/discovery, consumes the same IP/key budgets as automated REST use.
 Honor HTTP 429 and `Retry-After`; back off after a busy tool error or HTTP 503.

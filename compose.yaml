@@ -21,7 +21,7 @@ services:
     environment: &app_env
       DATABASE_URL: postgresql://jobsearch:${POSTGRES_PASSWORD:-local-development-only}@db:5432/jobsearch
       HF_HOME: /models
-    command: ["sh", "-c", "jobsearch migrate && jobsearch seed && jobsearch prepare-model"]
+    command: ["sh", "-c", "jobdata migrate && jobdata seed && jobdata prepare-model"]
     depends_on:
       db: {condition: service_healthy}
     volumes: ["models:/models"]

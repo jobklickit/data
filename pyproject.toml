@@ -29,7 +29,7 @@ dev = [
 ]
 
 [project.scripts]
-jobsearch = "jobsearch.cli:main"
+jobdata = "jobsearch.cli:main"
 
 [build-system]
 requires = ["hatchling"]

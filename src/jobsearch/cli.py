@@ -154,7 +154,7 @@ def discover(paths: list[Path], source: str, min_postings: int = 1, max_employer
     def raw_lines():
         for path in paths:
             if str(path) == "-":
-                # Stream `cc-ranges … | sh | jobsearch discover -` without storing ~14 GB.
+                # Stream `cc-ranges … | sh | jobdata discover -` without storing ~14 GB.
                 yield from sys.stdin
                 continue
             opener = gzip.open if path.suffix == ".gz" else open
@@ -200,6 +200,38 @@ def discover(paths: list[Path], source: str, min_postings: int = 1, max_employer
     return {"found": len(found), "added": added}
 
 
+def retype() -> dict:
+    """Switch generic boards whose host CNAMEs to a supported ATS to that vendor's feed.
+
+    Only this direction, and only the type and URL: `enabled` and crawl history stay.
+    The first vendor crawl closes the old URL-keyed jobs and stores each posting anew.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import urlsplit
+
+    from jobsearch.sources.commoncrawl import vendor_feed
+
+    with session() as db:
+        rows = db.execute(
+            select(Company.id, Company.board_url).where(Company.ats_type == "generic")
+        ).all()
+        hosts = {urlsplit(url).hostname for _, url in rows}
+        # ponytail: one DNS lookup per host on 32 threads; dead hosts wait for resolver timeouts.
+        with ThreadPoolExecutor(32) as pool:
+            feeds = dict(zip(hosts, pool.map(vendor_feed, hosts), strict=True))
+        taken = set(db.scalars(select(Company.board_url)))
+        changed = 0
+        for company_id, url in rows:
+            feed = feeds[urlsplit(url).hostname]
+            if feed is None or feed[1] in taken:
+                continue
+            taken.add(feed[1])
+            board = db.get(Company, company_id)
+            board.ats_type, board.board_url = feed
+            changed += 1
+    return {"generic": len(rows), "retyped": changed}
+
+
 def discover_pending(root: Path = Path("data")) -> None:
     """Register boards from discovery files not imported yet (see docs/sources.md).
 
@@ -218,6 +250,7 @@ def discover_pending(root: Path = Path("data")) -> None:
             continue
         logger.info("Discovering boards from %s", path)
         logger.info("%s: %s", source, discover(files, source))
+        logger.info("CNAME vendor feeds: %s", retype())
         try:
             marker.touch()
         except OSError:
@@ -247,6 +280,7 @@ def main():
     p.add_argument("--source", default="commoncrawl", help="Recorded discovery_source")
     p.add_argument("--min-postings", type=int, default=1, help="WDC: postings per host")
     p.add_argument("--max-employers", type=int, default=5, help="WDC: distinct employers")
+    sub.add_parser("retype", help="Read generic boards hosted on a supported ATS via its feed")
     sub.add_parser("suggestions", help="List open employer suggestions from the website")
     p = sub.add_parser("create-key")
     p.add_argument("--label", default="local-development")
@@ -288,6 +322,8 @@ def main():
                 )
     elif args.command == "discover":
         print(json.dumps(discover(args.files, args.source, args.min_postings, args.max_employers)))
+    elif args.command == "retype":
+        print(json.dumps(retype()))
     elif args.command == "import-cities":
         print(json.dumps({"names": import_cities(args.file)}))
     elif args.command == "import-places":

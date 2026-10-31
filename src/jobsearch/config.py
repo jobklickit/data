@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(384, ge=1, le=2000)
     embedding_batch_size: int = Field(16, ge=1, le=128)
     embedding_threads: int = Field(2, ge=1, le=16)
-    # "mps" (Apple GPU) or "cuda" speed up `jobsearch embed` when supported.
+    # "mps" (Apple GPU) or "cuda" speed up `jobdata embed` when supported.
     embedding_device: Literal["cpu", "mps", "cuda"] = "cpu"
     embedding_query_prefix: str = "query: "
     embedding_passage_prefix: str = "passage: "

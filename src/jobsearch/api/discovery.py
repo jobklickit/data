@@ -99,13 +99,13 @@ def auth_markdown() -> str:
 
 Automated REST and MCP clients need an operator-issued API key. There is no anonymous
 key-registration endpoint, OAuth flow, browser account or payment requirement.
-The operator creates a key with `make key` (or `uv run jobsearch create-key`) and
+The operator creates a key with `make key` (or `uv run jobdata create-key`) and
 shares it securely with the intended client. This document does not issue keys.
 
 Send `X-API-Key: YOUR_KEY` over HTTPS to `/api/v1/*` and `/mcp`. Configure the key in
 your client's secret settings; do not put it in URLs, prompts, bookmarks or source code.
 Key hashes are stored server-side, with per-key limits and revocation via
-`jobsearch revoke-key UUID`. A missing or invalid key is rejected.
+`jobdata revoke-key UUID`. A missing or invalid key is rejected.
 
 Public discovery files, the website, `/health`, `/openapi.json` and the browser JSON
 interfaces do not require keys. They retain IP quotas and are not a substitute for

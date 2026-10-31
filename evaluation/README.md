@@ -14,7 +14,7 @@ that an apprenticeship about the wrong subject is a useful result. Unjudged runs
 
 1. Finish a crawl and embedding run. Keep that corpus unchanged while judging it.
 2. Run `make evaluate` and retain the JSON report. Copy `corpus_fingerprint` into
-   `evaluation/queries.yaml` (or a separate copy passed with `jobsearch evaluate --file ...`).
+   `evaluation/queries.yaml` (or a separate copy passed with `jobdata evaluate --file ...`).
 3. For each query, judge the union of the first ten results from **all three** methods.
    Add `judgments` mapping canonical job UUIDs to integer grades: 0 = irrelevant,
    1 = partly useful, 2 = relevant, 3 = excellent. Review the original postings; use
