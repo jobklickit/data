@@ -1,29 +1,48 @@
-import test from 'node:test';
-import assert from 'node:assert/strict';
-import { getJSON, getSearch, RequestError } from '../src/lib/api.ts';
-import { cloneFilters, defaultFilters } from '../src/lib/filters.ts';
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getJSON, getSearch, RequestError } from "../src/lib/api.ts";
+import { cloneFilters, defaultFilters } from "../src/lib/filters.ts";
 
-test('browser requests use same-origin public endpoints without an API key', async () => {
+test("browser requests use same-origin public endpoints without an API key", async () => {
   const original = globalThis.fetch;
   let request;
-  globalThis.fetch = async (url, options) => { request = { url, options }; return new Response('{}', { headers: { 'Content-Type': 'application/json' } }); };
+  globalThis.fetch = async (url, options) => {
+    request = { url, options };
+    return new Response("{}", { headers: { "Content-Type": "application/json" } });
+  };
   try {
     const filters = cloneFilters(defaultFilters);
-    filters.regions = ['DE-BW']; filters.include_remote_anywhere = true;
-    await getSearch(filters, 'selected-id');
-    assert.ok(request.url.startsWith('/web/search?'));
-    assert.equal(new URL(request.url, 'https://example.org').searchParams.get('regions'), 'DE-BW');
-    assert.equal(request.options.headers['X-API-Key'], undefined);
-    assert.equal(request.options.headers.Accept, 'application/json');
-  } finally { globalThis.fetch = original; }
+    filters.regions = ["DE-BW"];
+    filters.include_remote_anywhere = true;
+    await getSearch(filters, "selected-id");
+    assert.ok(request.url.startsWith("/web/search?"));
+    assert.equal(new URL(request.url, "https://example.org").searchParams.get("regions"), "DE-BW");
+    assert.equal(request.options.headers["X-API-Key"], undefined);
+    assert.equal(request.options.headers.Accept, "application/json");
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
-test('German validation messages and source cooldown are retained', async () => {
+test("German validation messages and source cooldown are retained", async () => {
   const original = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ detail: ['Umkreis: Bitte einen Wert ab 1 eingeben.'] }), { status: 422 });
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ detail: ["Umkreis: Bitte einen Wert ab 1 eingeben."] }), {
+      status: 422,
+    });
   try {
-    await assert.rejects(getJSON('/web/search'), error => error instanceof RequestError && error.status === 422 && error.message.includes('Umkreis'));
-    globalThis.fetch = async () => new Response('{}', { status: 429, headers: { 'Retry-After': '12' } });
-    await assert.rejects(getJSON('/web/search'), error => error instanceof RequestError && error.retryAfter === '12');
-  } finally { globalThis.fetch = original; }
+    await assert.rejects(
+      getJSON("/web/search"),
+      (error) =>
+        error instanceof RequestError && error.status === 422 && error.message.includes("Umkreis"),
+    );
+    globalThis.fetch = async () =>
+      new Response("{}", { status: 429, headers: { "Retry-After": "12" } });
+    await assert.rejects(
+      getJSON("/web/search"),
+      (error) => error instanceof RequestError && error.retryAfter === "12",
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
 });
