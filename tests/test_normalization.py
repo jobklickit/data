@@ -125,3 +125,26 @@ def test_location_text_keeps_offices_outside_supported_countries():
     assert normalize(raw, "personio", resolved).fields["location_text"] == (
         "Bremen; Dänemark Remote; Rom, Italien"
     )
+
+
+def test_snippet_starts_at_the_tasks_and_keeps_line_breaks():
+    from jobsearch.ingestion.normalize import SNIPPET, snippet
+
+    ad = (
+        "Wer wir sind\nWir sind Marktführer seit 30 Jahren.\n"
+        "Ihre Aufgaben\nLogdaten auswerten\nKI-Ansätze bewerten\nIhr Profil\nStudium"
+    )
+    assert snippet(ad) == "Logdaten auswerten\nKI-Ansätze bewerten\nIhr Profil\nStudium"
+    # The heading can share its line with the first task.
+    shared = "Über uns\nTolles Team\nDeine Aufgaben: Recherche und Bewertung"
+    assert snippet(shared) == "Recherche und Bewertung"
+    assert snippet("Was dich erwartet\nCode schreiben").startswith("Code schreiben")
+    # Without a tasks heading: from the start, as before.
+    assert snippet("Wir suchen dich\nfür unser Team") == "Wir suchen dich\nfür unser Team"
+    # A mention inside a sentence is no heading.
+    sentence = "Wir übernehmen Aufgaben im Team\nMehr"
+    assert snippet(sentence) == sentence
+    long = snippet("Ihre Aufgaben\n" + "Software entwickeln und testen. " * 30)
+    assert len(long) <= SNIPPET + 2 and long.endswith(" …") and "  " not in long
+    cut = snippet("Ihre Aufgaben\n" + "x" * 270 + "\nIhr Profil\nStudium")
+    assert cut == "x" * 270 + " …"  # the cut-off next heading isn't left dangling

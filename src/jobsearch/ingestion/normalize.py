@@ -80,6 +80,40 @@ def clean_title(value: str) -> str:
     return text.strip(" -–—|:•·*>~_").strip()
 
 
+# Where the job itself starts: ads usually open with the company ("Wer wir sind ..."), the
+# tasks say more about the job. Matched at the start of a line; the heading may share it.
+TASKS = re.compile(
+    r"^(?:ihre|deine|eure|die)?\s*"
+    r"(?:aufgaben|tätigkeiten|tätigkeitsbereich|verantwortlichkeiten)\b"
+    r"|^das\s+(?:erwartet|erwarten)\s+(?:dich|sie|euch)\b"
+    r"|^was\s+(?:dich|sie|euch)\s+(?:erwartet|erwarten)\b"
+    r"|^(?:dein|ihr|euer)\s+(?:job|aufgabengebiet|einsatzgebiet|verantwortungsbereich)\b"
+    r"|^(?:what you(?:'ll| will) do|your (?:tasks|role|responsibilities))\b"
+    r"|^(?:responsibilities|the role)\b",
+    re.I,
+)
+SNIPPET = 280
+
+
+def snippet(description: str) -> str:
+    """The first SNIPPET characters from the tasks section if there is one, else from the start.
+    Keeps line breaks (list items, paragraphs) and cuts at a word with an ellipsis."""
+    lines = [line.strip() for line in description.splitlines() if line.strip()]
+    start = next((i for i, line in enumerate(lines) if TASKS.match(line)), None)
+    if start is not None:
+        heading = TASKS.match(lines[start])
+        rest = lines[start][heading.end() :].lstrip(" :–-")
+        lines = ([rest] if rest else []) + lines[start + 1 :]
+    text = "\n".join(lines)
+    if len(text) <= SNIPPET:
+        return text
+    head = text[:SNIPPET]
+    cut = head.rsplit(None, 1)[0] if any(c.isspace() for c in head) else head
+    if "\n" in cut and len(cut.rsplit("\n", 1)[1]) < 20:  # no lone "Ihr …" from the next heading
+        cut = cut.rsplit("\n", 1)[0]
+    return cut.rstrip(" ,;:–-") + " …"
+
+
 def normalize(job: SourceJob, source: str, locations: list[Location]) -> NormalizedJob:
     title = clean_title(clean_text(job.title, remove_contact_sections=False))
     company = clean_text(job.company_name, remove_contact_sections=False)
@@ -137,7 +171,7 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
         company_name=company,
         title=title,
         description_text=description,
-        snippet=" ".join(description.split())[:280],
+        snippet=snippet(description),
         canonical_url=canonical,
         apply_url=safe_url(job.apply_url) if job.apply_url else None,
         location_text=location_text,
