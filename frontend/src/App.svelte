@@ -66,7 +66,7 @@
             ? "Arbeitgeber vorschlagen"
             : path.startsWith("/jobs/")
               ? jobDetail?.job.title || "Stellenvorschau"
-              : infoPage?.title || "Offene Jobsuche",
+              : infoPage?.title || "jobklick.it DB",
   );
   const mainClass = $derived(
     path === "/"
@@ -319,12 +319,12 @@
 </script>
 
 <svelte:head
-  ><title>{title === "Offene Jobsuche" ? title : `${title} · Offene Jobsuche`}</title></svelte:head
+  ><title>{title === "jobklick.it DB" ? title : `${title} · jobklick.it DB`}</title></svelte:head
 >
 <a class="skip" href="#inhalt">Zum Inhalt</a>
 <div class={`app-shell${expanded && path === "/" ? " filters-expanded" : ""}`}>
   <header class="site-header">
-    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Offene Jobsuche</a>
+    <a class="brand" href="/">jobklick.it <span class="brand-db">DB</span></a>
     <nav class="site-nav" aria-label="Hauptnavigation">
       <a href="/" aria-current={path === "/" ? "page" : undefined}>Suche</a><a
         href="/merkliste"
@@ -362,7 +362,7 @@
       </div>{/if}
     {#if config}
       {#if path === "/"}
-        <h1 class="sr-only">Offene Jobsuche</h1>
+        <h1 class="sr-only">jobklick.it DB</h1>
         <div class="workspace">
           <Filters
             bind:filters={draft}
