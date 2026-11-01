@@ -2,6 +2,7 @@
   import type { JobView } from "../lib/types";
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
+  import { jobklickOrigin } from "../lib/jobklick";
   let { job, standalone = false }: { job: JobView; standalone?: boolean } = $props();
   function date(value: string) {
     const parsed = new Date(value);
@@ -70,6 +71,11 @@
     ><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a
         class="btn"
         href={job.similar_url}>Ähnliche Stellen</a
+      >{/if}
+    {#if jobklickOrigin}<a
+        class="btn"
+        href={`${jobklickOrigin}/jobs/new?url=${encodeURIComponent(job.canonical_url)}`}
+        >In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
       >{/if}
   </div>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}

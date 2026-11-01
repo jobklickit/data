@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Config, SearchView } from "../lib/types";
-  import { searchURL } from "../lib/filters";
+  import { searchURL, serializeFilters } from "../lib/filters";
+  import { jobklickOrigin } from "../lib/jobklick";
   import JobPreview from "./JobPreview.svelte";
   import MapPanel from "./MapPanel.svelte";
   import BookmarkButton from "./BookmarkButton.svelte";
@@ -19,6 +20,11 @@
     tableViewport?: HTMLElement;
   } = $props();
   let region = $state<HTMLElement>();
+  const jobklickSearch = $derived.by(() => {
+    const params = serializeFilters(view.filters);
+    params.delete("page");
+    return `${jobklickOrigin}/jobs/new?suche=${encodeURIComponent(params.toString())}`;
+  });
   let sortValue = $state("relevance");
   $effect(() => {
     sortValue = view.filters.sort;
@@ -104,6 +110,9 @@
             >{/each}</select
         ></label
       >
+      {#if jobklickOrigin}<a class="btn btn-primary" href={jobklickSearch}
+          >In jobklick.it auswählen</a
+        >{/if}
     </div>
     {#if view.active_filters.length}<ul class="active-filters" aria-label="Aktive Regeln">
         {#each view.active_filters as active}<li>
