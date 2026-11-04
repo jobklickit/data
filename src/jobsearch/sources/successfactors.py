@@ -79,7 +79,7 @@ class SuccessFactors:
     @staticmethod
     def parse(content: bytes, url: str, company: str) -> PostingDocument:
         soup = BeautifulSoup(content, "html.parser")
-        changed_dates = False
+        changed = False
         # Public RMK pages use Java-style UTC timestamps instead of ISO dates.
         for node in soup.select('[itemprop="datePosted"], [itemprop="validThrough"]'):
             value = str(node.get("content") or node.get_text(" ", strip=True))
@@ -90,8 +90,17 @@ class SuccessFactors:
             except ValueError:
                 continue
             node["content"] = parsed.isoformat()
-            changed_dates = True
-        document = parse_document(str(soup).encode() if changed_dates else content, url, company)
+            changed = True
+        # Some RMK sites (Vonovia, 2026-11) render JobPosting microdata without a title
+        # property; the page's own og:title names the posting.
+        posting = soup.select_one('[itemtype$="schema.org/JobPosting"]')
+        og_title = soup.select_one('meta[property="og:title"][content]')
+        if posting and og_title and not posting.select_one('[itemprop="title"]'):
+            posting.append(
+                soup.new_tag("meta", attrs={"itemprop": "title", "content": og_title["content"]})
+            )
+            changed = True
+        document = parse_document(str(soup).encode() if changed else content, url, company)
         locations = _ssr_locations(soup)
         if document.jobs:
             if len(document.jobs) == 1 and locations:

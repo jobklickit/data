@@ -189,6 +189,7 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
     events = []
     db = Mock(spec=Session)
     db.execute.return_value = []
+    db.scalars.return_value = []  # stored validators, read once before the client
 
     @contextmanager
     def database():
@@ -208,7 +209,7 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
     monkeypatch.setattr(module, "PoliteClient", unavailable_client)
     with pytest.raises(Unavailable):
         asyncio.run(module.crawl_all())
-    assert events == ["expiry", "committed", "HTTP client"]
+    assert events == ["expiry", "committed", "committed", "HTTP client"]
 
 
 def test_discovered_site_naming_many_employers_is_disabled_as_aggregator(monkeypatch):

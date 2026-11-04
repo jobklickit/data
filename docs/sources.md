@@ -177,11 +177,14 @@ Many employers run their career subdomain on an ATS under a CNAME
 (`jobs.schrunz.de → secure.recruitee.com`). In a 600-host sample of CC-MAIN-2026-43 career
 subdomains, 364 had a CNAME: 23 Recruitee, 23 softgarden, 14 SuccessFactors (`jobs2web.com`),
 6 d.vinci and 3 Teamtailor, plus 85 BITE and 34 rexx hosts that the generic adapter already
-reads (SuccessFactors `jobs2web.com` hosts served JavaScript shells for Vonovia and stay
-generic). After each discovery import, and on `jobdata retype`, every generic board whose
+reads. After each discovery import, and on `jobdata retype`, every generic board whose
 host resolves to Recruitee, softgarden, d.vinci or Teamtailor switches to that
 vendor's feed on the employer's own host (`/api/offers/`, `/jobs.feed.json`, …; all four
-answered there on 31 October 2026). A partial generic crawl becomes a complete feed, so closed
+answered there on 31 October 2026). Hosts on SuccessFactors Recruiting Marketing
+(`*.jobs2web.com`) switch to the `successfactors` adapter at `/sitemap.xml`: on 4 November
+2026 `jobs.vonovia.de` listed 540 job pages there, robots allowed them, and each page
+carried JobPosting microdata whose title is only in `og:title`, which the adapter takes.
+The 100-page budget keeps such boards partial. A partial generic crawl becomes a complete feed, so closed
 jobs drop out. Only type and URL change; `enabled` stays. Feed IDs differ from the generic
 URL keys, so the first feed crawl closes the board's earlier jobs and stores each posting as
 a new job once. DNS lookups are not HTTP requests; the feed

@@ -231,6 +231,8 @@ CNAME_FEEDS = {
     ".dvinci-hr.com": ("dvinci", "/jobPublication/list.json"),
     ".dvinci-easy.com": ("dvinci", "/jobPublication/list.json"),
     ".teamtailor.com": ("teamtailor", "/jobs.rss?per_page=500"),
+    # SuccessFactors Recruiting Marketing (RMK) career sites; sitemap of microdata pages.
+    ".jobs2web.com": ("successfactors", "/sitemap.xml"),
 }
 
 

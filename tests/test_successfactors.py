@@ -318,3 +318,18 @@ def test_invalid_jsonld_cannot_be_replaced_with_unverified_html_metadata():
     result = run(Fetcher({JOB: content}), url=JOB)
     assert not result.complete
     assert result.jobs == []
+
+
+def test_microdata_without_title_takes_the_pages_og_title():
+    # Reduced from jobs.vonovia.de (2026-11): JobPosting microdata, title only in og:title.
+    content = b"""<html><head><meta property="og:title" content="Baumpfleger (m/w/d) - Berlin">
+    </head><body><div itemscope itemtype="http://schema.org/JobPosting">
+    <span itemprop="jobLocation" itemscope itemtype="http://schema.org/Place">
+    <span itemprop="address" itemscope itemtype="http://schema.org/PostalAddress">
+    <meta itemprop="addressLocality" content="Berlin"><meta itemprop="addressCountry" content="DE">
+    </span></span><meta itemprop="datePosted" content="Wed Oct 07 00:00:00 UTC 2026">
+    <span itemprop="description">Du pflegst Baeume in Berlin und sorgst fuer Gruenanlagen.</span>
+    </div></body></html>"""
+    document = SuccessFactors.parse(content, JOB, "Vonovia")
+    assert [job.title for job in document.jobs] == ["Baumpfleger (m/w/d) - Berlin"]
+    assert document.jobs[0].locations[0].city == "Berlin"
