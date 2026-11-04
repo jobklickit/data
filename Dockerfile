@@ -1,10 +1,10 @@
 FROM ghcr.io/astral-sh/uv:0.12.23 AS uv
-FROM node:24-slim AS frontend
+FROM oven/bun:1.4.2 AS frontend
 WORKDIR /build/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY frontend/ ./
-RUN npm run check && npm run build
+RUN bun run --bun build  # type-check runs locally (make check)
 
 FROM python:3.12-slim AS development
 COPY --from=uv /uv /usr/local/bin/uv

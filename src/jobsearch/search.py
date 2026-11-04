@@ -18,6 +18,8 @@ Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "traine
 RemoteMode = Literal["remote", "hybrid", "onsite"]
 EmploymentType = Literal["full_time", "part_time"]
 Radius = Annotated[int, Field(ge=1, le=500)]
+# Lower end of the website slider; below it a meaning search returns nearly every job.
+MIN_SIMILARITY = 0.75
 LocationText = Annotated[str, Field(max_length=100)]
 REGION_LABELS = {
     "DE-BW": "Baden-Württemberg",
@@ -77,7 +79,7 @@ class SearchFilters(BaseModel):
     companies: list[LocationText] = Field(default_factory=list, max_length=20)
     excluded_companies: list[LocationText] = Field(default_factory=list, max_length=20)
     # Cosine similarity a meaning-only match must reach; keyword matches always count.
-    min_similarity: float = Field(0.82, ge=0, le=1)
+    min_similarity: float = Field(0.82, ge=MIN_SIMILARITY, le=1)
     offer_type: Offer | None = None
     offer_types: list[Offer] = Field(default_factory=list, max_length=6)
     entry_level: bool = False
@@ -93,6 +95,15 @@ class SearchFilters(BaseModel):
     page: int = Field(1, ge=1, le=1000)
     attributes: list[str] = Field(default_factory=list, max_length=20)
     attributes_absent: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("min_similarity", mode="before")
+    @classmethod
+    def similarity_floor(cls, value):
+        # Older clients and bookmarks send 0–1; raise low values instead of rejecting them.
+        try:
+            return max(MIN_SIMILARITY, float(value))
+        except (TypeError, ValueError):
+            return value
 
     @field_validator("offer_types", "employment_types", mode="before")
     @classmethod
@@ -531,14 +542,14 @@ def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
 PAGE_SIZE = 100
 
 
-def search(db: Session, encoder: Encoder, filters: SearchFilters, mode="hybrid") -> dict:
+def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> dict:
     config = settings()
     where = conditions(db, filters)
     query = filters.q.strip()
     vectors, texts = [], []
     similarity: dict = {}
     if query:
-        if mode != "keyword":
+        if mode != "keyword" and encoder is not None:  # None: semantic search is off
             vector = encoder.query(query)
             # ponytail: every matching job is ranked (no candidate cap), so this is an exact
             # sort over all filtered embeddings; fine for thousands of jobs, add an HNSW

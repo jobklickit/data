@@ -35,7 +35,7 @@ def test_static_cache_headers_survive_conditional_requests_and_errors_do_not_cac
     assert web.client.get("/static/missing.css").headers["Cache-Control"] == "no-store"
 
 
-@pytest.mark.parametrize("path", ["/", "/web/stats", "/web/config", "/health"])
+@pytest.mark.parametrize("path", ["/", "/web/config", "/health"])
 def test_proxy_facing_dynamic_responses_remain_uncacheable(web, path):
     response = web.client.get(path)
     assert response.status_code == 200
@@ -185,6 +185,7 @@ def web(monkeypatch):
         yield db
 
     encoder = MagicMock()
+    monkeypatch.setattr(app_module.settings(), "semantic_search", True)
     monkeypatch.setattr(app_module, "Encoder", lambda: encoder)
     monkeypatch.setattr(app_module, "session", local_session)
     monkeypatch.setattr(auth, "session", local_session)
@@ -192,8 +193,8 @@ def web(monkeypatch):
     monkeypatch.setattr(app_module, "check_ip_budget", lambda request: None)
     statistics = MagicMock(return_value=statistics_payload())
     summary = MagicMock(return_value=statistics_payload()["summary"])
-    monkeypatch.setattr(app_module, "database_stats", statistics)
-    monkeypatch.setattr(app_module, "index_summary", summary)
+    monkeypatch.setattr(app_module, "stats_snapshot", statistics)
+    monkeypatch.setattr(app_module, "stored_summary", summary)
     monkeypatch.setattr(app_module, "_minute_cache", {})
     areas = MagicMock(return_value=[])
     monkeypatch.setattr(app_module, "search_areas", areas)
@@ -408,7 +409,6 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
             JOB_ID,
             hit["title"],
             hit["company_name"],
-            hit["canonical_url"],
             48.7,
             9.1,
             "Stuttgart",
@@ -425,6 +425,8 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
     assert body["selected_job"]["id"] == str(JOB_ID)
     assert body["index_summary"]["open_jobs"] == 198
     assert body["map_points"][0]["title"] == hit["title"]
+    # Keyless map payloads carry no source links (bulk extraction).
+    assert "canonical_url" not in body["map_points"][0]
     assert body["map_origin"] == {"lat": 48.7, "lon": 9.1}
     for forbidden in ("PRIVATE_", "description_text", 'embedding"', "content_hash", "evidence"):
         assert forbidden not in response.text
@@ -443,8 +445,8 @@ def test_map_points_cover_every_ranked_job_not_just_the_page(web):
     }
     # The database orders rows by rank (array_position) before applying the point limit.
     web.db.execute.return_value = [
-        (other, "Folgeseite", "B GmbH", "https://example.org/b", 52.5, 13.4, "Berlin", "city"),
-        (JOB_ID, "Seite", "A GmbH", "https://example.org/a", 48.7, 9.1, "Stuttgart", "city"),
+        (other, "Folgeseite", "B GmbH", 52.5, 13.4, "Berlin", "city"),
+        (JOB_ID, "Seite", "A GmbH", 48.7, 9.1, "Stuttgart", "city"),
     ]
     body = web.client.get("/web/search").json()
     assert [point["id"] for point in body["map_points"]] == [str(other), str(JOB_ID)]
@@ -672,24 +674,8 @@ def test_suggestions_return_value_label_pairs_and_reject_short_input(web, monkey
     assert web.client.get("/web/suggest", params={"kind": "other", "q": "70"}).status_code == 422
 
 
-def test_employer_suggestions_accept_public_career_pages_only(web):
-    ok = web.client.post(
-        "/web/employer-suggestions",
-        json={
-            "url": " https://www.e-breuninger.de/de/karriere/?utm_source=x ",
-            "note": " Kaufhaus ",
-        },
-    )
-    assert ok.status_code == 201
-    assert ok.json() == {"url": "https://www.e-breuninger.de/de/karriere/"}
-    for url in (
-        "http://example.de/jobs",
-        "https://www.linkedin.com/company/x",
-        "https://localhost/",
-    ):
-        rejected = web.client.post("/web/employer-suggestions", json={"url": url})
-        assert rejected.status_code == 422
-    too_long = web.client.post(
-        "/web/employer-suggestions", json={"url": "https://a.de/", "note": "x" * 301}
-    )
-    assert too_long.status_code == 422
+def test_employer_pages_point_to_the_contact_address(web):
+    for path in ("/vorschlagen", "/entfernen"):
+        page = web.client.get(path, headers={"Accept": "text/markdown"})
+        assert page.status_code == 200
+        assert "jobklickit@jpkmiller.de" in page.text

@@ -147,7 +147,7 @@ Repeated `required_text`/`excluded_text` are literal phrases, scoped with `text_
 Unknown attributes or invalid filters produce 422; missing information stays unknown.
 Radius is approximate straight-line distance, never driving or public-transport time.
 
-Search uses local CPU embeddings and German full text with reciprocal-rank fusion.
+Search uses German full text, optionally fused with local CPU embeddings (reciprocal-rank fusion).
 No external LLM call runs in the search request. Ranking is not paid placement.
 Results are paginated, 100 per page; candidate_count is the total number of matching jobs.
 Honor per-key/IP quotas, 429/Retry-After and 503 backoff; avoid bulk crawling.

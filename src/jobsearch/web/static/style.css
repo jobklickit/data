@@ -52,7 +52,8 @@ main:focus { outline: 0; }
 /* Controls */
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select { width: 100%; min-width: 0; height: var(--control); padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); }
-input:focus, select:focus { border-color: var(--text); outline: 0; }
+input:focus, select:focus, textarea:focus { border-color: var(--text); outline: 0; }
+textarea { width: 100%; min-width: 0; min-height: calc(var(--control) * 2); padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 input[type="range"] { height: 24px; padding: 0; border: 0; background: transparent; accent-color: var(--text); }
 .range-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
@@ -333,7 +334,12 @@ thead th { padding-block: 8px; color: var(--muted); font-size: .78rem; font-weig
   .site-footer { padding: 16px; }
 }
 @media (max-width: 420px) {
-  .brand { font-size: 18px; }
+  .brand { font-size: 18px; gap: 6px; }
+  .site-header { gap: 6px; }
+  .site-nav a { padding: 7px 7px; }
+  .search-row { padding-left: 12px; }
+  .search-row > button { width: var(--control); padding: 0; }
+  .search-row > button > span, .search-input > .icon { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

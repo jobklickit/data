@@ -281,7 +281,6 @@ def main():
     p.add_argument("--min-postings", type=int, default=1, help="WDC: postings per host")
     p.add_argument("--max-employers", type=int, default=5, help="WDC: distinct employers")
     sub.add_parser("retype", help="Read generic boards hosted on a supported ATS via its feed")
-    sub.add_parser("suggestions", help="List open employer suggestions from the website")
     p = sub.add_parser("create-key")
     p.add_argument("--label", default="local-development")
     p = sub.add_parser("revoke-key")
@@ -307,19 +306,6 @@ def main():
 
         prefixes = CAREER_PREFIXES if args.career_sites else PREFIXES
         print("\n".join(range_commands(args.cluster_idx, args.crawl, prefixes)))
-    elif args.command == "suggestions":
-        from jobsearch.db.models import EmployerSuggestion
-
-        with session() as db:
-            rows = db.scalars(
-                select(EmployerSuggestion)
-                .where(EmployerSuggestion.status == "open")
-                .order_by(EmployerSuggestion.created_at)
-            )
-            for row in rows:
-                print(
-                    json.dumps({"id": row.id, "url": row.url, "note": row.note}, ensure_ascii=False)
-                )
     elif args.command == "discover":
         print(json.dumps(discover(args.files, args.source, args.min_postings, args.max_employers)))
     elif args.command == "retype":
@@ -342,11 +328,28 @@ def main():
             if record is None:
                 raise SystemExit("Key ID not found")
             record.revoked_at = func.now()
-    elif args.command in {"prepare-model", "embed"}:
+    elif args.command == "prepare-model":
+        # Download only, no torch: init runs on every deploy next to the running API, and
+        # loading it here would duplicate the model in memory. The API checks
+        # the dimensions when it loads the model.
+        from huggingface_hub import snapshot_download
+
+        from jobsearch.config import settings
+
+        config = settings()
+        if config.semantic_search:
+            snapshot_download(
+                config.embedding_model,
+                revision=config.embedding_revision,
+                ignore_patterns=["onnx/*", "openvino/*", "*.onnx", "*.h5", "*.msgpack", "*.ot"],
+            )
+            print("Model ready")
+        else:
+            print("Semantic search is off; no model needed")
+    elif args.command == "embed":
         from jobsearch.embeddings import Encoder, embed_pending
 
-        encoder = Encoder(download=args.command == "prepare-model")
-        print("Model ready" if args.command == "prepare-model" else embed_pending(encoder))
+        print(embed_pending(Encoder()))
     elif args.command == "crawl":
         from jobsearch.db import engine
         from jobsearch.embeddings import Encoder, embed_pending
@@ -377,6 +380,10 @@ def main():
                 print(json.dumps({"embedded": embedded, "merged": merged}))
                 logger.info("Checking optional attribute enrichment")
                 print(json.dumps({"extraction": enrich_pending()}))
+                logger.info("Storing the statistics page")
+                from jobsearch.stats import save_snapshot
+
+                save_snapshot()
                 logger.info("Crawl finished")
             finally:
                 lock.execute(select(func.pg_advisory_unlock(714222)))

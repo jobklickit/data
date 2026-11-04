@@ -17,7 +17,7 @@ from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import Generic
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import PoliteClient, describe
+from jobsearch.sources.http import PoliteClient, TenantGone, describe
 from jobsearch.sources.join import Join
 from jobsearch.sources.lever import Lever
 from jobsearch.sources.personio import Personio
@@ -212,8 +212,11 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
         )
         return summary
     except Exception as exc:
-        # A removed board answers 404/410; disable it instead of requesting it every crawl.
-        gone = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410)
+        # A removed board answers 404/410 or sends robots.txt to its vendor (TenantGone);
+        # disable it instead of requesting it every crawl. crawl_runs.error_code keeps which.
+        gone = isinstance(exc, TenantGone) or (
+            isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410)
+        )
         status = "aggregator" if isinstance(exc, Aggregator) else "gone" if gone else "failed"
         # Never log bodies, contact data, descriptions, or query strings.
         with session() as db:

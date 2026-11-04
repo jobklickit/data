@@ -5,20 +5,25 @@ from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from jobsearch.config import settings
 from jobsearch.db import session
-from jobsearch.db.models import Company, CrawlRun, Job, JobEmbedding, JobLocation, JobSource
+from jobsearch.db.models import (
+    Company,
+    CrawlRun,
+    Job,
+    JobEmbedding,
+    JobLocation,
+    JobSource,
+    StatsSnapshot,
+)
 from jobsearch.ingestion.geocode import COUNTRIES
 
 
 def _iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat() if value is not None else None
-
-
-def display_time(value: str | None) -> str:
-    return datetime.fromisoformat(value).strftime("%d.%m.%Y %H:%M") if value else "—"
 
 
 def status_label(value: str | None) -> str:
@@ -265,3 +270,29 @@ def database_stats() -> dict:
                 "HTTP 304 may reuse earlier source membership counts."
             ),
         }
+
+
+def save_snapshot() -> None:
+    """Store the page once after a crawl; the data only changes while crawling."""
+    data = database_stats()
+    with session() as db:
+        db.execute(
+            insert(StatsSnapshot)
+            .values(id=1, data=data)
+            .on_conflict_do_update(
+                index_elements=["id"], set_={"data": data, "computed_at": func.now()}
+            )
+        )
+
+
+def stats_snapshot() -> dict:
+    """The stored page; computed live only before the first crawl stored one."""
+    with session() as db:
+        data = db.scalar(select(StatsSnapshot.data).where(StatsSnapshot.id == 1))
+    return data if data is not None else database_stats()
+
+
+def stored_summary(db: Session) -> dict:
+    """Only the index counts from the stored page, for the search page header."""
+    data = db.scalar(select(StatsSnapshot.data["summary"]).where(StatsSnapshot.id == 1))
+    return data if data is not None else index_summary(db)

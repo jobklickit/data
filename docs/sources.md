@@ -26,7 +26,7 @@ current robots policy again; a historical successful probe does not authorize ac
 | Bundesagentur für Arbeit | `/pc/v6/jobs`, then `/pc/v4/jobdetails/{base64(refnr)}` | One v6 search using `X-API-Key: jobboerse-jobsuche` returned 200. Actual fields include `ergebnisliste`, `referenznummer`, `firma` and `stellenlokationen`. V4 details were documentation-verified, not live-verified here. Access remains unresolved and the adapter is disabled by default. |
 | Generic JobPosting | Registered career-page or sitemap URL; JSON-LD, then microdata | Bounded same-origin discovery; no JavaScript execution or remote JSON-LD context requests. The [Christophsbad sitemap](https://jobs.christophsbad-klinikgruppe.de/sitemap.xml.gz) and a structured posting were verified. The `.gz` URL returned plain XML in the probe; genuine gzip is also byte-bounded. Generic inventory is always partial. |
 | SAP SuccessFactors | Explicit public sitemap or `/job/` URL | A [SAP Werkstudent posting](https://careers.sap.com/job/Walldorf-Working-Student-%28fmd%29-Audit-Support%2C-Product-Onboarding-and-Automation-in-IT-Security-69190/1445663233/) provided server-rendered microdata. The seed covers that individual posting only. Java-style UTC dates and standard public-page location markup are supported; no authenticated API or internal services are used. |
-| softgarden | `https://{tenant}.career.softgarden.de/jobs.feed.json`; older `{tenant}.softgarden.io` tenants via `/de/vacancies` | The feed is a schema.org `DataFeed` of complete `JobPosting` items with an ETag; robots allowed all paths in the 27 October 2026 probe. Some tenants redirect to a custom domain, whose robots policy then applies. `.softgarden.io` tenants are first tried at `{tenant}.career.softgarden.de/jobs.feed.json` (often redirected to the employer's own domain); only where that answers 400/404 is their server-rendered vacancy list crawled by the generic adapter, which stays partial. This also keeps request volume down: during a crawl, Cloudflare in front of softgarden.io answered 403 to page-by-page crawling of many tenants, so all `*.softgarden.io` tenants now share one request slot and interval (robots.txt stays per tenant). |
+| softgarden | `https://{tenant}.career.softgarden.de/jobs.feed.json`; older `{tenant}.softgarden.io` tenants via `/de/vacancies` | The feed is a schema.org `DataFeed` of complete `JobPosting` items with an ETag; robots allowed all paths in the 27 October 2026 probe. Some tenants redirect to a custom domain, whose robots policy then applies. `.softgarden.io` tenants are first tried at `{tenant}.career.softgarden.de/jobs.feed.json` (often redirected to the employer's own domain); only where that answers 400/404 is their server-rendered vacancy list crawled by the generic adapter, which stays partial. This also keeps request volume down: during a crawl, Cloudflare in front of softgarden.io answered 403 to page-by-page crawling of many tenants, so all `*.softgarden.io` tenants now share one request slot and interval (robots.txt stays per tenant). The block persisted on 1 November 2026: after the first 403, no other `*.softgarden.io` tenant is asked again during that crawl. |
 | Recruitee | `https://{slug}.recruitee.com/api/offers/` | Public JSON of published offers with locations, salary and remote/hybrid flags; robots disallowed only `/v/` in the 28 October 2026 probe. Vendor documentation announces token authentication from 10 February 2027, after which this route needs re-verification. |
 | d.vinci | `https://{slug}.dvinci-easy.com` or `.dvinci-hr.com` + `/jobPublication/list.json` | Public JSON of published jobs; robots allowed it. The feed also contains each job's responsible recruiter (name, e-mail, phone); the adapter reads only listed job fields and never that object. |
 | Teamtailor | `https://{slug}.teamtailor.com/jobs.rss?per_page=500` | Public RSS with locations, department and remote status; robots disallowed only app/messaging paths in the 28 October 2026 probe. Without `per_page` the feed stops at 100 items, so a full 500-item page is treated as partial. Regional `{slug}.na/.au.teamtailor.com` tenants are not discovered. |
@@ -112,8 +112,17 @@ SmartRecruiters job pages (microdata without description), Factorial, Pinpoint a
 Discovered boards adopt the employer name their feed reports after a crawl. Older releases add boards the newest one missed.
 
 Discovered boards are crawled like seeded ones, with the same robots and rate rules.
-A board whose feed answers 404/410 is disabled with status `gone` instead of being
-requested again. Boards crawl concurrently (`CRAWL_GLOBAL_CONCURRENCY × 4` workers,
+A board whose feed answers 404/410 on two crawls in a row is disabled with status `gone`
+instead of being requested again. So is a hosted tenant whose robots.txt redirects to its
+vendor's own site (`x.recruitee.com/robots.txt → recruitee.com/careers_not_hosted`,
+error `TenantGone`): the tenant no longer exists, and an unreadable robots.txt is never
+crawled anyway. `crawl_runs.error_code` records the reason, so either set can be revived:
+
+```sql
+UPDATE companies SET enabled = true, last_crawl_status = NULL
+WHERE last_crawl_status = 'gone' AND id IN (
+  SELECT company_id FROM crawl_runs WHERE error_code = 'TenantGone');  -- or 'HTTPStatusError'
+``` Boards crawl concurrently (`CRAWL_GLOBAL_CONCURRENCY × 4` workers,
 interleaved by source type); HTTP stays capped by the global limit and per-origin
 intervals, so the shared Greenhouse API host is still requested at most every two seconds.
 
@@ -186,10 +195,11 @@ A discovered generic board whose crawl names more than five employers is a job b
 not an employer site. It is disabled with status `aggregator` before anything is
 stored, whichever discovery found it.
 
-Visitors can propose further employers at `/vorschlagen`. The form stores only the
-validated https URL, an optional note (≤300 characters) and the time, at most five
-submissions per minute and pseudonymized IP; `jobdata suggestions` lists open entries
-for an operator to vet against these rules.
+Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
+`/entfernen`. Both pages open a prefilled email to the contact address; nothing is
+stored. Vet suggestions against these rules. Act on a removal only when the sender's
+address is on the employer's own domain: set `enabled: false` in `data/companies.yaml`
+for curated boards (seed re-enables them otherwise) or `UPDATE companies SET enabled = false`.
 
 ## Shared HTTP behavior
 

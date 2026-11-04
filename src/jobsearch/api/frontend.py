@@ -58,6 +58,10 @@ def cache_control(path: str, status_code: int) -> str:
     if path.startswith("/static/"):
         # Unhashed CSS/vendor URLs are stable; keep their freshness short.
         return "public, max-age=300, must-revalidate"
+    if path == "/web/stats":
+        # The stored snapshot changes once per crawl and is the same for everyone; shared
+        # HTTP caches may keep it 10 minutes and serve it stale while refreshing.
+        return "public, max-age=300, s-maxage=600, stale-while-revalidate=3600"
     if path in SHORT_LIVED:
         # Anonymous, identical for everyone and refreshed once per crawl: a minute of
         # staleness lets the proxy answer repeated searches without the model or database.

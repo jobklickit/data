@@ -11,9 +11,9 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import String, func, literal, select
-from sqlalchemy.dialects.postgresql import ARRAY, insert
+from sqlalchemy.dialects.postgresql import ARRAY
 from starlette.concurrency import run_in_threadpool
 
 from jobsearch.api import discovery, frontend, markdown
@@ -25,7 +25,7 @@ from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Company, EmployerSuggestion, Job, JobLocation, JobSource, Place
+from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
 from jobsearch.embeddings import Encoder, InferenceBusy
 from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
@@ -38,8 +38,7 @@ from jobsearch.search import (
     search,
     search_areas,
 )
-from jobsearch.sources.urls import safe_url
-from jobsearch.stats import database_stats, index_summary
+from jobsearch.stats import stats_snapshot, stored_summary
 from jobsearch.web.presentation import (
     EMPLOYMENT,
     OFFERS,
@@ -69,7 +68,7 @@ def per_minute(key: str, compute) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Models are prepared during setup, never downloaded by a search request.
-    app.state.encoder = Encoder()
+    app.state.encoder = Encoder() if settings().semantic_search else None
     origin = settings().public_base_url
     parsed_origin = urlsplit(origin)
     public_host = parsed_origin.hostname
@@ -78,7 +77,7 @@ async def lifespan(app: FastAPI):
             search=mcp_search,
             get_job=lambda job_id: api_job(job_id),
             get_attributes=lambda: attribute_catalog(),
-            get_database_stats=lambda: per_minute("stats", database_stats),
+            get_database_stats=lambda: per_minute("stats", stats_snapshot),
         ),
         allowed_hosts=[
             parsed_origin.netloc,
@@ -229,13 +228,13 @@ async def headers_and_budget(request: Request, call_next):
 def check_ip_budget(request: Request) -> None:
     path = request.url.path
     with session() as db:
-        if path == "/web/employer-suggestions":
-            # A rarely used form; a small bucket keeps it from being used as a mail drop.
-            rate_limit(db, "employer:" + ip_identity(request), 5)
-            return
         if path == "/web/suggest":
             # Typing-ahead is cheap SQL; give it its own bucket so it never eats search budget.
             rate_limit(db, "suggest:" + ip_identity(request), 120)
+            return
+        if path.startswith("/web/jobs/"):
+            # Map popups open job pages; exploring the map must not use up the search budget.
+            rate_limit(db, "job:" + ip_identity(request), 60)
             return
         rate_limit(
             db,
@@ -320,6 +319,8 @@ def attribute_catalog():
     ]
 
 
+CONTACT_EMAIL = "jobklickit@jpkmiller.de"  # also in EmployerMailPage.svelte
+
 PAGES = {
     "ueber": (
         "Über das Projekt",
@@ -329,14 +330,13 @@ PAGES = {
     ),
     "datenquellen": (
         "Datenquellen",
-        "Originalanzeigen von Arbeitgebern und Bewerbungssystemen. "
-        "BA: Zugriff ungeklärt, deshalb deaktiviert. Volltexte bleiben intern.\n"
+        "Originalanzeigen von Arbeitgebern und Bewerbungssystemen.\n"
         "Orte und Postleitzahlen: GeoNames (https://www.geonames.org/), CC BY 4.0; "
         "Karten: © OpenStreetMap-Mitwirkende.",
     ),
     "impressum": (
         "Impressum",
-        "Josef Müller, Obere Gasse 15, 72108 Rottenburg. Kontakt: https://jobklick.it",
+        f"Josef Müller, Obere Gasse 15, 72108 Rottenburg. E-Mail: {CONTACT_EMAIL}",
     ),
     "datenschutz": (
         "Datenschutz",
@@ -432,7 +432,7 @@ def web_search(
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
-        summary = per_minute("summary", lambda: index_summary(db))
+        summary = per_minute("summary", lambda: stored_summary(db))
         try:
             areas = search_areas(db, filters)
             first_area = next((area for area in areas if not area["excluded"]), None)
@@ -450,6 +450,7 @@ def web_search(
                 degree_status(db, results)
                 selected_job = next((job for job in results if job["id"] == selected), results[0])
             # Every matching job, not just this page; the map clusters them client-side.
+            # No source URLs: keyless clients would get up to MAP_POINT_LIMIT links per request.
             # ponytail: rides on every search even with the map closed and is capped at
             # MAP_POINT_LIMIT; move to a /web/map endpoint fetched on open if payloads hurt.
             rank = {
@@ -473,7 +474,6 @@ def web_search(
                         JobLocation.job_id,
                         Job.title,
                         Job.company_name,
-                        Job.canonical_url,
                         JobLocation.lat,
                         JobLocation.lon,
                         JobLocation.city,
@@ -486,14 +486,13 @@ def web_search(
                     # Jobs can list many workplaces; bound the rows, not just the job ids.
                     .limit(MAP_POINT_LIMIT)
                 )
-                for job_id, title, company, url, lat, lon, city, precision in rows:
+                for job_id, title, company, lat, lon, city, precision in rows:
                     points.append(
                         {
                             "id": job_id,
                             "title": title,
                             "company_name": company,
                             "location_text": city,
-                            "canonical_url": url,
                             "lat": float(lat),
                             "lon": float(lon),
                             "precision": precision,
@@ -653,34 +652,9 @@ def located(db, suggestion: dict) -> dict:
     return suggestion
 
 
-class EmployerSuggestionIn(BaseModel):
-    url: str = Field(max_length=500)
-    note: str = Field("", max_length=300)
-
-
-@app.post("/web/employer-suggestions", status_code=201, include_in_schema=False)
-def suggest_employer(suggestion: EmployerSuggestionIn) -> dict:
-    try:
-        url = safe_url(suggestion.url.strip())
-    except ValueError:
-        raise HTTPException(
-            422,
-            "Bitte die https-Adresse einer Karriereseite angeben. "
-            "Kommerzielle Jobbörsen nehmen wir nicht auf.",
-        ) from None
-    with session() as db:
-        # Only URL, note and time are stored; no IP address or contact data.
-        db.execute(
-            insert(EmployerSuggestion)
-            .values(url=url, note=" ".join(suggestion.note.split()) or None)
-            .on_conflict_do_nothing(index_elements=[EmployerSuggestion.url])
-        )
-    return {"url": url}
-
-
 @app.get("/web/stats", response_model=StatsView, include_in_schema=False)
 def web_statistics():
-    return per_minute("stats", database_stats)
+    return per_minute("stats", stats_snapshot)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -688,6 +662,7 @@ def web_statistics():
 @app.get("/merkliste", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
 @app.get("/vorschlagen", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/entfernen", response_class=HTMLResponse, include_in_schema=False)
 def frontend_page(request: Request):
     if markdown.wants_markdown(request.headers.get("Accept", "")):
         if request.url.path == "/":
@@ -705,15 +680,20 @@ def frontend_page(request: Request):
         if request.url.path == "/statistik":
             return markdown.response(
                 markdown.stats_document(
-                    StatsView.model_validate(per_minute("stats", database_stats))
+                    StatsView.model_validate(per_minute("stats", stats_snapshot))
                 )
             )
         if request.url.path == "/docs":
             return markdown.response(discovery.api_markdown())
         if request.url.path == "/vorschlagen":
             return markdown.response(
-                "# Arbeitgeber vorschlagen\n\nDas Formular sendet die https-Adresse einer "
-                "Karriereseite per `POST /web/employer-suggestions` (JSON: `url`, `note`).\n"
+                f"# Arbeitgeber vorschlagen\n\nSchick die https-Adresse der Karriereseite an "
+                f"{CONTACT_EMAIL}.\n"
+            )
+        if request.url.path == "/entfernen":
+            return markdown.response(
+                f"# Arbeitgeber entfernen\n\nArbeitgeber schreiben von einer Adresse ihrer "
+                f"eigenen Domain an {CONTACT_EMAIL}; dann entfernen wir ihre Stellen.\n"
             )
         return markdown.response(
             "# Merkliste\n\nGemerkte Stellen sind ausschließlich im localStorage deines Browsers. "

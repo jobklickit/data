@@ -190,6 +190,17 @@ class JobEmbedding(Base):
     )
 
 
+class StatsSnapshot(Base):
+    """The statistics page, computed once after each crawl (id is always 1)."""
+
+    __tablename__ = "stats_snapshot"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    data: Mapped[dict] = mapped_column(JSONB)
+
+
 class HttpResource(Base):
     __tablename__ = "http_resources"
     url: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -232,17 +243,6 @@ class ApiKey(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     requests_per_minute: Mapped[int]
     __table_args__ = (CheckConstraint("requests_per_minute > 0", name="positive_limit"),)
-
-
-class EmployerSuggestion(Base):
-    """A career page proposed by a visitor, for an operator to vet with the crawler rules."""
-
-    __tablename__ = "employer_suggestions"
-    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
-    url: Mapped[str] = mapped_column(Text, unique=True)
-    note: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    status: Mapped[str] = mapped_column(String(20), server_default="open")
 
 
 class RateLimitBucket(Base):

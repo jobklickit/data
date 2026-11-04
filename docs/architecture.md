@@ -252,15 +252,15 @@ helpers. The map and bookmark controls own their lifecycle and cleanup. The shar
 stylesheet and vendored Leaflet remain under `src/jobsearch/web/static`; compiled output is `src/jobsearch/web/dist`.
 `api/frontend.py` serves the application shell and chooses production assets or
 the local Vite entry. Python dependencies use uv; frontend dependencies use the
-versioned npm lockfile and `npm ci`.
+versioned `bun.lock` and `bun install --frozen-lockfile`.
 
-The Dockerfile builds/checks the frontend in a Node 24 stage, then copies the output
+The Dockerfile builds/checks the frontend in a Bun stage, then copies the output
 into the Python image. Production needs no Node process, SSR service or external
 asset CDN. Rebuild once with `docker compose up --build` when adopting this migration.
 
 For host development, run `make frontend-install`, then `make frontend-dev` and
 `make dev` in separate terminals. The latter sets
-`FRONTEND_DEV_URL=http://localhost:5173`; the application stays at localhost:8000.
+`FRONTEND_DEV_URL=http://localhost:5174`; the application stays at localhost:8001.
 `make preview` instead starts the Compose database, waits for the development Vite
 container and Python with source mounts and auto-reload, then attaches to Nginx. The published
 Vite port is loopback-only. Svelte/TypeScript and component CSS use hot updates;
@@ -275,7 +275,7 @@ exception. Only local `FRONTEND_DEV_URL` origins are accepted. Development addit
 permits that Vite script origin, its HMR WebSocket and inline development styles;
 these permissions are absent when the setting is empty in production.
 
-Compose publishes only Nginx at localhost:8000; the app port stays internal.
+Compose publishes only Nginx at localhost:8001; the app port stays internal.
 Nginx caches successful static-resource responses according to FastAPI's headers:
 one year immutable for content-hashed `/assets/`, five minutes with revalidation
 for stable `/static/` paths. Credential-bearing requests bypass the proxy cache.
@@ -418,8 +418,8 @@ memory, hosting and data-policy assessment for the single-server budget.
 Unit and recorded-fixture tests make no live source calls. The opt-in PostgreSQL tests
 apply generated Alembic revisions inside a fresh random schema, exercise FTS/vector
 retrieval and reconciliation, then drop only that schema. Ruff and ty are the code checks.
-Frontend verification uses `npm --prefix frontend run check`,
-`npm --prefix frontend test` and `make frontend-build`. Tests cover filter/URL
+Frontend verification uses `bun run check`,
+`bun run test` (in `frontend/`) and `make frontend-build`. Tests cover filter/URL
 serialization, compatible bookmark storage, lazy map assets and component interactions
 in happy-dom. DOM interaction tests do not measure browser layout, pixel rendering
 or mobile viewport behavior; those still require real-browser verification.

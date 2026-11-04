@@ -101,7 +101,6 @@ export interface MapPoint {
   title: string;
   company_name: string;
   location_text: string;
-  canonical_url: string;
   lat: number;
   lon: number;
   precision: string;

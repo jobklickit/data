@@ -75,7 +75,6 @@ class MapPoint(BaseModel):
     title: str
     company_name: str
     location_text: str
-    canonical_url: str
     lat: float
     lon: float
     precision: str

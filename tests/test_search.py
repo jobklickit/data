@@ -69,6 +69,11 @@ def test_expensive_or_invalid_search_parameters_are_bounded(values):
         SearchFilters.model_validate(values)
 
 
+@pytest.mark.parametrize(("sent", "used"), [(0, 0.75), ("0.6", 0.75), (0.8, 0.8)])
+def test_low_similarity_is_raised_to_the_floor_not_rejected(sent, used):
+    assert SearchFilters.model_validate({"min_similarity": sent}).min_similarity == used
+
+
 def test_filters_are_database_predicates_before_retrieval():
     filters = SearchFilters(
         offer_type="ausbildung",
@@ -450,3 +455,12 @@ def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction(
     assert SearchFilters(countries=["any", "DE"]).countries == ["ANY"]
     with pytest.raises(ValueError):
         SearchFilters(countries=["Germany"])
+
+
+def test_keyword_only_search_runs_without_an_encoder_or_vector_query():
+    db = MagicMock()
+    job_id = uuid4()
+    db.scalars.side_effect = [[job_id], []]  # full-text ids, then the page's job rows
+    found = search_module.search(db, None, SearchFilters(q="Pflege"))
+    db.execute.assert_not_called()  # the vector branch is the only db.execute in search()
+    assert found["ids"] == [job_id]

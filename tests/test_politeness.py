@@ -8,7 +8,7 @@ import pytest
 
 from jobsearch.config import Settings
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import CrawlDenied, PoliteClient
+from jobsearch.sources.http import CrawlDenied, PoliteClient, TenantGone
 from jobsearch.sources.robots import RobotsPolicy
 
 
@@ -435,3 +435,51 @@ def test_second_softgarden_tenant_waits_for_the_shared_interval(no_network):
     # a: robots, page; b: robots, page. Every request after the first waits ~2 s,
     # also across tenants; separate origins would not wait before b's robots.txt.
     assert len([delay for delay in no_network if delay > 1]) == 3
+
+
+def test_platform_403_stops_all_its_tenants_for_the_crawl(no_network):
+    hits = []
+
+    def handler(request):
+        hits.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        return httpx.Response(403)
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.get("https://a.softgarden.io/de/vacancies")
+            with pytest.raises(CrawlDenied):
+                await client.get("https://b.softgarden.io/de/vacancies")
+            # A 403 from a single origin does not block other origins.
+            with pytest.raises(httpx.HTTPStatusError):
+                await client.get("https://c.recruitee.com/api/offers/")
+
+    asyncio.run(run())
+    assert not any("b.softgarden.io" in url for url in hits)
+
+
+def test_robots_redirect_to_the_vendor_marks_a_tenant_gone(no_network):
+    def handler(request):
+        if request.url.host == "recruitee.com":
+            return httpx.Response(200, html="<html>Recruitee</html>")
+        if request.url.host == "own.example":
+            return httpx.Response(200, html="<html>home</html>")
+        target = (
+            "https://recruitee.com/"
+            if request.url.host == "dead.recruitee.com"
+            else "https://own.example/"
+        )
+        return httpx.Response(301, headers={"Location": target})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(TenantGone):
+                await client.get("https://dead.recruitee.com/api/offers/")
+            # A custom domain without a robots file is unavailable, not gone.
+            with pytest.raises(CrawlDenied) as denied:
+                await client.get("https://moved.recruitee.com/api/offers/")
+            assert not isinstance(denied.value, TenantGone)
+
+    asyncio.run(run())

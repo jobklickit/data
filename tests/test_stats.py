@@ -127,3 +127,29 @@ def test_quiet_boards_are_counted_but_not_listed(monkeypatch):
     assert [row["id"] for row in result["boards"]] == [1, 5]
     assert (result["boards_total"], result["boards_unlisted"]) == (5, 3)
     assert result["board_status_totals"]["not_crawled"] == 1
+
+
+def test_snapshot_is_served_without_recomputing(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    from jobsearch import stats
+
+    stored = {"data": None}
+    db = Mock()
+    db.scalar.side_effect = lambda *_: stored["data"]
+    db.execute.side_effect = lambda statement: stored.update(
+        data=statement.compile().params["data"]
+    )
+
+    @contextmanager
+    def database():
+        yield db
+
+    live = Mock(return_value={"summary": {"open_jobs": 1}})
+    monkeypatch.setattr(stats, "session", database)
+    monkeypatch.setattr(stats, "database_stats", live)
+    assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}  # no snapshot yet: live
+    stats.save_snapshot()
+    assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}
+    assert live.call_count == 2  # once for the fallback, once for the save; none after

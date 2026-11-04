@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     ba_enabled: bool = False
     ba_access_confirmed: bool = False
     ba_page_limit: int = Field(5, ge=1, le=1000)
+    # Off: German full-text search only, no model in RAM.
+    # On (SEMANTIC_SEARCH=1): the API loads the embedding model and fuses both rankings.
+    semantic_search: bool = False
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_revision: str = "97e13e802c05f5dbe5a86832df6d6f68b252e885"
     embedding_dimensions: int = Field(384, ge=1, le=2000)

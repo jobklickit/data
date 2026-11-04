@@ -94,7 +94,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import type { MapArea, MapPoint } from "../lib/types";
-  import { safeOriginalUrl } from "../lib/bookmarks";
   import InfoTip from "./InfoTip.svelte";
   let {
     points,
@@ -127,7 +126,8 @@
   let selectedId = "";
   let fitted: unknown[] = [];
   // Grid cell edge in screen pixels: points closer than this at the current zoom merge.
-  const CELL = 60;
+  // 80 like Leaflet.markercluster: wider than the largest icon, so clusters rarely overlap.
+  const CELL = 80;
   let observer: ResizeObserver | undefined;
   let disposed = true;
   let frame: number | undefined;
@@ -137,6 +137,9 @@
     Math.abs(point.lat) <= 90 &&
     Math.abs(point.lon) <= 180;
 
+  // Keep the current search in the URL so "Zurück" on the job page returns to these results.
+  const jobPage = (point: MapPoint) =>
+    "/jobs/" + encodeURIComponent(point.id) + window.location.search;
   function popup(point: MapPoint): HTMLElement {
     const node = document.createElement("div");
     for (const [className, value] of [
@@ -153,15 +156,11 @@
       paragraph.textContent = value;
       node.append(paragraph);
     }
-    const url = safeOriginalUrl(point.canonical_url);
-    if (url) {
-      const link = document.createElement("a");
-      link.href = url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "Originalanzeige öffnen";
-      node.append(link);
-    }
+    // Map points carry no source URL; the job page shows it (one keyless request per job).
+    const link = document.createElement("a");
+    link.href = jobPage(point);
+    link.textContent = "Details ansehen";
+    node.append(link);
     return node;
   }
   function clusterPopup(members: MapPoint[]): HTMLElement {
@@ -172,9 +171,8 @@
     const list = document.createElement("ul");
     list.className = "job-map-cluster-list";
     for (const point of members.slice(0, 20)) {
-      const url = safeOriginalUrl(point.canonical_url);
-      const label = document.createElement(url ? "a" : "span");
-      if (url) Object.assign(label, { href: url, target: "_blank", rel: "noopener noreferrer" });
+      const label = document.createElement("a");
+      label.href = jobPage(point);
       label.textContent = `${point.title} · ${point.company_name}`;
       const item = document.createElement("li");
       item.append(label);

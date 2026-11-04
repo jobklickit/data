@@ -53,7 +53,3 @@ class CrawlResult:
 
 class Fetcher(Protocol):
     async def get(self, url: str, headers: dict[str, str] | None = None): ...
-
-
-class Adapter(Protocol):
-    async def crawl(self, fetcher: Fetcher, url: str, company: str) -> CrawlResult: ...

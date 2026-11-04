@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from jobsearch.ingestion.privacy import clean_text
@@ -34,9 +34,6 @@ class AttributeObservation:
     evidence: tuple[Evidence, ...]
     method: str = "rule"
     version: str = RULE_VERSION
-
-    def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
 
 # Stable codes are independent of display labels and source-specific ATS terminology.

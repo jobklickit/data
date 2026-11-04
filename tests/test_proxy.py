@@ -19,7 +19,7 @@ def test_forwarded_header_trust_is_paired_with_an_unpublished_application_port()
     proxy = compose["services"]["proxy"]
     assert not app.get("ports")
     assert app["environment"]["FORWARDED_ALLOW_IPS"] == "*"
-    assert proxy["ports"] == ["127.0.0.1:8000:8080"]
+    assert proxy["ports"] == ["127.0.0.1:${PROXY_PORT:-8001}:8080"]
     config = (ROOT / "deploy/nginx/nginx.conf").read_text()
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in config
     assert "proxy_set_header X-Forwarded-Proto $scheme;" in config

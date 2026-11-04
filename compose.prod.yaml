@@ -1,0 +1,12 @@
+# Optional restart and journald settings for Linux hosts.
+x-prod: &prod
+  restart: unless-stopped
+  logging:
+    driver: journald
+services:
+  db: *prod
+  app: *prod
+  proxy: *prod
+  init:
+    logging:
+      driver: journald

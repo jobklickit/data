@@ -1,5 +1,6 @@
 .git
-.env
+# Exclude local configuration and secrets.
+.env*
 .venv
 **/node_modules
 __pycache__

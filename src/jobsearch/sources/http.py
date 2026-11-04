@@ -22,6 +22,11 @@ class CrawlDenied(Exception):
     """Access could not be established; never try a workaround."""
 
 
+class TenantGone(CrawlDenied):
+    """A hosted board's robots.txt redirects to its vendor's own site, e.g.
+    https://x.recruitee.com/robots.txt -> https://recruitee.com/: the tenant no longer exists."""
+
+
 # ponytail: tenants of these platforms share one backend (and Cloudflare, which answered
 # 403 to many softgarden.io tenants crawled in parallel); they share one request slot and
 # interval. Add platforms here when they throttle too.
@@ -81,6 +86,8 @@ class PoliteClient:
         # One robots.txt fetch per origin, even when many boards on a shared host start at once.
         self.robots_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.delays: dict[str, float] = {}
+        # Shared platforms that answered 403: not asked again in this crawl (no hammering).
+        self.blocked: set[str] = set()
 
     @property
     def pending_validators(self) -> dict[str, dict[str, str | None]]:
@@ -104,7 +111,11 @@ class PoliteClient:
     async def _request(self, url: str, headers: dict[str, str]) -> httpx.Response:
         origin = f"https://{urlsplit(url).netloc}"
         slot = politeness_slot(origin)
+        if slot in self.blocked:
+            raise CrawlDenied(f"{slot} answered 403 earlier in this crawl")
         async with self.locks[slot]:
+            if slot in self.blocked:
+                raise CrawlDenied(f"{slot} answered 403 earlier in this crawl")
             delay = max(0, self.next_request[slot] - time.monotonic())
             await asyncio.sleep(delay)
             async with self.global_limit:
@@ -118,6 +129,8 @@ class PoliteClient:
                                 raise CrawlDenied("Response exceeds configured byte budget")
                         # aiter_bytes already decodes HTTP compression. Rebuilding with the
                         # wire headers would decode twice and retain the wrong body length.
+                        if response.status_code == 403 and slot != origin:
+                            self.blocked.add(slot)  # A platform-wide block, e.g. Cloudflare.
                         response_headers = response.headers.copy()
                         for name in ("Content-Encoding", "Content-Length", "Transfer-Encoding"):
                             response_headers.pop(name, None)
@@ -154,6 +167,9 @@ class PoliteClient:
                     ended = bare_url(response.url)
                     via = "" if ended == origin + "/robots.txt" else f" (redirected to {ended})"
                     kind = "HTML" if response.status_code == 200 else f"HTTP {response.status_code}"
+                    vendor = urlsplit(ended).hostname or ""
+                    if (urlsplit(origin).hostname or "").endswith("." + vendor):
+                        raise TenantGone(f"Tenant redirects to its vendor: {origin} -> {ended}")
                     raise CrawlDenied(f"Robots unavailable ({kind}): {origin}/robots.txt{via}")
                 self.robots[origin] = parser
                 self.delays[origin] = max(

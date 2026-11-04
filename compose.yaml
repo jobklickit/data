@@ -14,7 +14,8 @@ services:
       retries: 30
     mem_limit: 1g
   init:
-    build: .
+    image: jobdata-app  # app's image: built once, not twice
+    pull_policy: never
     env_file:
       - path: .env
         required: false
@@ -25,9 +26,10 @@ services:
     depends_on:
       db: {condition: service_healthy}
     volumes: ["models:/models"]
-    mem_limit: 2g
+    mem_limit: 512m  # migrate, seed and a model download; no model in RAM
   app:
     build: .
+    image: jobdata-app
     env_file:
       - path: .env
         required: false
@@ -51,12 +53,13 @@ services:
     cpus: 2
   proxy:
     image: nginx:1.30.6-alpine
-    ports: ["127.0.0.1:8000:8080"]
+    ports: ["127.0.0.1:${PROXY_PORT:-8001}:8080"]
     depends_on:
       app: {condition: service_healthy}
     volumes:
       - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./deploy/nginx/asset-locations.conf:/etc/nginx/asset-locations.conf:ro
+      - ./deploy/nginx/limits.conf:/etc/nginx/limits.conf:ro
     # Ephemeral, bounded file cache; PostgreSQL remains the only datastore.
     tmpfs:
       - /var/cache/nginx:size=160m,mode=1777
@@ -71,3 +74,11 @@ services:
 volumes:
   postgres18:
   models:
+networks:
+  default:
+    # Fixed so Nginx can trust X-Real-IP from exactly the gateway. Outside Docker's
+    # default address pools (172.17-31.x, 192.168.x), so it cannot collide with other stacks.
+    ipam:
+      config:
+        - subnet: 10.250.0.0/24
+          gateway: 10.250.0.1

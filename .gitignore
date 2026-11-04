@@ -15,3 +15,5 @@ evaluation/report.json
 data/geonames/
 data/commoncrawl/
 data/wdc/
+.env.*
+!.env.example

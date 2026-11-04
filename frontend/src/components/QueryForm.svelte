@@ -72,7 +72,7 @@
           }
         }}></textarea>
     </div>
-    <button class="btn btn-primary" type="submit"><Icon name="search" />Suchen</button>
+    <button class="btn btn-primary" type="submit" aria-label="Suchen"><Icon name="search" /><span>Suchen</span></button>
   </div>
   <p id="beispiele" class="search-hint">
     Zum Beispiel „Computer reparieren ohne Studium“. Jede weitere Regel legst du in den Filtern

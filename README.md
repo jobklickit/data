@@ -40,7 +40,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open <http://localhost:8000>; API documentation is at <http://localhost:8000/docs>.
+Open <http://localhost:8001>; API documentation is at <http://localhost:8001/docs>.
 The first startup applies generated Alembic revisions, seeds 23 registered boards
 (22 enabled in the versioned seed; Vector remains disabled) and downloads the pinned
 E5 model. Import GeoNames postal data as described under [Offline locations](#offline-locations)
@@ -51,7 +51,7 @@ make crawl
 make key
 ```
 
-Current database counts are public at <http://localhost:8000/statistik>, with a compact
+Current database counts are public at <http://localhost:8001/statistik>, with a compact
 summary on the homepage. The source table scrolls within the application window;
 its column headers sort the displayed snapshot locally in either direction.
 `make stats` prints the same read-only snapshot as JSON
@@ -90,7 +90,7 @@ as proposals. No fake OAuth, A2A or payment services are published. See
 For the first database/model setup, run `docker compose up --build` once.
 Then `make preview` starts the database, waits for the Vite frontend container to
 become healthy, and runs the Python app with source mounts and auto-reload. Open
-<http://localhost:8000>; the terminal stays attached to the proxy. Use
+<http://localhost:8001>; the terminal stays attached to the proxy. Use
 `docker compose logs -f app` for Python logs.
 
 Preview builds the Python `development` target with Docker's layer cache before
@@ -98,7 +98,7 @@ starting the app, so changed Python dependencies cannot leave it running against
 an older environment. It skips the production Svelte build because Vite serves
 the frontend. If the app fails its health check, preview prints its recent logs.
 
-Svelte/TypeScript and component CSS changes use Vite hot updates on local port 5173.
+Svelte/TypeScript and component CSS changes use Vite hot updates on local port 5174.
 Refresh for retained `/static` CSS, fonts or vendor-asset edits; Python changes
 restart the app. Rerun `make preview` after dependency or Dockerfile changes. Preview
 publishes Vite only on localhost; it is absent from production. Return to
@@ -106,7 +106,7 @@ the production configuration with `docker compose up --build -d`.
 
 ### Reverse proxy and caching
 
-Compose puts Nginx on localhost:8000; FastAPI's port is internal only. Nginx
+Compose puts Nginx on localhost:8001; FastAPI's port is internal only. Nginx
 compresses text/JSON, reuses upstream connections, buffers responses to slow clients,
 and caches successful `/assets/` and `/static/` responses. Hashed Vite assets receive
 a one-year immutable browser lifetime; stable CSS/font/vendor URLs revalidate after
@@ -131,14 +131,7 @@ The proxy overwrites forwarded IP/protocol headers and the unpublished app trust
 the container network, preserving distinct client IP quotas. Do not publish the
 app port while using this trust configuration. Both Nginx and Uvicorn have access
 logs disabled; Nginx warning/error logs may still include request details. This
-local Compose setup serves HTTP. Public HTTPS/domain deployment remains a separate
-step; an additional upstream proxy requires explicit client-IP trust configuration.
-
-```sh
-docker compose up --build -d
-curl -I http://localhost:8000/static/style.css  # MISS, then HIT on repeat
-docker compose exec proxy nginx -t
-```
+local Compose setup serves HTTP.
 
 Configuration is in [deploy/nginx](deploy/nginx/nginx.conf). See Nginx's
 [cache behavior](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_cache)
@@ -146,7 +139,7 @@ and [connection limits](https://nginx.org/en/docs/http/ngx_http_limit_conn_modul
 
 ```sh
 curl -H "X-API-Key: $JOBSEARCH_API_KEY" \
-  'http://localhost:8000/api/v1/search?q=etwas%20mit%20Computern&offer_type=ausbildung'
+  'http://localhost:8001/api/v1/search?q=etwas%20mit%20Computern&offer_type=ausbildung'
 ```
 
 ### Earlier PostgreSQL 16 setup
@@ -160,22 +153,22 @@ continuing with PG18. Do not use `docker compose down -v` as an upgrade procedur
 
 ```sh
 uv sync
-make frontend-install       # Node 24+, npm ci from frontend/package-lock.json
+make frontend-install       # Bun + Node 24+, bun install from frontend/bun.lock
 docker compose up -d db
 make migrate
 uv run jobdata seed
-uv sync --extra embeddings
-uv run jobdata prepare-model
-make frontend-dev           # terminal 1: local Vite server on port 5173
-# In terminal 2:
-make dev                    # Python on localhost:8000, using FRONTEND_DEV_URL
+make dev                    # db, migrations, Vite on 5174 and Python on localhost:8001
 ```
 
-`make dev` sets `FRONTEND_DEV_URL=http://localhost:5173`. Keep both processes
-running and visit port 8000. `make frontend-build` checks and builds production
-assets into `src/jobsearch/web/dist`. Docker performs the Node build in a separate
-stage and copies those assets into the Python runtime; no Node server runs there.
-Python dependencies remain managed by uv; frontend versions are locked by npm.
+Search is German full text only by default. `SEMANTIC_SEARCH=1` in `.env` makes the API
+load the local embedding model and fuse both rankings; it needs the model first:
+`uv sync --extra embeddings && uv run jobdata prepare-model`.
+
+Visit port 8001. Ctrl+C stops Python and Vite; the database container keeps
+running (`docker compose stop db`). `make frontend-build` checks and builds production
+assets into `src/jobsearch/web/dist`. Docker performs the Bun build in a separate
+stage and copies those assets into the Python runtime; no JS server runs there.
+Python dependencies remain managed by uv; frontend versions are locked by bun.
 
 Embedding dependencies are optional for unit tests. Linux installs CPU-only PyTorch.
 The website has one worker. Crawling temporarily loads another model copy; measure
@@ -239,7 +232,7 @@ and choosing no positive area allows all Germany. Other filters, including work
 model and text requirements, still apply. For Baden-Württemberg **or** fully remote:
 
 ```text
-http://localhost:8000/?regions=DE-BW&include_remote_anywhere=true
+http://localhost:8001/?regions=DE-BW&include_remote_anywhere=true
 ```
 
 Additional areas use repeated parameters in matching order, for example
@@ -397,7 +390,7 @@ outstanding part of M1. See [sources, terms and verification](docs/sources.md).
 ## Explainable ranking
 
 1. Apply open-job eligibility and filters in both retrieval branches.
-2. Retrieve local cosine embeddings using HNSW and bounded iterative scans.
+2. Retrieve local cosine embeddings using HNSW and bounded iterative scans (only with `SEMANTIC_SEARCH=1`).
 3. Retrieve German full text using `websearch_to_tsquery` and `ts_rank_cd`.
 4. Fuse ranks with `wv/(k+vector_rank) + wt/(k+text_rank)`, zero for missing branches.
 5. Break ties by stable job ID; return branch ranks and score.
@@ -439,8 +432,8 @@ model spaces are never mixed.
 ```sh
 make check                 # Ruff/ty, Svelte/TypeScript checks and frontend tests
 make test                  # offline tests; DB tests skip without TEST_DATABASE_URL
-npm --prefix frontend run check
-npm --prefix frontend test
+(cd frontend && bun run check)
+(cd frontend && bun run test)
 make frontend-build        # frontend checks and production build
 TEST_DATABASE_URL=postgresql://... uv run pytest -m integration
 make evaluate

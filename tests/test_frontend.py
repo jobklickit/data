@@ -16,7 +16,7 @@ def test_preview_mounts_the_development_entry_outside_the_python_source_tree():
     root = Path(__file__).parents[1]
     config = yaml.safe_load((root / "compose.dev.yaml").read_text())
     app = config["services"]["app"]
-    assert app["environment"]["FRONTEND_DEV_URL"] == "http://localhost:5173"
+    assert app["environment"]["FRONTEND_DEV_URL"] == "http://localhost:5174"
     mounts = dict(volume.split(":")[:2] for volume in app["volumes"])
     assert mounts["./src"] == "/app/src"
     assert mounts["./frontend"] == "/app/frontend"
@@ -40,17 +40,17 @@ def test_production_serves_built_entry_and_retains_strict_self_only_scripts(tmp_
 
 def test_vite_development_is_explicit_and_only_allows_the_local_dev_origin(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5173")
+        frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5174")
     )
     path = tmp_path / "index.html"
     path.write_text('<html><head></head><script src="/src/main.ts"></script></html>')
     monkeypatch.setattr(frontend, "DEV_INDEX", path)
     html = bytes(frontend.serve_frontend(request()).body).decode()
-    assert 'src="http://localhost:5173/src/main.ts"' in html
-    assert 'src="http://localhost:5173/@vite/client"' in html
+    assert 'src="http://localhost:5174/src/main.ts"' in html
+    assert 'src="http://localhost:5174/@vite/client"' in html
     policy = frontend.frontend_csp()
-    assert "script-src 'self' http://localhost:5173;" in policy
-    assert "ws://localhost:5173" in policy
+    assert "script-src 'self' http://localhost:5174;" in policy
+    assert "ws://localhost:5174" in policy
     assert "https://cdn" not in policy
 
 
@@ -59,8 +59,8 @@ def test_vite_development_is_explicit_and_only_allows_the_local_dev_origin(tmp_p
     [
         "javascript:alert(1)",
         "https://example.org",
-        "http://localhost:5173/path",
-        "http://user@localhost:5173",
+        "http://localhost:5174/path",
+        "http://user@localhost:5174",
     ],
 )
 def test_dev_origin_cannot_inject_scripts_or_enable_remote_runtime_dependencies(
@@ -93,7 +93,8 @@ def test_missing_production_build_is_a_clear_service_unavailable_response(tmp_pa
         ("/web/search", 422, "no-store"),
         ("/api/v1/search", 200, "no-store"),
         ("/web/jobs/id", 200, "no-store"),
-        ("/web/stats", 200, "no-store"),
+        ("/web/stats", 200, "public, max-age=300, s-maxage=600, stale-while-revalidate=3600"),
+        ("/web/stats", 500, "no-store"),
         ("/health", 200, "no-store"),
     ],
 )
@@ -107,6 +108,6 @@ def test_only_successful_static_assets_and_anonymous_searches_are_cacheable(
 @pytest.mark.parametrize("path", ["/static/style.css", "/assets/app.js", "/web/search", "/"])
 def test_preview_never_caches_even_successful_assets(monkeypatch, path):
     monkeypatch.setattr(
-        frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5173")
+        frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5174")
     )
     assert frontend.cache_control(path, 200) == "no-store"

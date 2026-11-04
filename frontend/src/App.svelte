@@ -20,7 +20,7 @@
   import { loadSaved } from "./lib/savedSearches.svelte";
   import { registerWebMCP, type WebMCPState } from "./lib/webmcp";
   import Filters from "./components/Filters.svelte";
-  import SuggestEmployerPage from "./components/SuggestEmployerPage.svelte";
+  import EmployerMailPage from "./components/EmployerMailPage.svelte";
   import QueryForm from "./components/QueryForm.svelte";
   import Results from "./components/Results.svelte";
   import JobPreview from "./components/JobPreview.svelte";
@@ -64,9 +64,11 @@
           ? "API"
           : path === "/vorschlagen"
             ? "Arbeitgeber vorschlagen"
-            : path.startsWith("/jobs/")
-              ? jobDetail?.job.title || "Stellenvorschau"
-              : infoPage?.title || "jobklick.it DB",
+            : path === "/entfernen"
+              ? "Arbeitgeber entfernen"
+              : path.startsWith("/jobs/")
+                ? jobDetail?.job.title || "Stellenvorschau"
+                : infoPage?.title || "jobklick.it DB",
   );
   const mainClass = $derived(
     path === "/"
@@ -87,6 +89,7 @@
       value === "/merkliste" ||
       value === "/docs" ||
       value === "/vorschlagen" ||
+      value === "/entfernen" ||
       /^\/jobs\/[0-9a-f-]+$/i.test(value) ||
       /^\/info\/[a-z]+$/.test(value)
     );
@@ -162,6 +165,7 @@
         url.pathname !== "/merkliste" &&
         url.pathname !== "/docs" &&
         url.pathname !== "/vorschlagen" &&
+        url.pathname !== "/entfernen" &&
         !config.info_pages[url.pathname.slice(6)]
       ) {
         error = "Diese Seite wurde nicht gefunden.";
@@ -394,7 +398,8 @@
       {:else if path === "/statistik" && stats}<StatsPage view={stats} />
       {:else if path === "/merkliste"}<BookmarksPage />
       {:else if path === "/docs"}<DocsPage webMCPState={browserTools} />
-      {:else if path === "/vorschlagen"}<SuggestEmployerPage />
+      {:else if path === "/vorschlagen"}<EmployerMailPage />
+      {:else if path === "/entfernen"}<EmployerMailPage remove />
       {:else if path.startsWith("/jobs/") && jobDetail}<p class="job-detail-back">
           <a class="btn btn-quiet" id="back-to-search" href={jobDetail.back_url}
             ><Icon name="arrow-left" />Zurück zur Suche</a
@@ -416,11 +421,11 @@
         Quellen · <a href="/statistik">Statistik</a>{:else}Originalanzeigen direkt von Arbeitgebern{/if}
     </p>
     <nav aria-label="Seitenübersicht">
-      <a href="/vorschlagen">Arbeitgeber vorschlagen</a><a href="/info/ueber">Über das Projekt</a><a
-        href="/info/datenquellen">Datenquellen</a
-      ><a href="/docs">API</a><a href="/info/impressum">Impressum</a><a href="/info/datenschutz"
-        >Datenschutz</a
-      >
+      <a href="/vorschlagen">Arbeitgeber vorschlagen</a><a href="/entfernen"
+        >Arbeitgeber entfernen</a
+      ><a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a
+        href="/docs">API</a
+      ><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a>
     </nav>
   </footer>
 </div>

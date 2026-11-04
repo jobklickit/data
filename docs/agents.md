@@ -3,7 +3,7 @@
 Set `PUBLIC_BASE_URL=https://data.jobklick.it` in the deployed environment. This
 origin drives absolute discovery links, the sitemap, OpenAPI server URL and MCP
 Host/Origin checks. Request Host headers cannot rewrite the advertised URLs.
-For host-only development, `http://localhost:8000` is also accepted. This setting
+For host-only development, `http://localhost:8001` is also accepted. This setting
 does not publish DNS, obtain a certificate or deploy the site.
 
 ## Read-only MCP
@@ -88,7 +88,7 @@ read through Markdown. Normal HTML remains client-rendered and requires JS.
 
 ```sh
 curl -H 'Accept: text/markdown' \
-  'http://localhost:8000/?regions=DE-BW&include_remote_anywhere=true'
+  'http://localhost:8001/?regions=DE-BW&include_remote_anywhere=true'
 ```
 
 ## Discovery inventory
@@ -114,12 +114,9 @@ static asset prefixes; no authenticated MCP or negotiated result is shared-cache
 
 ## Publishing and verification
 
-Rebuild once after adding the SDK: `docker compose up --build -d`. Local Compose
-still binds HTTP only to `127.0.0.1:8000`. Point `data.jobklick.it` to your hosting
-ingress and arrange a valid public HTTPS certificate separately. Keep FastAPI's
-port unpublished. If another proxy terminates HTTPS in front of Nginx, explicitly
-configure its trusted client-IP chain; do not trust arbitrary forwarded headers.
-No public DNS, Cloudflare settings or production service is changed by this PR.
+Rebuild once after adding the SDK: `docker compose up --build -d`. Compose binds
+HTTP only to `127.0.0.1:8001` and keeps FastAPI's port unpublished. Configure your reverse proxy to overwrite X-Real-IP.
+Nginx trusts this header only from the Compose gateway.
 
 DNS-AID is still an Internet-Draft. After HTTPS and HTTP/2 are confirmed, an operator
 may publish a DNSSEC-signed discovery SVCB record, adapting the scanner's private
