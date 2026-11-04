@@ -97,7 +97,7 @@ def test_explicit_expiration_during_partial_crawl_is_scoped_to_board_and_source_
 
     source_updates = [
         call.args[0]
-        for call in db.execute.call_args_list
+        for call in db.execute.call_args_list + db.scalars.call_args_list
         if isinstance(call.args[0], Update) and call.args[0].table.name == "job_sources"
     ]
     assert len(source_updates) == 1

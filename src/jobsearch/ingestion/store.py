@@ -1,4 +1,4 @@
-from dataclasses import asdict
+from dataclasses import asdict, astuple
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import uuid4
@@ -11,7 +11,7 @@ from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import EUROPE, job_locations
 from jobsearch.ingestion.normalize import NormalizedJob, normalize
-from jobsearch.sources.base import CrawlResult
+from jobsearch.sources.base import CrawlResult, Location
 
 
 def _snapshot_expiry(snapshot: dict) -> datetime | None:
@@ -127,6 +127,10 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
     accepted, outside = 0, 0
     closed_ids = set(result.closed_source_ids)
     observed_ids = set()
+    # Only jobs whose source changed are re-derived; refreshing every job of the board
+    # cost ~6 queries per job each crawl (minutes per large board over a remote connection).
+    touched = set()
+    places: dict[tuple, list[Location]] = {}  # A board names the same few workplaces.
     if result.unchanged:
         # Membership is reusable only for a board previously committed successfully.
         if not db.scalar(
@@ -156,7 +160,11 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
             # Only European (or possibly European) jobs are kept: a job whose known
             # workplaces all lie outside Europe is neither stored nor embedded, and an
             # earlier copy closes like any job that left the feed.
-            locations = job_locations(db, raw.locations)
+            locations = []
+            for loc in raw.locations:
+                if (key := astuple(loc)) not in places:
+                    places[key] = job_locations(db, [loc])
+                locations.extend(places[key])
             if locations and all(loc.country and loc.country not in EUROPE for loc in locations):
                 outside += 1
                 closed_ids.add(raw.source_job_id)  # Also on partial crawls: it moved abroad.
@@ -189,25 +197,31 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                     company_id=company.id, source_job_id=raw.source_job_id, job_id=job_id
                 )
                 db.add(source)
+            snapshot = normalized.snapshot()
+            if not (existing and existing.closed_at is None and existing.snapshot == snapshot):
+                touched.add(source.job_id)
             source.canonical_url = normalized.fields["canonical_url"]
-            source.snapshot = normalized.snapshot()
+            source.snapshot = snapshot
             source.last_seen_at = now
             source.closed_at = None
             source.last_run_id = run.id
         db.flush()
         if result.complete:
-            db.execute(
-                update(JobSource)
-                .where(
-                    JobSource.company_id == company.id,
-                    JobSource.last_run_id.is_distinct_from(run.id),
-                    JobSource.closed_at.is_(None),
+            touched.update(
+                db.scalars(
+                    update(JobSource)
+                    .where(
+                        JobSource.company_id == company.id,
+                        JobSource.last_run_id.is_distinct_from(run.id),
+                        JobSource.closed_at.is_(None),
+                    )
+                    .values(closed_at=now)
+                    .returning(JobSource.job_id)
                 )
-                .values(closed_at=now)
             )
     closed_ids.difference_update(observed_ids)
     if closed_ids or result.closed_urls:
-        db.execute(
+        closing = (
             update(JobSource)
             .where(
                 JobSource.company_id == company.id,
@@ -219,10 +233,33 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 JobSource.closed_at.is_(None),
             )
             .values(closed_at=now)
+            .returning(JobSource.job_id)
         )
+        touched.update(db.scalars(closing))
     db.flush()
-    ids = list(db.scalars(select(JobSource.job_id).where(JobSource.company_id == company.id)))
-    for job_id in set(ids):
+    open_jobs = (
+        select(JobSource.job_id)
+        .where(JobSource.company_id == company.id, JobSource.closed_at.is_(None))
+        .scalar_subquery()
+    )
+    # A job seen unchanged only gets fresher; this source was just seen, so it is the newest.
+    db.execute(update(Job).where(Job.id.in_(open_jobs)).values(last_seen_at=now))
+    # Jobs without rules of the current version (RULE_VERSION bumped) are re-derived too.
+    touched.update(
+        db.scalars(
+            select(Job.id).where(
+                Job.id.in_(open_jobs),
+                ~select(JobAttribute.job_id)
+                .where(
+                    JobAttribute.job_id == Job.id,
+                    JobAttribute.method == "rule",
+                    JobAttribute.version == RULE_VERSION,
+                )
+                .exists(),
+            )
+        )
+    )
+    for job_id in sorted(touched, key=str):
         refresh_canonical(db, job_id)
     run.complete, run.finished_at = result.complete, now
     run.status = "success" if result.complete else "partial"

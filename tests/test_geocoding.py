@@ -229,6 +229,7 @@ def test_unresolved_location_is_kept_as_possibly_european(monkeypatch):
     db.get.return_value = source
     db.scalars.return_value = []
     monkeypatch.setattr("jobsearch.ingestion.store.job_locations", lambda db, locations: [])
+    monkeypatch.setattr("jobsearch.ingestion.store.refresh_canonical", lambda db, job_id: None)
     raw = SourceJob(
         "live-job",
         "Junior IT",
@@ -379,6 +380,7 @@ def test_jobs_only_outside_europe_are_not_stored(monkeypatch):
     )
     db = Mock(spec=Session)
     db.get.return_value = None
+    db.scalars.return_value = []
 
     def job(job_id, *cities):
         return SourceJob(

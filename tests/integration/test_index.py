@@ -26,6 +26,7 @@ from jobsearch.db.models import (
     JobSource,
     Place,
 )
+from jobsearch.ingestion import store
 from jobsearch.ingestion.normalize import normalize
 from jobsearch.ingestion.store import persist
 from jobsearch.search import SearchFilters, search
@@ -207,6 +208,29 @@ def test_partial_crawls_do_not_close_jobs_but_complete_disappearance_does(db):
     assert job.closed_at is None
     run(db, company, [], complete=True)
     assert job.closed_at is not None
+
+
+def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):
+    company = make_company(db)
+    run(db, company, [source_job()])
+    job = db.scalar(select(Job))
+    first_seen = job.last_seen_at
+    refreshed = []
+    original = store.refresh_canonical
+    monkeypatch.setattr(
+        store,
+        "refresh_canonical",
+        lambda db, job_id: refreshed.append(job_id) or original(db, job_id),
+    )
+    run(db, company, [source_job()])
+    db.refresh(job)
+    assert refreshed == []  # Same snapshot: no per-job re-derivation.
+    assert job.last_seen_at > first_seen
+    run(db, company, [], complete=True)
+    assert job.closed_at is not None
+    run(db, company, [source_job()])  # Back in the feed: reopened.
+    db.refresh(job)
+    assert job.closed_at is None
 
 
 def test_cross_source_dedup_survives_loss_of_one_source(db):
