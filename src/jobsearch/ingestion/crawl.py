@@ -78,9 +78,8 @@ class Validators:
         return self.rows.get(url, {})
 
 
-# ponytail: sync SQLAlchemy runs in a thread so one board's DB work no longer stalls every
-# other board's HTTP. One slot keeps writes serialized as before (boards share canonical
-# jobs; parallel persists could race on them); more slots only if DB time dominates.
+# Sync SQLAlchemy runs in threads so one board's DB work never stalls every other board's
+# HTTP. CRAWL_DB_CONCURRENCY boards may save at once (set per crawl in crawl_all).
 DB_SLOTS = asyncio.Semaphore(1)
 
 
@@ -127,7 +126,9 @@ def recently_outside_europe():
 
 
 async def crawl_all() -> list[dict]:
+    global DB_SLOTS
     config = settings()
+    DB_SLOTS = asyncio.Semaphore(config.crawl_db_concurrency)
     recently_empty = recently_outside_europe()
     with session() as db:
         expired = expire_stored_sources(db)

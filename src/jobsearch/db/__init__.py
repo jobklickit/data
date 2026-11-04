@@ -10,8 +10,15 @@ from jobsearch.config import settings
 @lru_cache
 def engine():
     url = settings().database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    # Crawl DB slots plus the crawl's advisory-lock connection and one spare.
+    size = max(5, settings().crawl_db_concurrency + 2)
     return create_engine(
-        url, pool_size=5, max_overflow=0, pool_timeout=5, pool_pre_ping=True, hide_parameters=True
+        url,
+        pool_size=size,
+        max_overflow=0,
+        pool_timeout=5,
+        pool_pre_ping=True,
+        hide_parameters=True,
     )
 
 

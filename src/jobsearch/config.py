@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     crawl_interval_seconds: float = Field(2, ge=1)
     # Requests in flight across all hosts; each host still gets one per crawl_interval.
     crawl_global_concurrency: int = Field(8, ge=1, le=32)
+    # Boards saving to the database at once. 1 keeps writes serialized (no two boards race
+    # on a shared canonical job); raise it when the database is remote. A write conflict
+    # fails one board's save, retried next crawl.
+    crawl_db_concurrency: int = Field(1, ge=1, le=16)
     # Large Greenhouse boards with content=true reach ~45 MB (Anduril, 2026-10). Peak crawl
     # memory is about 2 x crawl_max_bytes x crawl_global_concurrency (~1 GB at defaults);
     # lower either if the crawl container is tight.

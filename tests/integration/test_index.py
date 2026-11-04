@@ -222,6 +222,7 @@ def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypa
         "refresh_canonical",
         lambda db, job_id: refreshed.append(job_id) or original(db, job_id),
     )
+    db.expire_all()  # Compare against the snapshot as Postgres returns it (JSONB round trip).
     run(db, company, [source_job()])
     db.refresh(job)
     assert refreshed == []  # Same snapshot: no per-job re-derivation.

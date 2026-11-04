@@ -204,7 +204,7 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
         raise Unavailable
 
     monkeypatch.setattr(module, "session", database)
-    monkeypatch.setattr(module, "settings", lambda: SimpleNamespace())
+    monkeypatch.setattr(module, "settings", lambda: SimpleNamespace(crawl_db_concurrency=1))
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: events.append("expiry") or 0)
     monkeypatch.setattr(module, "PoliteClient", unavailable_client)
     with pytest.raises(Unavailable):
