@@ -87,9 +87,7 @@
         href={`${jobklickOrigin}/jobs/new?url=${encodeURIComponent(job.canonical_url)}`}
         >In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
       >{/if}
+    <a class="btn" href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
   </div>
-  <p class="hint">
-    <a href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
-  </p>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
 </article>
