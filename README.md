@@ -394,6 +394,9 @@ outstanding part of M1. See [sources, terms and verification](docs/sources.md).
 3. Retrieve German full text using `websearch_to_tsquery` and `ts_rank_cd`.
 4. Fuse ranks with `wv/(k+vector_rank) + wt/(k+text_rank)`, zero for missing branches.
 5. Break ties by stable job ID; return branch ranks and score.
+6. Spread publishers (relevance order only): within every 10 ranks at most `PUBLISHER_CAP`
+   (default 2) jobs per publisher; the others move down in their order, never out. Boards
+   that list the same job count as one publisher. Moved jobs carry `moved_for_variety`.
 
 Defaults: equal weights, `k=60`, 200 candidates per branch. FTS weights title above
 company/location above description. Empty queries browse by last seen. Pagination is

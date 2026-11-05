@@ -1,5 +1,6 @@
 import asyncio
 import gzip
+import socket
 import zlib
 from pathlib import Path
 
@@ -480,6 +481,49 @@ def test_robots_redirect_to_the_vendor_marks_a_tenant_gone(no_network):
             # A custom domain without a robots file is unavailable, not gone.
             with pytest.raises(CrawlDenied) as denied:
                 await client.get("https://moved.recruitee.com/api/offers/")
+            assert not isinstance(denied.value, TenantGone)
+
+    asyncio.run(run())
+
+
+def test_a_host_without_dns_is_gone_but_a_resolving_move_is_denied(no_network, monkeypatch):
+    def public_host(url):
+        if "dead" in url:
+            raise socket.gaierror(socket.EAI_NONAME, "nodename nor servname provided")
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        target = (
+            "https://dead.example.net/jobs"
+            if "rexx" in request.url.host
+            else "https://new.example.net/"
+        )
+        return httpx.Response(301, headers={"Location": target})
+
+    online = True
+
+    def getaddrinfo(host, *args, **kwargs):  # The offline guard's well-known name.
+        if not online:
+            raise socket.gaierror(socket.EAI_NONAME, "offline")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))]
+
+    monkeypatch.setattr("jobsearch.sources.http.public_host", public_host)
+    monkeypatch.setattr("jobsearch.sources.http.socket.getaddrinfo", getaddrinfo)
+
+    async def run():
+        nonlocal online
+        async with PoliteClient(config(), transport=httpx.MockTransport(handler)) as client:
+            online = False  # Every name fails: the crawler is offline, nothing is gone.
+            with pytest.raises(socket.gaierror):
+                await client.get("https://dead.example.org/jobs")
+            online = True
+            with pytest.raises(TenantGone, match="does not resolve: dead.example.net"):
+                await client.get_unconditional("https://k.rexx.example/jobs", same_origin=True)
+            with pytest.raises(TenantGone, match="does not resolve: dead.example.org"):
+                await client.get("https://dead.example.org/jobs")
+            with pytest.raises(CrawlDenied, match="configured source origin") as denied:
+                await client.get_unconditional("https://moved.example.org/jobs", same_origin=True)
             assert not isinstance(denied.value, TenantGone)
 
     asyncio.run(run())

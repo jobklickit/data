@@ -37,7 +37,6 @@
   // Without a query the server only sorts; rank "—" and a sort-only reason add nothing.
   const ranked = $derived(view.results.some((job) => job.rank_label !== "—"));
   const first = $derived((view.page - 1) * 100 + 1);
-  const allCountries = $derived(searchURL(view.filters, { countries: ["ANY"], page: 1 }));
   const known = (label: string) => (label === "k. A." ? "–" : label);
   function navigate(event: MouseEvent, url: string) {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -94,11 +93,7 @@
         {#if view.result_count}<strong>{first}–{first + view.result_count - 1}</strong> von {view.candidate_count}
           Treffern{:else}<strong>0 Treffer</strong
           >{/if}{#if !view.filters.countries.includes("ANY")}<span class="hint">
-            in Deutschland, Österreich und der Schweiz · <a
-              href={allCountries}
-              onclick={(event) => navigate(event, allCountries)}
-              >auch andere Länder und Stellen ohne erkennbares Land</a
-            ></span
+            in Deutschland, Österreich und der Schweiz</span
           >{/if}
       </p>
       <label class="sort-control"
@@ -169,7 +164,12 @@
                   >{job.company_name} · {job.offer_type !== "job"
                     ? job.offer_label
                     : job.employment_label}</span
-                >{#if ranked && job.ranking_explanation.length}<span class="job-reasons"
+                >{#if job.ranking?.sources?.length && view.filters.s.length}<span
+                    class="job-reasons"
+                    >Über {job.ranking.sources
+                      .map((index) => `@${view.filters.s[index]}`)
+                      .join(", ")}</span
+                  >{/if}{#if ranked && job.ranking_explanation.length}<span class="job-reasons"
                     >{job.ranking_explanation.slice(0, 2).join(" · ")}</span
                   >{/if}<span class="job-meta-inline"
                   >{job.location_label}{#if job.remote_label !== "k. A."}{` · ${job.remote_label}`}{/if}{#if job.salary_label !== "k. A."}{` · ${job.salary_label}`}{/if}</span

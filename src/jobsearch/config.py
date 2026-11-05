@@ -30,13 +30,16 @@ class Settings(BaseSettings):
     crawl_max_bytes: int = Field(67_108_864, ge=1024)
     generic_max_pages: int = Field(50, ge=1, le=500)
     generic_max_depth: int = Field(2, ge=0, le=5)
+    generic_max_job_pages: int = Field(500, ge=0, le=5000)  # Pages a job sitemap lists.
     successfactors_max_pages: int = Field(100, ge=1, le=500)
     ba_enabled: bool = False
     ba_access_confirmed: bool = False
     ba_page_limit: int = Field(5, ge=1, le=1000)
     # Off: German full-text search only, no model in RAM.
-    # On (SEMANTIC_SEARCH=1): the API loads the embedding model and fuses both rankings.
+    # On (SEMANTIC_SEARCH=1): the API loads the int8 query model and fuses both rankings.
     semantic_search: bool = False
+    # The API's int8 query model (scripts/quantize_query_model.py); /app/query-model in the image.
+    query_model_dir: str = "query-model"
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_revision: str = "97e13e802c05f5dbe5a86832df6d6f68b252e885"
     embedding_dimensions: int = Field(384, ge=1, le=2000)
@@ -51,6 +54,8 @@ class Settings(BaseSettings):
     rrf_vector_weight: float = Field(1, ge=0)
     rrf_text_weight: float = Field(1, ge=0)
     rrf_k: int = Field(60, ge=1)
+    # Relevance order: at most this many jobs per publisher in every 10 ranks; 0 turns it off.
+    publisher_cap: int = Field(2, ge=0, le=10)
     api_requests_per_minute: int = Field(30, ge=1)
     web_requests_per_minute: int = Field(20, ge=1)
     rate_limit_secret: str = "replace-before-public-use"
@@ -65,6 +70,12 @@ class Settings(BaseSettings):
     extraction_budget_usd: Decimal = Field(Decimal("0.25"), ge=0)
     extraction_input_usd_per_million: Decimal = Field(Decimal("0.50"), ge=0)
     extraction_output_usd_per_million: Decimal = Field(Decimal("2.00"), ge=0)
+    # On-device model for posting fields during native crawls (jobsearch.local_model):
+    # an OpenAI-compatible base URL on this machine, e.g. http://127.0.0.1:8088/v1.
+    # Empty = disabled. Separate from extraction_*: no budget ledger, never remote.
+    local_model_url: str = ""
+    local_model_name: str = ""
+    local_model_timeout_seconds: float = Field(20, gt=0, le=120)
 
     @field_validator("public_base_url")
     @classmethod

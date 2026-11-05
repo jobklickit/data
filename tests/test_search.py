@@ -449,7 +449,7 @@ def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction(
         .where(*conditions(MagicMock(), SearchFilters()))
         .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     )
-    assert "job_locations.country IN ('DE', 'AT', 'CH')" in sql
+    assert "job_locations.country IN ('DE', 'AT', 'CH', 'EU')" in sql
     assert "NOT (EXISTS" in sql
     assert SearchFilters(countries=["nl", "NL", "de"]).countries == ["NL", "DE"]
     assert SearchFilters(countries=["any", "DE"]).countries == ["ANY"]
@@ -462,5 +462,60 @@ def test_keyword_only_search_runs_without_an_encoder_or_vector_query():
     job_id = uuid4()
     db.scalars.side_effect = [[job_id], []]  # full-text ids, then the page's job rows
     found = search_module.search(db, None, SearchFilters(q="Pflege"))
-    db.execute.assert_not_called()  # the vector branch is the only db.execute in search()
+    # No vector query; the only db.execute left is the publisher lookup for the cap.
+    assert all("job_embeddings" not in str(c.args[0]) for c in db.execute.call_args_list)
     assert found["ids"] == [job_id]
+
+
+def test_publisher_cap_spreads_the_top_and_keeps_every_job():
+    from jobsearch.search import publisher_groups, spread_publishers
+
+    # Jobs 0-5 from publisher A (boards 1 and 2 are aliases: job 0 is on both), 6-14 others.
+    class FakeDb:
+        def execute(self, _):
+            return [(0, 1), (0, 2), *((j, 1 if j % 2 else 2) for j in range(1, 6))] + [
+                (j, 100 + j) for j in range(6, 15)
+            ]
+
+    groups = publisher_groups(FakeDb(), list(range(15)))
+    assert len({groups[j] for j in range(6)}) == 1  # aliases merged into one publisher
+    ranked = [(j, {}) for j in range(15)]
+    spread = spread_publishers(ranked, groups, cap=2)
+    order = [j for j, _ in spread]
+    assert sorted(order) == list(range(15))  # moved down, never out
+    assert order[:10] == [0, 1, 6, 7, 8, 9, 10, 11, 12, 13]  # A twice, then the others
+    # Next block: only A and one other publisher are left, so it fills up in rank order.
+    assert order[10:] == [2, 3, 4, 5, 14]
+    moved = {j for j, row in spread if row["moved_for_variety"]}
+    assert moved == {2, 3, 4, 5}
+
+
+def test_saved_search_query_becomes_filters_with_the_bars_extra_words():
+    from jobsearch.search import saved_filters
+
+    filters = saved_filters(
+        "q=Pflege&locations=T%C3%BCbingen&locations=Reutlingen&radius_km=30&page=7&sort=title_asc",
+        "Teilzeit",
+    )
+    assert filters.q == "Pflege Teilzeit"
+    assert filters.locations == ["Tübingen", "Reutlingen"] and filters.radius_km == 30
+    assert filters.page == 1 and filters.sort == "title_asc"  # a saved search starts on page 1
+    with pytest.raises(ValueError):
+        saved_filters("q=" + "x" * 5000)
+    with pytest.raises(ValueError):
+        saved_filters("radius_km=nonsense")
+
+
+def test_combined_searches_are_or_merged_and_name_their_sources(monkeypatch):
+    from jobsearch.search import search_many
+
+    lists = {"A": [(1, {}), (2, {})], "B": [(3, {}), (2, {})]}
+    monkeypatch.setattr(search_module, "rank", lambda db, enc, f: lists[f.q])
+    monkeypatch.setattr(search_module, "page_of", lambda db, ranked, page: ranked)
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    ranked = search_many(None, None, [SearchFilters(q="A"), SearchFilters(q="B")], 1, "relevance")
+    order = [job_id for job_id, _ in ranked]
+    assert order[0] == 2  # found by both searches
+    assert sorted(order) == [1, 2, 3]  # OR: everything either search found, once
+    sources = {job_id: row["sources"] for job_id, row in ranked}
+    assert sources == {1: [0], 2: [0, 1], 3: [1]}

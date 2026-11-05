@@ -129,6 +129,7 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     "HTMLButtonElement",
     "HTMLAnchorElement",
     "Event",
+    "CustomEvent", // "suggestpick"; Node's own CustomEvent never reaches happy-dom listeners
     "MouseEvent",
     "KeyboardEvent",
     "MutationObserver",
@@ -184,8 +185,10 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     return node;
   };
   const button = (text) => {
-    const node = [...window.document.querySelectorAll("button")].find((node) =>
-      node.textContent.includes(text),
+    const node = [...window.document.querySelectorAll("button")].find(
+      (node) =>
+        // Icon-only buttons are found by their aria-label.
+        node.textContent.includes(text) || node.getAttribute("aria-label") === text,
     );
     assert.ok(node, `Missing button ${text}`);
     return node;
@@ -200,13 +203,15 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     node.checked = true;
     node.dispatchEvent(new window.Event("change", { bubbles: true }));
   };
-  async function setup(url = "/", { small = false, searchError = null } = {}) {
+  async function setup(url = "/", { small = false, searchError = null, savedSearches = [] } = {}) {
     await cleanup();
     smallScreen = small;
     requests = [];
     locationSuccess = undefined;
     window.history.replaceState(null, "", url);
     window.localStorage.clear();
+    if (savedSearches.length)
+      window.localStorage.setItem("jobsearch.searches.v1", JSON.stringify(savedSearches));
     window.document.body.innerHTML = '<div id="app"></div>';
     responder = (parsed) => {
       if (parsed.pathname === "/web/config") return config;
@@ -337,6 +342,10 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
       () => window.document.querySelectorAll('.suggest-list [role="option"]').length === 1,
     );
     assert.equal(find('.suggest-list [role="option"]').textContent, "70173Stuttgart");
+    assert.ok(
+      find('.suggest-list [role="option"] svg path').getAttribute("d").startsWith("M12 21"),
+      "pin",
+    );
     find("#location").dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
     );
@@ -349,6 +358,151 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     const request = requests.find((item) => item.url.pathname === "/web/suggest");
     assert.equal(request.url.searchParams.get("kind"), "place");
     assert.equal(request.url.searchParams.get("q"), "701");
+    await cleanup();
+  });
+
+  await t.test("the search box suggests employers and adds a picked one as a filter", async () => {
+    await setup();
+    responder = (
+      (previous) => (parsed) =>
+        parsed.pathname === "/web/suggest"
+          ? [{ value: "Robert Bosch GmbH", label: "12 offen" }]
+          : previous(parsed)
+    )(responder);
+    input("#q", "Werkstudent Bos");
+    find("#q").focus();
+    await waitFor(
+      () => window.document.querySelectorAll('.suggest-list [role="option"]').length === 1,
+    );
+    assert.equal(
+      find('.suggest-list [role="option"]').textContent,
+      "Robert Bosch GmbHUnternehmen · 12 offen",
+    );
+    const iconOf = (node) => node.querySelector("svg path").getAttribute("d");
+    assert.ok(iconOf(find('.suggest-list [role="option"]')).startsWith("M6 2h12"), "building");
+    const suggestion = requests.find((item) => item.url.pathname === "/web/suggest");
+    assert.equal(suggestion.url.searchParams.get("kind"), "company");
+    assert.equal(suggestion.url.searchParams.get("q"), "Bos", "only the word being typed");
+    const searches = requests.filter((item) => item.url.pathname === "/web/search").length;
+    find("#q").dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    find("#q").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(
+      () => requests.filter((item) => item.url.pathname === "/web/search").length > searches,
+    );
+    const search = requests.filter((item) => item.url.pathname === "/web/search").at(-1);
+    assert.deepEqual(search.url.searchParams.getAll("companies"), ["Robert Bosch GmbH"]);
+    assert.equal(search.url.searchParams.get("q"), "Werkstudent");
+    await runtime.tick();
+    assert.equal(find("#q").value, "Werkstudent", "the half-typed word leaves the text");
+    await cleanup();
+  });
+
+  await t.test("the search box's x clears the search: results, URL and box", async () => {
+    await setup("/?q=Pflege+Praktikum");
+    assert.equal(find("#q").value, "Pflege Praktikum");
+    const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
+    const before = searches().length;
+    button("Suche löschen").click();
+    await waitFor(() => searches().length > before);
+    assert.equal(searches().at(-1).url.searchParams.get("q"), "");
+    assert.equal(new URL(window.location.href).searchParams.get("q") ?? "", "");
+    assert.equal(find("#q").value, "");
+    assert.equal(window.document.activeElement, find("#q"));
+    assert.equal(window.document.querySelector(".search-clear"), null, "no x while empty");
+    await cleanup();
+  });
+
+  await t.test("another place can be added only after the first one", async () => {
+    await setup();
+    const add = () => button("Weiterer Ort");
+    assert.equal(add().disabled, true, "no first place yet");
+    input("#location", "Stuttgart");
+    await runtime.tick();
+    assert.equal(add().disabled, false);
+    assert.equal(button("Ort ausschließen").disabled, false, "exclusions don't need a place");
+    await cleanup();
+  });
+
+  await t.test("the theme toggle shows the current design like jobklick.it", async () => {
+    await setup();
+    window.document.documentElement.dataset.theme = "light";
+    const toggle = find(".theme-toggle");
+    const icon = () => toggle.querySelector("path").getAttribute("d");
+    toggle.click(); // light -> dark
+    await runtime.tick();
+    assert.equal(window.document.documentElement.dataset.theme, "dark");
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.ok(icon().startsWith("M20.985"), "moon in dark mode");
+    toggle.click();
+    await runtime.tick();
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    assert.ok(icon().startsWith("M8 12a4 4"), "sun in light mode");
+    await cleanup();
+  });
+
+  await t.test(
+    "@ combines saved searches as chips; each request carries their queries",
+    async () => {
+      const pflege = { name: "Pflege Tübingen", query: "q=Pflege&locations=T%C3%BCbingen" };
+      const python = { name: "Werkstudent Python", query: "q=Werkstudent+Python" };
+      const combo = { name: "Beides", query: "s=Pflege+T%C3%BCbingen" };
+      await setup("/", { savedSearches: [pflege, python, combo] });
+      const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
+      const options = () => [...window.document.querySelectorAll('.suggest-list [role="option"]')];
+      async function pickRef(text) {
+        find("#q").focus(); // typing happens in a focused field
+        input("#q", text);
+        await waitFor(() => options().length > 0);
+        const before = searches().length;
+        find("#q").dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+        );
+        find("#q").dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+        await waitFor(() => searches().length > before);
+        return searches().at(-1).url.searchParams;
+      }
+      find("#q").focus();
+      input("#q", "@");
+      await waitFor(() => options().length > 0);
+      assert.deepEqual(
+        options().map((node) => node.dataset.value),
+        ["Pflege Tübingen", "Werkstudent Python"],
+        "a combination isn't offered for combining again",
+      );
+      let params = await pickRef("Teilzeit @Pfl");
+      assert.deepEqual(params.getAll("combine"), [pflege.query]);
+      assert.deepEqual(params.getAll("s"), ["Pflege Tübingen"]);
+      assert.equal(params.get("q"), "Teilzeit", "the @ text leaves the box, other words stay");
+      assert.deepEqual(new URL(window.location.href).searchParams.getAll("s"), ["Pflege Tübingen"]);
+      assert.equal(find("#location").closest("fieldset").disabled, true, "panel greyed out");
+      input("#q", "Teilzeit @");
+      await waitFor(() => options().length > 0);
+      assert.deepEqual(
+        options().map((node) => node.dataset.value),
+        ["Werkstudent Python"],
+        "a search that's already a chip isn't offered again",
+      );
+      params = await pickRef("Teilzeit @werk");
+      assert.deepEqual(params.getAll("combine"), [pflege.query, python.query]);
+      assert.equal(window.document.querySelectorAll(".search-ref").length, 2);
+      const before = searches().length;
+      button("Gespeicherte Suche entfernen: Pflege Tübingen").click();
+      await waitFor(() => searches().length > before);
+      assert.deepEqual(searches().at(-1).url.searchParams.getAll("combine"), [python.query]);
+      await cleanup();
+    },
+  );
+
+  await t.test("a referenced saved search that's gone is dropped with a notice", async () => {
+    await setup("/?s=Gibt+es+nicht");
+    const request = requests.filter((item) => item.url.pathname === "/web/search").at(-1);
+    assert.deepEqual(request.url.searchParams.getAll("combine"), []);
+    assert.deepEqual(request.url.searchParams.getAll("s"), []);
+    assert.match(find(".search-notice").textContent, /nicht gefunden: Gibt es nicht/);
     await cleanup();
   });
 

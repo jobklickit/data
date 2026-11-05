@@ -37,6 +37,7 @@ export const defaultFilters: Filters = {
   page: 1,
   attributes: [],
   attributes_absent: [],
+  s: [],
 };
 
 export function cloneFilters(filters: Filters): Filters {

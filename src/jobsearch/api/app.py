@@ -26,17 +26,20 @@ from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
-from jobsearch.embeddings import Encoder, InferenceBusy
+from jobsearch.embeddings import InferenceBusy, QueryEncoder
 from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
+    MAX_COMBINED,
     PAGE_SIZE,
     REGION_LABELS,
     SearchFilters,
     UnknownLocation,
     public_job,
     resolve_location,
+    saved_filters,
     search,
     search_areas,
+    search_many,
 )
 from jobsearch.stats import stats_snapshot, stored_summary
 from jobsearch.web.presentation import (
@@ -68,7 +71,7 @@ def per_minute(key: str, compute) -> dict:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Models are prepared during setup, never downloaded by a search request.
-    app.state.encoder = Encoder() if settings().semantic_search else None
+    app.state.encoder = QueryEncoder() if settings().semantic_search else None
     origin = settings().public_base_url
     parsed_origin = urlsplit(origin)
     public_host = parsed_origin.hostname
@@ -420,11 +423,18 @@ def degree_status(db, jobs: list[dict]) -> None:
             job["degree_label"] = "Widersprüchliche Angaben"
 
 
+class InvalidSavedSearch(ValueError):
+    pass
+
+
 @app.get("/web/search", response_model=SearchView, include_in_schema=False)
 def web_search(
     request: Request,
     filters: Annotated[SearchFilters, Query()],
     selected: UUID | None = None,
+    # Saved searches combined with OR (the search bar's @-references), each its URL query.
+    # Their own filters apply; of the outer ones only q (added to each), sort and page.
+    combine: Annotated[list[str], Query(max_length=MAX_COMBINED)] = [],  # noqa: B006
 ):
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
@@ -434,12 +444,22 @@ def web_search(
     with session() as db:
         summary = per_minute("summary", lambda: stored_summary(db))
         try:
-            areas = search_areas(db, filters)
+            filter_sets = []
+            for saved in combine:
+                try:
+                    filter_sets.append(saved_filters(saved, filters.q))
+                except ValueError as exc:  # pydantic's ValidationError included
+                    raise InvalidSavedSearch("Eine gespeicherte Suche ist ungültig") from exc
+            areas = [area for each in filter_sets or [filters] for area in search_areas(db, each)]
             first_area = next((area for area in areas if not area["excluded"]), None)
             if first_area is not None:
                 origin = {key: first_area[key] for key in ("lat", "lon")}
             # Validate before decoration: its dict expansion must never copy internal fields.
-            found = search(db, request.app.state.encoder, filters)
+            found = (
+                search_many(db, request.app.state.encoder, filter_sets, filters.page, filters.sort)
+                if filter_sets
+                else search(db, request.app.state.encoder, filters)
+            )
             payload = SearchResponse.model_validate(found)
             results = [
                 decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
@@ -498,7 +518,7 @@ def web_search(
                             "precision": precision,
                         }
                     )
-        except UnknownLocation as exc:
+        except (UnknownLocation, InvalidSavedSearch) as exc:
             error = str(exc)
             areas, points, origin = [], [], None
     return {

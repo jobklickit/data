@@ -257,7 +257,8 @@ def test_bare_origin_starts_from_robots_sitemaps_and_survives_a_broken_home_page
     )
     result = asyncio.run(Generic().crawl(fetcher, root, "Example"))
     assert len(result.jobs) == 1
-    assert fetcher.calls == [sitemap, root, SEED + "/jobs/42"]
+    # A posting its job sitemap lists comes before the (broken) home page.
+    assert fetcher.calls == [sitemap, SEED + "/jobs/42", root]
 
 
 def test_missing_guessed_sitemap_is_not_reported_as_unavailable():
@@ -292,3 +293,236 @@ def test_rexx_detail_pages_count_as_job_links():
     )
     assert _candidate(detail, seed, seed) == detail
     assert _candidate("/impressum.html", seed, seed) is None
+
+
+def test_job_post_type_sitemaps_are_visited_before_other_children():
+    index = b"""<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <sitemap><loc>https://k.example/post-sitemap.xml</loc></sitemap>
+    <sitemap><loc>https://k.example/page-sitemap.xml</loc></sitemap>
+    <sitemap><loc>https://k.example/stellenanzeigen-sitemap.xml</loc></sitemap>
+    </sitemapindex>"""
+    links, _ = generic._links(index, "https://k.example/sitemap_index.xml", "https://k.example/")
+    assert links[0] == "https://k.example/stellenanzeigen-sitemap.xml"
+
+
+KITA = "https://kitafrankfurt.de"
+POSTING = KITA + "/stellenanzeigen/paedagogische-fachkraft-nied-32-std-12508/"
+
+
+def kita_site(listed, extra=None):
+    urls = "".join(f"<url><loc>{url}</loc></url>" for url in listed)
+    pages = {
+        KITA + "/sitemap_index.xml": f"""<sitemapindex>
+        <sitemap><loc>{KITA}/page-sitemap.xml</loc></sitemap>
+        <sitemap><loc>{KITA}/stellenanzeigen-sitemap.xml</loc></sitemap></sitemapindex>""".encode(),
+        KITA + "/stellenanzeigen-sitemap.xml": f"<urlset>{urls}</urlset>".encode(),
+        KITA + "/page-sitemap.xml": b"<urlset></urlset>",
+        KITA + "/stellenanzeigen/": (FIXTURES / "generic/text-archive.html").read_bytes(),
+        KITA + "/stellenanzeigen/kategorie/": (FIXTURES / "generic/text-archive.html").read_bytes(),
+        POSTING: (FIXTURES / "generic/text-posting.html").read_bytes(),
+        KITA + "/stellenanzeigen/strukturiert/": job_body(),
+    }
+    pages.update(extra or {})
+    return pages
+
+
+def test_job_sitemap_page_without_jobposting_is_read_as_text(monkeypatch):
+    from jobsearch import local_model
+
+    monkeypatch.setattr(local_model, "posting_fields", lambda text: {})
+    listed = [
+        KITA + "/stellenanzeigen/",
+        KITA + "/stellenanzeigen/kategorie/",
+        POSTING,
+        KITA + "/stellenanzeigen/strukturiert/",
+    ]
+    fetcher = RecordedFetcher(kita_site(listed))
+    result = asyncio.run(Generic().crawl(fetcher, KITA + "/sitemap_index.xml", "kitafrankfurt"))
+    jobs = {job.source_job_id: job for job in result.jobs}
+    # Archive root and CollectionPage are skipped; the JobPosting page is parsed as before.
+    assert sorted(jobs) == ["42", POSTING]
+    assert jobs["42"].title == "IT Praktikum"
+    job = jobs[POSTING]
+    assert job.title == "Pädagogische Fachkraft (w/m/d)"
+    assert job.company_name == "KITA Frankfurt" and job.canonical_url == POSTING
+    # Neither the Organization address, the stripped footer nor a phone number is a place.
+    assert job.locations == []
+    assert "Pädagogische Fachkraft (w/m/d) für unser Kinderzentrum" in job.description
+    assert "Stellenanzeigen" not in job.description  # nav stripped
+    assert {"text_extracted", "text_extraction_skipped"} <= set(result.warnings)
+    assert not result.complete
+
+
+def test_text_posting_takes_a_stated_postcode_or_the_local_model_fields(monkeypatch):
+    from jobsearch import local_model
+    from jobsearch.sources.base import Location
+
+    page = (
+        b"<title>PTA (m/w/d) - Drachen Apotheke in Murnau</title>"
+        b'<meta property="og:site_name" content="Drachen Apotheke">'
+        b"<main><p>" + b"Wir suchen Verstaerkung. " * 14 + b"</p>"
+        b"<p>Drachen Apotheke, Obermarkt 1, 82418 Murnau</p></main>"
+    )
+    listed = [KITA + "/stellenanzeigen/pta/", KITA + "/stellenanzeigen/pka/"]
+    pages = kita_site(listed, {listed[0]: page, listed[1]: page})
+    monkeypatch.setattr(local_model, "posting_fields", lambda text: {})
+    result = asyncio.run(
+        Generic().crawl(RecordedFetcher(pages), KITA + "/sitemap_index.xml", "Board")
+    )
+    job = result.jobs[0]
+    assert job.title == "PTA (m/w/d)" and job.company_name == "Drachen Apotheke"
+    assert job.locations == [Location(city="Murnau", postal_code="82418", country="DE")]
+
+    fields = {"location": "Murnau, Deutschland", "employment": "Vollzeit"}
+    monkeypatch.setattr(local_model, "posting_fields", lambda text: fields)
+    result = asyncio.run(
+        Generic().crawl(RecordedFetcher(pages), KITA + "/sitemap_index.xml", "Board")
+    )
+    assert result.jobs[0].locations == [Location(city="Murnau, Deutschland")]
+    assert result.jobs[0].employment_hint == "Vollzeit"
+
+
+def test_fully_read_job_sitemap_closes_unlisted_known_postings_under_its_path(monkeypatch):
+    from jobsearch import local_model
+
+    monkeypatch.setattr(local_model, "posting_fields", lambda text: {})
+    old, elsewhere = KITA + "/stellenanzeigen/besetzt/", KITA + "/karriere/jobs/7"
+    extra = {old: b"<p>Diese Stelle ist besetzt.</p>", elsewhere: b"<p>Karriere</p>"}
+    known = {old: "old-id", elsewhere: "other-id", POSTING: POSTING}
+    pages = kita_site([POSTING, KITA + "/stellenanzeigen/strukturiert/"], extra)
+    result = asyncio.run(
+        Generic().crawl(
+            RecordedFetcher(pages, known_sources=known), KITA + "/sitemap_index.xml", "Board"
+        )
+    )
+    assert result.closed_urls == [old] and result.closed_source_ids == ["old-id"]
+    assert POSTING in {job.source_job_id for job in result.jobs} and not result.complete
+
+    # A listing not read in full within the budget closes nothing.
+    monkeypatch.setattr(
+        generic,
+        "settings",
+        lambda: SimpleNamespace(generic_max_pages=3, generic_max_depth=2, generic_max_job_pages=1),
+    )
+    result = asyncio.run(
+        Generic().crawl(
+            RecordedFetcher(pages, known_sources=known), KITA + "/sitemap_index.xml", "Board"
+        )
+    )
+    assert result.closed_urls == []
+
+
+def test_text_title_prefix_and_postcode_rules():
+    from jobsearch.sources.pagetext import _title, postcode_places
+
+    assert (
+        _title("Hausmeister (m/w/d) - Hönninger – Bauunternehmung", ["Hönninger – Bauunternehmung"])
+        == "Hausmeister (m/w/d)"
+    )
+    assert _title("Koch - Service | Gasthof", ["Anderer Name"]) == "Koch - Service | Gasthof"
+    assert postcode_places("Tel. 069 212 48793 Streik-Hotline") == []
+    assert postcode_places("in 60311 Frankfurt am Main arbeiten")[0].city == "Frankfurt am Main"
+    assert generic._prefix([KITA + "/job/a/", KITA + "/job/b"]) == "/job/"
+    assert generic._prefix([KITA + "/job/a/"]) == "/job/" and generic._prefix([KITA + "/a"]) is None
+
+
+def test_menu_pages_cannot_crowd_out_postings_a_job_sitemap_lists(monkeypatch):
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=4, generic_max_depth=2)
+    )
+    root = "https://example.org/"
+    index = "https://example.org/sitemap_index.xml"
+    jobs_map = "https://example.org/job-sitemap.xml"
+    postings = [f"{SEED}/jobs/{n}" for n in range(6)]
+
+    class RobotsFetcher(RecordedFetcher):
+        async def sitemaps(self, url):
+            return [index]
+
+        async def get_unconditional(self, url, *, same_origin=False):
+            self.pages.setdefault(url, (404, b""))  # Menu pages: content doesn't matter.
+            return await super().get_unconditional(url, same_origin=same_origin)
+
+    menu = "".join(f'<a href="/karriere/info-{n}/">Info</a>' for n in range(60))
+    pages = {
+        index: f"<sitemapindex><sitemap><loc>{jobs_map}</loc></sitemap></sitemapindex>".encode(),
+        root: f"<html><body>{menu}</body></html>".encode(),
+        jobs_map: (
+            "<urlset>" + "".join(f"<url><loc>{u}</loc></url>" for u in postings) + "</urlset>"
+        ).encode(),
+        **{u: job_body(str(n)) for n, u in enumerate(postings)},
+    }
+    fetcher = RobotsFetcher(pages)
+    asyncio.run(Generic().crawl(fetcher, root, "Example"))
+    assert set(postings) <= set(fetcher.calls)  # All six, although discovery allows only four.
+
+
+def test_a_sitemap_of_job_urls_only_gets_the_job_budget_but_no_text_extraction(monkeypatch):
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=2, generic_max_depth=2)
+    )
+    sitemap = "https://example.org/sitemap.xml.gz"  # BITE: not named like a job sitemap.
+    postings = [f"https://example.org/jobposting/{n}" for n in range(5)]
+    plain = "https://example.org/jobposting/plain"
+    pages = {
+        sitemap: (
+            "<urlset>"
+            + "".join(f"<url><loc>{u}</loc></url>" for u in [*postings, plain])
+            + "</urlset>"
+        ).encode(),
+        **{u: job_body(str(n)) for n, u in enumerate(postings)},
+        plain: b"<html><head><title>Koch (m/w/d) - Example</title></head><body><main>"
+        + b"Wir suchen einen Koch. " * 40
+        + b"</main></body></html>",
+    }
+    fetcher = RecordedFetcher(pages)
+    result = asyncio.run(Generic().crawl(fetcher, sitemap, "Example"))
+    assert set(postings) | {plain} <= set(fetcher.calls)  # Beyond the 2-page discovery budget.
+    assert len(result.jobs) == 5 and "text_extracted" not in result.warnings
+
+
+def test_a_job_hosts_plain_sitemap_is_read_as_text_without_its_start_page(monkeypatch):
+    """MHM HR (jobs.caritas-hamm.de): no JobPosting, a plain sitemap.xml of the job pages
+    plus the start page. On a job host that counts as a job sitemap; elsewhere it doesn't."""
+    from jobsearch import local_model
+
+    monkeypatch.setattr(local_model, "posting_fields", lambda text: {})
+    host = "https://jobs.caritas.example"
+    postings = [f"{host}/84{n}-erzieher-m-w-d/de/job.html" for n in range(2)]
+    gone = f"{host}/700-kuechenhilfe-m-w-d/job.html"
+    page = (
+        b"<html><head><title>Erzieher (m/w/d) | Bewerbungsportal</title>"
+        b'<meta property="og:site_name" content="Bewerbungsportal"></head><body>'
+        b'<main><div id="CookieBanner">Wir setzen Cookies ein.</div>'
+        + b"Wir suchen eine engagierte Fachkraft fuer unsere Kita. " * 10
+        + b"</main></body></html>"
+    )
+    sitemap = (
+        "<urlset>"
+        + "".join(f"<url><loc>{u}</loc></url>" for u in [f"{host}/index", *postings])
+        + "</urlset>"
+    ).encode()
+    pages = {
+        f"{host}/sitemap.xml": sitemap,
+        **dict.fromkeys(postings, page),
+        gone: b"<p>Diese Stelle ist besetzt.</p>",
+    }
+    result = asyncio.run(
+        Generic().crawl(
+            RecordedFetcher(pages, known_sources={gone: "gone-id"}),
+            f"{host}/sitemap.xml",
+            "Caritasverband",
+        )
+    )
+    assert sorted(job.source_job_id for job in result.jobs) == postings  # not /index
+    job = result.jobs[0]
+    assert (job.title, job.company_name) == ("Erzieher (m/w/d)", "Caritasverband")
+    assert "Cookies" not in job.description
+    assert result.closed_source_ids == ["gone-id"]  # the whole host is the job listing
+
+    # The same sitemap on an ordinary host stays exploration: no text postings.
+    other = {u.replace(host, "https://www.caritas.example"): v for u, v in pages.items()}
+    result = asyncio.run(
+        Generic().crawl(RecordedFetcher(other), "https://www.caritas.example/sitemap.xml", "C")
+    )
+    assert result.jobs == []

@@ -6,6 +6,20 @@ RUN bun install --frozen-lockfile
 COPY frontend/ ./
 RUN bun run --bun build  # type-check runs locally (make check)
 
+# The API's int8 query model. Quantizing takes about 3.5 GB, so it runs here on the build machine's own platform
+# (the output is the same file everywhere). Same model as EMBEDDING_MODEL/_REVISION;
+# the API refuses to start on a mismatch.
+FROM --platform=$BUILDPLATFORM python:3.12-slim AS query-model
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /build
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --extra embeddings --no-emit-project --no-hashes -o constraints.txt \
+    && uv pip install --system -c constraints.txt onnxruntime onnx huggingface-hub
+COPY scripts/quantize_query_model.py ./
+ARG EMBEDDING_MODEL=intfloat/multilingual-e5-small
+ARG EMBEDDING_REVISION=97e13e802c05f5dbe5a86832df6d6f68b252e885
+RUN python quantize_query_model.py "$EMBEDDING_MODEL" "$EMBEDDING_REVISION" /query-model
+
 FROM python:3.12-slim AS development
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models PYTHONUNBUFFERED=1
@@ -15,6 +29,7 @@ RUN uv sync --frozen --extra embeddings --no-dev --no-install-project
 COPY . .
 RUN uv sync --frozen --extra embeddings --no-dev && useradd --uid 10001 --create-home app \
     && mkdir /models && chown app:app /models
+COPY --from=query-model /query-model ./query-model
 USER app
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000

@@ -18,7 +18,7 @@ from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import Generic
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import PoliteClient, TenantGone, describe
+from jobsearch.sources.http import PlatformBlocked, PoliteClient, TenantGone, describe
 from jobsearch.sources.join import Join
 from jobsearch.sources.lever import Lever
 from jobsearch.sources.personio import Personio
@@ -126,19 +126,25 @@ def recently_outside_europe():
     )
 
 
+def crawlable():
+    """Enabled boards this crawl visits. IS NOT TRUE, not NOT: a never-crawled board has a
+    NULL status and time, and NOT NULL silently dropped all of them (42k boards, Nov 2026)."""
+    return and_(Company.enabled.is_(True), recently_outside_europe().is_not(True))
+
+
 async def crawl_all() -> list[dict]:
     global DB_SLOTS
     config = settings()
     DB_SLOTS = asyncio.Semaphore(config.crawl_db_concurrency)
-    recently_empty = recently_outside_europe()
     with session() as db:
         expired = expire_stored_sources(db)
         companies = interleave(
             list(
                 db.execute(
                     select(Company.id, Company.name, Company.ats_type, Company.board_url)
-                    .where(Company.enabled.is_(True), ~recently_empty)
-                    .order_by(Company.id)
+                    .where(crawlable())
+                    # Never-crawled first, then stalest: an interrupted crawl still advances.
+                    .order_by(Company.last_crawled_at.asc().nulls_first(), Company.id)
                 )
             )
         )
@@ -275,7 +281,9 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
         if run is not None:
             run.status, run.error_code = "failed", type(exc).__name__
             run.finished_at = now
-        if board is not None:
+        if board is not None and not isinstance(exc, PlatformBlocked):
+            # A skipped board keeps its last crawl time, so the stalest-first order
+            # tries it early next crawl.
             # One 404 can be a single page or a blip; only a second "gone" in a row
             # disables the board. seed() re-enables curated boards.
             disable = status == "aggregator" or (

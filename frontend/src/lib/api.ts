@@ -46,9 +46,15 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
   return data as T;
 }
 export const getConfig = () => getJSON<Config>("/web/config");
-export function getSearch(filters: Filters, selected?: string | null, signal?: AbortSignal) {
+export function getSearch(
+  filters: Filters,
+  selected?: string | null,
+  signal?: AbortSignal,
+  combine: string[] = [], // the saved queries behind filters.s, in the same order
+) {
   const params = serializeFilters(filters);
   if (selected) params.set("selected", selected);
+  for (const query of combine) params.append("combine", query);
   return getJSON<SearchView>("/web/search?" + params, signal);
 }
 export function getJob(id: string, filters?: Filters, signal?: AbortSignal) {

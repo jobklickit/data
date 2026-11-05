@@ -50,6 +50,16 @@ class NormalizedJob:
         }
 
 
+def remote_type(text: str) -> str:
+    """Unknown is distinct from remote: only what the title, source hint or office text
+    ("Remote - Europe", "Berlin (Hybrid)") states is classified."""
+    if re.search(r"hybrid", text, re.I):
+        return "hybrid"
+    if re.search(r"remote|homeoffice|home.office", text, re.I):
+        return "remote"
+    return "unknown"
+
+
 def salary_amount(value: Decimal | None) -> Decimal | None:
     if value is None:
         return None
@@ -138,17 +148,6 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
             re.I,
         )
     )
-    # Unknown is distinct from remote: only explicit hints/title are classified.
-    remote_text = title + " " + job.remote_hint
-    remote = (
-        "hybrid"
-        if re.search(r"hybrid", remote_text, re.I)
-        else (
-            "remote"
-            if re.search(r"remote|homeoffice|home.office", remote_text, re.I)
-            else "unknown"
-        )
-    )
     employment = []
     for kind, pattern in [
         ("full_time", r"full.time|vollzeit"),
@@ -162,6 +161,7 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
     dach = [loc.city for loc in locations if loc.country in COUNTRIES]
     others = [office for office in offices if office and office.split(",")[0].strip() not in dach]
     location_text = "; ".join(dict.fromkeys(dach + others))
+    remote = remote_type(" ".join((title, job.remote_hint, location_text)))
     minimum, maximum = salary_amount(job.salary_min), salary_amount(job.salary_max)
     if minimum is not None and maximum is not None and minimum > maximum:
         raise ValueError("Minimum salary exceeds maximum")

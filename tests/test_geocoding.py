@@ -403,3 +403,36 @@ def test_jobs_only_outside_europe_are_not_stored(monkeypatch):
     except StopIteration:
         pass
     assert stored == ["mixed"]  # the US-only job never reaches normalization or storage
+
+
+def test_unresolved_feed_places_name_their_country_or_region():
+    from jobsearch.ingestion.geocode import country_in_text, place_candidates
+
+    cases = {
+        "China": "CN",
+        "Slovakia": "SK",
+        "Texas": "US",
+        "Annapolis, MD": "US",
+        "Remote - California": "US",
+        "57 Spring Gardens, Manchester, M2 2BY": "GB",
+        "Remote - Europe": "EU",
+        "EMEA": "EU",
+        "deutschlandweit": "DE",
+        "Crans-Montana": "",
+        "Georgia": "",
+        "Remote": "",
+        "Field": "",
+        "Berlin, DE": "",
+    }
+    assert {text: country_in_text(text) for text in cases} == cases
+    assert place_candidates("Berlin (Hybrid)") == ["Berlin"]
+    assert "Schönaich" in place_candidates("Synapticon HQ - Schönaich")
+    assert "49401 Damme" in place_candidates("Klünenberg 15, 49401 Damme")
+
+
+def test_office_text_states_the_work_model():
+    from jobsearch.ingestion.normalize import remote_type
+
+    assert remote_type("Solutions Architect Remote - Europe") == "remote"
+    assert remote_type("Engineer Berlin (Hybrid)") == "hybrid"
+    assert remote_type("Engineer Cambridge, England") == "unknown"

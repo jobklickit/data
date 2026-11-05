@@ -17,3 +17,4 @@ data/commoncrawl/
 data/wdc/
 .env.*
 !.env.example
+query-model/

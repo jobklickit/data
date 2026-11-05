@@ -3,6 +3,7 @@ import logging
 import threading
 import unicodedata
 from functools import lru_cache
+from pathlib import Path
 
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
@@ -58,6 +59,60 @@ class Encoder:
 
     def query(self, query: str) -> list[float]:
         return self.cached_query(" ".join(unicodedata.normalize("NFKC", query).split()))
+
+
+class QueryEncoder(Encoder):
+    """Search queries on the int8 ONNX model (scripts/quantize_query_model.py), no torch:
+    job vectors use the full-precision Encoder."""
+
+    def __init__(self):
+        config = settings()
+        path = Path(config.query_model_dir)
+        source = f"{config.embedding_model}@{config.embedding_revision}"
+        if (path / "source").read_text().strip() != source:
+            raise ValueError(f"{path} is not {source}; rerun scripts/quantize_query_model.py")
+        ort = importlib.import_module("onnxruntime")
+        self.np = importlib.import_module("numpy")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = config.embedding_threads
+        options.inter_op_num_threads = 1
+        options.enable_cpu_mem_arena = False  # the arena kept peak batch memory after each query
+        self.session = ort.InferenceSession(
+            str(path / "model.onnx"), options, providers=["CPUExecutionProvider"]
+        )
+        if self.session.get_outputs()[0].shape[-1] != config.embedding_dimensions:
+            raise ValueError("Model dimensions differ from the configured database schema")
+        self.tokenizer = importlib.import_module("sentencepiece").SentencePieceProcessor(
+            model_file=str(path / "sentencepiece.bpe.model")
+        )
+        self.lock = threading.Lock()
+        self.cached_query = lru_cache(maxsize=config.query_cache_size)(self._query)
+
+    def token_ids(self, text: str) -> list[int]:
+        # XLM-R IDs: SentencePiece's plus one, its <unk> (0) becomes 3;
+        # <s> 0 ... </s> 2; 512 at most.
+        pieces = [i + 1 if i else 3 for i in self.tokenizer.encode(text)]
+        return [0, *pieces[:510], 2]
+
+    def encode(self, texts: list[str], prefix: str) -> list[list[float]]:
+        # One text at a time: no padding, so the E5 mean pooling is a plain mean over the tokens.
+        if not self.lock.acquire(timeout=0.05):
+            raise InferenceBusy("Local inference is busy")
+        try:
+            np = self.np
+            vectors = []
+            for text in texts:
+                ids = np.array([self.token_ids(prefix + text)], dtype=np.int64)
+                ones = np.ones_like(ids)
+                output = self.session.run(
+                    None, {"input_ids": ids, "attention_mask": ones, "token_type_ids": ones * 0}
+                )[0]
+                hidden = np.asarray(output)[0]
+                vector = hidden.mean(axis=0)
+                vectors.append((vector / np.linalg.norm(vector)).tolist())
+            return vectors
+        finally:
+            self.lock.release()
 
 
 def passage(job: Job) -> str:

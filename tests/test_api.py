@@ -186,7 +186,7 @@ def web(monkeypatch):
 
     encoder = MagicMock()
     monkeypatch.setattr(app_module.settings(), "semantic_search", True)
-    monkeypatch.setattr(app_module, "Encoder", lambda: encoder)
+    monkeypatch.setattr(app_module, "QueryEncoder", lambda: encoder)
     monkeypatch.setattr(app_module, "session", local_session)
     monkeypatch.setattr(auth, "session", local_session)
     monkeypatch.setattr(auth, "rate_limit", lambda db, identity, limit: None)
@@ -679,3 +679,30 @@ def test_employer_pages_point_to_the_contact_address(web):
         page = web.client.get(path, headers={"Accept": "text/markdown"})
         assert page.status_code == 200
         assert "jobklickit@jpkmiller.de" in page.text
+
+
+def test_combined_saved_searches_run_through_search_many(web, monkeypatch):
+    calls = []
+
+    def many(db, encoder, filter_sets, page, sort):
+        calls.append(([f.q for f in filter_sets], [f.locations for f in filter_sets], page, sort))
+        return {"results": [], "page": page, "has_more": False, "candidate_count": 0}
+
+    monkeypatch.setattr(app_module, "search_many", many)
+    response = web.client.get(
+        "/web/search",
+        params=[
+            ("q", "Teilzeit"),
+            ("sort", "last_seen"),
+            ("combine", "q=Pflege&locations=T%C3%BCbingen"),
+            ("combine", "q=Werkstudent+Python"),
+        ],
+    )
+    assert response.status_code == 200 and response.json()["error"] is None
+    assert calls == [
+        (["Pflege Teilzeit", "Werkstudent Python Teilzeit"], [["Tübingen"], []], 1, "last_seen")
+    ]
+    web.retrieval.assert_not_called()  # no ordinary search on top
+    assert web.client.get("/web/search", params=[("combine", "q=a")] * 6).status_code == 422
+    invalid = web.client.get("/web/search", params={"combine": "radius_km=nonsense"}).json()
+    assert invalid["error"] == "Eine gespeicherte Suche ist ungültig"

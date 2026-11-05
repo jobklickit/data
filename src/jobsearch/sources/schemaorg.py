@@ -276,7 +276,8 @@ def parse_document(
         result.warnings.append("structured_script_budget")
     for script in scripts[:500]:
         try:
-            for node in _objects(json.loads(script.string or script.get_text())):
+            # strict=False: CMS output often has raw control characters inside strings.
+            for node in _objects(json.loads(script.string or script.get_text(), strict=False)):
                 objects.append(node)
                 if len(objects) >= 20_000:
                     raise FeedError("Structured-data object budget exceeded")

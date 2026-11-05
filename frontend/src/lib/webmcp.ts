@@ -121,6 +121,7 @@ function rules(config: Config): Record<keyof Filters, Rule> {
     page: number(1, 1000),
     attributes: list(attributes, 20),
     attributes_absent: list(attributes, 20),
+    s: list(text(80), 5), // saved searches of this browser, by name
   };
 }
 function object(value: unknown): value is Record<string, unknown> {

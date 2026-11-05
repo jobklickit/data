@@ -96,6 +96,14 @@ def test_boards_without_possibly_european_jobs_are_rechecked_weekly_only():
     assert "job_locations.country = ''" in sql  # unknown country: maybe Europe, keep crawling
     assert "NOT (EXISTS (SELECT * \nFROM job_locations" in sql  # no workplace: keep crawling
     assert {"DE", "AT", "CH", "GB", "NO"} <= EUROPE and "US" not in EUROPE
+    from jobsearch.ingestion.crawl import crawlable
+
+    selected = str(
+        select(Company.id)
+        .where(crawlable())
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert "IS NOT true" in selected  # NULL for never-crawled boards must not exclude them
 
 
 def test_career_paths_on_main_domains_need_two_urls_and_prefer_the_list_path():

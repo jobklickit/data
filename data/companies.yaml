@@ -108,6 +108,45 @@ companies:
     board_url: https://join.vector.com/sitemap.xml
     discovery_source: https://jobs.vector.com/global/our-jobs
     enabled: false
+  # Aggregators on a hosted ATS: every posting reports the board's name, so the crawl's
+  # employer count can't flag them. Kept disabled so discovery can't re-add them.
+  # Jobgether reposts other companies' jobs ("listed on behalf of a partner company").
+  - name: jobgether (Aggregator)
+    ats_type: lever
+    board_url: https://api.lever.co/v0/postings/jobgether?mode=json
+    discovery_source: commoncrawl:CC-MAIN-2026-43-lever-ashby
+    enabled: false
+  # derjobmarkt: regional job portal reposting other employers' ads; detail pages 404 to the
+  # crawler (Nov 2026). jobs.badische-zeitung.de redirects to it. The URLs are the boards
+  # discovery created, so these rows disable them.
+  - name: derjobmarkt (Aggregator)
+    ats_type: generic
+    board_url: https://jobs.derjobmarkt.de/
+    discovery_source: commoncrawl:CC-MAIN-2026-43
+    enabled: false
+  - name: derjobmarkt.de (Aggregator)
+    ats_type: generic
+    board_url: https://derjobmarkt.de/jobs
+    discovery_source: commoncrawl:CC-MAIN-2026-43
+    enabled: false
+  - name: jobs.badische-zeitung.de (Aggregator)
+    ats_type: generic
+    board_url: https://jobs.badische-zeitung.de/
+    discovery_source: commoncrawl:CC-MAIN-2026-43
+    enabled: false
+  # MHM HR job site without JobPosting markup; its sitemap.xml lists only the job pages
+  # (and the start page), read as text (checked 2026-11-05). The site root redirects to a
+  # login that robots.txt disallows.
+  - name: Caritasverband Hamm e.V.
+    ats_type: generic
+    board_url: https://jobs.caritas-hamm.de/sitemap.xml
+    discovery_source: https://www.caritas-hamm.de/arbeitsplatz-caritas/jobs/jobs
+  # Svetness: about 5,000 near-identical "Personal Trainer" postings, none in DACH (Nov 2026).
+  - name: Svetness Personal Training (excluded)
+    ats_type: greenhouse
+    board_url: https://boards-api.greenhouse.io/v1/boards/svetness/jobs?content=true
+    discovery_source: commoncrawl:CC-MAIN-2026-39
+    enabled: false
   # JSON index of detail links; each detail page carries JSON-LD JobPosting (checked 2026-10-27).
   - name: Breuninger
     ats_type: generic

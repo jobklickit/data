@@ -49,7 +49,7 @@ def host(monkeypatch):
     budget = Mock()
     retrieval = Mock(side_effect=retrieve)
     monkeypatch.setattr(app_module.settings(), "semantic_search", True)
-    monkeypatch.setattr(app_module, "Encoder", encoder_factory)
+    monkeypatch.setattr(app_module, "QueryEncoder", encoder_factory)
     monkeypatch.setattr(app_module, "session", local_session)
     monkeypatch.setattr(auth, "session", local_session)
     monkeypatch.setattr(app_module, "require_key", authorization)

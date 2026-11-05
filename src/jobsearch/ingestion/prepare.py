@@ -1,0 +1,116 @@
+"""Re-derive stored jobs without crawling (`make prepare`), after a change to how fields
+are normalized. Each step works on stored source snapshots and returns the canonical jobs
+it changed, which are refreshed in the same transaction."""
+
+import logging
+from dataclasses import asdict
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from jobsearch.attributes import RULE_VERSION
+from jobsearch.db import session
+from jobsearch.db.attributes import JobAttribute
+from jobsearch.db.models import Job, JobLocation, JobSource
+from jobsearch.ingestion.geocode import EUROPE, job_locations
+from jobsearch.ingestion.normalize import remote_type
+from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
+from jobsearch.sources.base import Location
+
+logger = logging.getLogger(__name__)
+
+
+def locations(db: Session) -> set:
+    """Workplaces without a country, geocoded again from the office text the source gave
+    (location_text). A source whose workplaces now all lie outside Europe closes, as in
+    persist()."""
+    sources = db.scalars(
+        select(JobSource).where(
+            JobSource.closed_at.is_(None),
+            select(JobLocation.id)
+            .where(JobLocation.job_id == JobSource.job_id, JobLocation.country == "")
+            .exists(),
+        )
+    ).all()
+    places: dict[str, list[Location]] = {}  # 60k jobs share ~9k office strings.
+    touched, closed, now = set(), 0, datetime.now(UTC)
+    for source in sources:
+        snapshot = source.snapshot
+        kept = [loc for loc in snapshot["locations"] if loc.get("country")]
+        names = {loc["city"] for loc in kept}
+        found = [Location(**loc) for loc in kept]
+        for office in snapshot["fields"]["location_text"].split("; "):
+            if not office or office.split(",")[0].strip() in names:
+                continue
+            if office not in places:
+                places[office] = job_locations(db, [Location(city=office)])
+            found.extend(places[office])
+        new = [asdict(loc) for loc in found]
+        if new == snapshot["locations"]:
+            continue
+        if found and all(loc.country and loc.country not in EUROPE for loc in found):
+            source.closed_at = now
+            closed += 1
+        else:
+            source.snapshot = {**snapshot, "locations": new}  # A new dict: JSON change tracking.
+        touched.add(source.job_id)
+    logger.info("Locations: %d sources checked, %d closed outside Europe", len(sources), closed)
+    return touched
+
+
+def remote(db: Session) -> set:
+    """Work model from title and office text for sources still classified unknown."""
+    touched = set()
+    sources = db.scalars(
+        select(JobSource).where(
+            JobSource.closed_at.is_(None),
+            JobSource.snapshot["fields"]["remote_type"].astext == "unknown",
+        )
+    )
+    for source in sources:
+        fields = source.snapshot["fields"]
+        value = remote_type(fields["title"] + " " + fields["location_text"])
+        if value != "unknown":
+            source.snapshot = {**source.snapshot, "fields": {**fields, "remote_type": value}}
+            touched.add(source.job_id)
+    return touched
+
+
+def rules(db: Session) -> set:
+    """Open jobs whose rule attributes predate RULE_VERSION, also on boards not crawled."""
+    return set(
+        db.scalars(
+            select(Job.id).where(
+                Job.closed_at.is_(None),
+                ~select(JobAttribute.job_id)
+                .where(
+                    JobAttribute.job_id == Job.id,
+                    JobAttribute.method == "rule",
+                    JobAttribute.version == RULE_VERSION,
+                )
+                .exists(),
+            )
+        )
+    )
+
+
+STEPS = {"expired": None, "locations": locations, "remote": remote, "rules": rules}
+
+
+def prepare() -> dict:
+    """Each step commits on its own (with its refreshed jobs), so an aborted run over a
+    remote connection keeps the steps already done; rerunning skips what is already prepared."""
+    report = {}
+    for name, step in STEPS.items():
+        with session() as db:
+            if step is None:
+                report[name] = expire_stored_sources(db)  # Refreshes its own jobs.
+            else:
+                changed = step(db)
+                db.flush()
+                for job_id in sorted(changed, key=str):
+                    refresh_canonical(db, job_id)
+                report[name] = len(changed)
+        logger.info("Prepare %s: %d committed", name, report[name])
+    return report

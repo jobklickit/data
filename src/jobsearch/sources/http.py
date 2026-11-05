@@ -1,5 +1,6 @@
 import asyncio
 import random
+import socket
 import time
 from collections import defaultdict
 from contextvars import ContextVar
@@ -22,9 +23,31 @@ class CrawlDenied(Exception):
     """Access could not be established; never try a workaround."""
 
 
+class PlatformBlocked(CrawlDenied):
+    """Skipped: the shared platform answered 403 earlier in this crawl. The board itself
+    was not requested, so its crawl state stays as it was."""
+
+
 class TenantGone(CrawlDenied):
-    """A hosted board's robots.txt redirects to its vendor's own site, e.g.
-    https://x.recruitee.com/robots.txt -> https://recruitee.com/: the tenant no longer exists."""
+    """The board no longer exists: its host (or the host it redirects to) has no DNS
+    record, or a hosted board's robots.txt redirects to its vendor's own site, e.g.
+    https://x.recruitee.com/robots.txt -> https://recruitee.com/."""
+
+
+async def resolve(url: str) -> None:
+    """public_host, with a name that does not resolve reported as gone."""
+    try:
+        await asyncio.to_thread(public_host, url)
+    except socket.gaierror as exc:
+        if exc.errno == socket.EAI_AGAIN:  # Temporary resolver failure: retry next crawl.
+            raise
+        # Offline fails every name; only a name that fails
+        # while a well-known one resolves is gone.
+        try:
+            await asyncio.to_thread(socket.getaddrinfo, "example.com", 443)
+        except OSError:
+            raise exc from None
+        raise TenantGone(f"Host does not resolve: {urlsplit(url).hostname}") from exc
 
 
 # ponytail: tenants of these platforms share one backend (and Cloudflare, which answered
@@ -112,14 +135,14 @@ class PoliteClient:
         origin = f"https://{urlsplit(url).netloc}"
         slot = politeness_slot(origin)
         if slot in self.blocked:
-            raise CrawlDenied(f"{slot} answered 403 earlier in this crawl")
+            raise PlatformBlocked(f"{slot} answered 403 earlier in this crawl")
         async with self.locks[slot]:
             if slot in self.blocked:
-                raise CrawlDenied(f"{slot} answered 403 earlier in this crawl")
+                raise PlatformBlocked(f"{slot} answered 403 earlier in this crawl")
             delay = max(0, self.next_request[slot] - time.monotonic())
             await asyncio.sleep(delay)
             async with self.global_limit:
-                await asyncio.to_thread(public_host, url)
+                await resolve(url)
                 try:
                     async with self.client.stream("GET", url, headers=headers) as response:
                         body = bytearray()
@@ -130,7 +153,8 @@ class PoliteClient:
                         # aiter_bytes already decodes HTTP compression. Rebuilding with the
                         # wire headers would decode twice and retain the wrong body length.
                         if response.status_code == 403 and slot != origin:
-                            self.blocked.add(slot)  # A platform-wide block, e.g. Cloudflare.
+                            # A platform-wide block, e.g. Cloudflare.
+                            self.blocked.add(slot)
                         response_headers = response.headers.copy()
                         for name in ("Content-Encoding", "Content-Length", "Transfer-Encoding"):
                             response_headers.pop(name, None)
@@ -229,6 +253,7 @@ class PoliteClient:
             if response.status_code in (301, 302, 303, 307, 308):
                 target = safe_url(urljoin(url, response.headers["Location"]))
                 if same_origin and urlsplit(target).netloc != origin:
+                    await resolve(target)  # A dead target means a dead site, not a move.
                     raise CrawlDenied(
                         f"Redirect leaves the configured source origin: {bare_url(target)}"
                     )

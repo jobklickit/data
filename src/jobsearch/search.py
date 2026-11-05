@@ -1,7 +1,8 @@
 import math
 import re
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_origin
+from urllib.parse import parse_qs
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy import and_, case, func, or_, select
@@ -10,9 +11,9 @@ from sqlalchemy.orm import Session
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Job, JobEmbedding, JobLocation
+from jobsearch.db.models import Job, JobEmbedding, JobLocation, JobSource
 from jobsearch.embeddings import Encoder
-from jobsearch.ingestion.geocode import lookup_places, region_code, unique_points
+from jobsearch.ingestion.geocode import EUROPE, lookup_places, region_code, unique_points
 
 Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
 RemoteMode = Literal["remote", "hybrid", "onsite"]
@@ -95,6 +96,16 @@ class SearchFilters(BaseModel):
     page: int = Field(1, ge=1, le=1000)
     attributes: list[str] = Field(default_factory=list, max_length=20)
     attributes_absent: list[str] = Field(default_factory=list, max_length=20)
+    # Names of saved searches combined in the search bar (@Name). Saved searches live in the
+    # browser, so the names only label the result; the client sends their queries as
+    # `combine` (see search_many).
+    s: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=5)
+
+    @field_validator("q", "location")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        # "q=++++" is an empty search, not a search for spaces (URLs, labels, input field).
+        return value.strip()
 
     @field_validator("min_similarity", mode="before")
     @classmethod
@@ -510,7 +521,13 @@ def conditions(db: Session, filters: SearchFilters) -> list:
         where.append(
             or_(
                 select(JobLocation.id)
-                .where(JobLocation.job_id == Job.id, JobLocation.country.in_(filters.countries))
+                .where(
+                    JobLocation.job_id == Job.id,
+                    # "Remote - Europe" (EU) is open to anyone in a European country.
+                    JobLocation.country.in_(
+                        [*filters.countries, *(["EU"] if EUROPE & set(filters.countries) else [])]
+                    ),
+                )
                 .exists(),
                 ~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists(),
             )
@@ -540,9 +557,67 @@ def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
 
 
 PAGE_SIZE = 100
+SPREAD_BLOCK = 10  # the cap holds within every 10 ranks
+SPREAD_LIMIT = 1000  # ten pages of 100, the most a search returns
+
+
+def publisher_groups(db: Session, job_ids: list) -> dict:
+    """Job -> publisher. Boards that list the same job are one publisher: one feed under
+    several addresses (m&i's clinics share three softgarden subdomains)."""
+    parent: dict = {}
+
+    def find(board):
+        while parent.setdefault(board, board) != board:
+            parent[board] = parent[parent[board]]
+            board = parent[board]
+        return board
+
+    boards: dict = {}
+    for job_id, board in db.execute(
+        select(JobSource.job_id, JobSource.company_id).where(JobSource.job_id.in_(job_ids))
+    ):
+        if job_id in boards:
+            parent[find(board)] = find(boards[job_id])
+        else:
+            boards[job_id] = board
+    # ponytail: aliases merge only through jobs among these candidates; a global board-group
+    # table refreshed per crawl would catch aliases that never share a candidate.
+    return {job_id: find(board) for job_id, board in boards.items()}
+
+
+def spread_publishers(ranked: list[tuple], groups: dict, cap: int) -> list[tuple]:
+    """Within every SPREAD_BLOCK ranks at most `cap` jobs per publisher; the others move down
+    to the next block in their order, never out. A block fills up regardless when too few
+    publishers are left. Moved jobs carry moved_for_variety for the ranking explanation."""
+    position = {job_id: rank for rank, (job_id, _) in enumerate(ranked)}
+    out, waiting = [], ranked[:SPREAD_LIMIT]
+    while waiting:
+        counts: dict = {}
+        taken, left = [], []
+        for item in waiting:
+            group = groups.get(item[0], item[0])
+            if len(taken) < SPREAD_BLOCK and counts.get(group, 0) < cap:
+                taken.append(item)
+                counts[group] = counts.get(group, 0) + 1
+            else:
+                left.append(item)
+        fill = SPREAD_BLOCK - len(taken)
+        taken += left[:fill]
+        left = left[fill:]
+        taken.sort(key=lambda item: position[item[0]])  # rank order within the block
+        for offset, (job_id, row) in enumerate(taken):
+            row["moved_for_variety"] = len(out) + offset > position[job_id]
+        out += taken
+        waiting = left
+    return out + ranked[SPREAD_LIMIT:]
 
 
 def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> dict:
+    return page_of(db, rank(db, encoder, filters, mode), filters.page)
+
+
+def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> list:
+    """Every matching job in result order, as (job id, ranking explanation) pairs."""
     config = settings()
     where = conditions(db, filters)
     query = filters.q.strip()
@@ -585,6 +660,9 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
         ranked = rrf(vectors, texts)
         for job_id, row in ranked:
             row["similarity"] = round(similarity[job_id], 3) if job_id in similarity else None
+        if filters.sort == "relevance" and config.publisher_cap:
+            head = [job_id for job_id, _ in ranked[:SPREAD_LIMIT]]
+            ranked = spread_publishers(ranked, publisher_groups(db, head), config.publisher_cap)
         if filters.sort != "relevance" and ranked:
             ranking = dict(ranked)
             recent_ids = db.scalars(
@@ -599,7 +677,12 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
             (i, {"score": 0, "vector_rank": None, "text_rank": None, "similarity": None})
             for i in ids
         ]
-    start = (filters.page - 1) * PAGE_SIZE
+    return ranked
+
+
+def page_of(db: Session, ranked: list, page: int) -> dict:
+    """One page of a ranking, with the public fields of its jobs."""
+    start = (page - 1) * PAGE_SIZE
     selected = ranked[start : start + PAGE_SIZE]
     rows = {
         job.id: job
@@ -613,12 +696,66 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
             for job_id, ranks in selected
             if job_id in rows
         ],
-        "page": filters.page,
+        "page": page,
         "has_more": len(ranked) > start + PAGE_SIZE,
         "candidate_count": len(ranked),
         # Every matching job in rank order, for the map; SearchResponse drops it from the API.
         "ids": [job_id for job_id, _ in ranked],
     }
+
+
+MAX_COMBINED = 5
+MAX_SAVED_QUERY = 4000  # the browser's saved-search limit
+
+
+def saved_filters(saved: str, extra_text: str = "") -> SearchFilters:
+    """A saved search's URL query as filters. Words typed next to the @-references in the
+    search bar apply to every saved search, after its own text."""
+    if len(saved) > MAX_SAVED_QUERY:
+        raise ValueError("Gespeicherte Suche ist zu lang")
+    params = parse_qs(saved.removeprefix("?"), keep_blank_values=True)
+    values: dict = {}
+    for key, field in SearchFilters.model_fields.items():
+        if key in params and key != "page":  # a saved search starts at page 1
+            values[key] = params[key] if get_origin(field.annotation) is list else params[key][-1]
+    filters = SearchFilters.model_validate(values)
+    if extra_text.strip():
+        filters.q = f"{filters.q} {extra_text}".strip()
+    return filters
+
+
+def search_many(
+    db: Session,
+    encoder: Encoder | None,
+    filter_sets: list[SearchFilters],
+    page: int,
+    sort: SortOrder,
+) -> dict:
+    """Saved searches combined with OR: jobs any of them finds, in one list. Each result's
+    ranking names the searches (their indexes) that found it."""
+    config = settings()
+    rankings = [rank(db, encoder, filters) for filters in filter_sets]
+    found: dict = {}
+    for index, ranked in enumerate(rankings):
+        for position, (job_id, row) in enumerate(ranked, 1):
+            merged = found.setdefault(
+                job_id,
+                {"score": 0.0, "vector_rank": None, "text_rank": None, "similarity": None},
+            )
+            merged.setdefault("sources", []).append(index)
+            # Same fusion as keyword + vector: a job high in any search ranks high.
+            merged["score"] += 1 / (config.rrf_k + position)
+            if row.get("similarity") is not None:
+                merged["similarity"] = max(merged["similarity"] or 0, row["similarity"])
+    if sort == "relevance":
+        ranked = sorted(found.items(), key=lambda item: (-item[1]["score"], str(item[0])))
+        if config.publisher_cap:
+            head = [job_id for job_id, _ in ranked[:SPREAD_LIMIT]]
+            ranked = spread_publishers(ranked, publisher_groups(db, head), config.publisher_cap)
+    else:  # one order over the union; fused ranks are no date or salary order
+        ordered = db.scalars(select(Job.id).where(Job.id.in_(found)).order_by(*sort_order(sort)))
+        ranked = [(job_id, found[job_id]) for job_id in ordered]
+    return page_of(db, ranked, page)
 
 
 def public_job(job: Job) -> dict:

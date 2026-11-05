@@ -40,6 +40,7 @@ export interface Filters {
   page: number;
   attributes: string[];
   attributes_absent: string[];
+  s: string[]; // saved searches combined in the search bar (@Name), by name
 }
 export interface AttributeDefinition {
   code: string;
@@ -94,7 +95,12 @@ export interface JobView extends Bookmark {
   detail_url: string;
   similar_url: string;
   bookmark_data: Bookmark;
-  ranking?: { score: number; vector_rank: number | null; text_rank: number | null } | null;
+  ranking?: {
+    score: number;
+    vector_rank: number | null;
+    text_rank: number | null;
+    sources?: number[]; // combined searches: positions in filters.s that found this job
+  } | null;
 }
 export interface MapPoint {
   id: string;

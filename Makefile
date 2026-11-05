@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl enrich stats key evaluate \
+	crawl prepare model-server query-model enrich stats key evaluate \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | enrich | stats | key | evaluate"
+	@echo "Pipeline: crawl | model-server | query-model | prepare | enrich | stats | key | evaluate"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -39,6 +39,19 @@ frontend-build:
 # --- pipeline
 crawl:
 	docker compose run --build --rm --no-deps -v ./data:/app/data app jobdata crawl
+# Re-derive stored jobs (geocoding) without crawling, e.g. after a geocoder change.
+prepare:
+	docker compose run --build --rm --no-deps app jobdata prepare
+# Optional on-device model for sitemap pages without JobPosting (jobsearch.local_model).
+# Run in a second terminal, then:
+#   LOCAL_MODEL_URL=http://127.0.0.1:8088/v1 LOCAL_MODEL_NAME=$(LOCAL_MODEL) make crawl
+LOCAL_MODEL ?= mlx-community/Qwen2.5-3B-Instruct-4bit
+model-server:
+	uvx --from mlx-lm mlx_lm.server --model $(LOCAL_MODEL) --host 127.0.0.1 --port 8088
+# The API's int8 query model for SEMANTIC_SEARCH=1 outside Docker (the image builds its own); about 3.5 GB RAM.
+query-model:
+	uv run --extra embeddings python scripts/quantize_query_model.py $$(uv run python -c \
+		'from jobsearch.config import settings; c = settings(); print(c.embedding_model, c.embedding_revision)') query-model
 enrich:
 	docker compose run --build --rm --no-deps app jobdata enrich
 stats:

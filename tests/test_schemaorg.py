@@ -182,3 +182,15 @@ def test_identifier_that_is_an_employer_url_does_not_merge_postings():
     assert _identity({"identifier": {"value": 64228263}}, "https://a.de/j", "https://a.de/j")[
         0
     ] == ("64228263")
+
+
+def test_json_ld_with_raw_control_characters_still_parses():
+    page = (
+        '<script type="application/ld+json">{"@context":"https://schema.org","@type":"JobPosting",'
+        '"title":"Mechaniker (m/w/d)","description":"Aufgaben:\tWartung\nund Pflege",'
+        '"hiringOrganization":{"@type":"Organization","name":"Altenberend"},'
+        '"jobLocation":{"@type":"Place","address":{"@type":"PostalAddress",'
+        '"addressLocality":"Bielefeld","addressCountry":"DE"}}}</script>'
+    )
+    document = parse_document(page, "https://a.example/job/mechaniker/", "Altenberend")
+    assert [job.title for job in document.jobs] == ["Mechaniker (m/w/d)"]

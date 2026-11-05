@@ -17,7 +17,7 @@
     serializeFilters,
   } from "./lib/filters";
   import { bookmarks, initializeBookmarks } from "./lib/bookmarks.svelte";
-  import { loadSaved } from "./lib/savedSearches.svelte";
+  import { loadSaved, saved } from "./lib/savedSearches.svelte";
   import { registerWebMCP, type WebMCPState } from "./lib/webmcp";
   import Filters from "./components/Filters.svelte";
   import EmployerMailPage from "./components/EmployerMailPage.svelte";
@@ -35,6 +35,7 @@
   let jobDetail = $state<JobDetailView | null>(null);
   let stats = $state<StatsView | null>(null);
   let summary = $state<IndexSummary | null>(null);
+  let combineNotice = $state("");
   let draft = $state<SearchFilters>(cloneFilters(defaultFilters));
   let currentURL = $state(new URL(window.location.href));
   let loading = $state(true);
@@ -138,7 +139,20 @@
     try {
       if (url.pathname === "/") {
         if (!preserveSelection) view = null;
-        const next = await getSearch(parsed, url.searchParams.get("selected"), controller.signal);
+        // @-references name saved searches of this browser; one that's gone is dropped visibly.
+        const known = parsed.s.filter((name) => saved.items.some((item) => item.name === name));
+        const missing = parsed.s.filter((name) => !known.includes(name));
+        combineNotice = missing.length
+          ? `Gespeicherte Suche nicht gefunden: ${missing.join(", ")}`
+          : "";
+        parsed.s = known;
+        const combine = known.map((name) => saved.items.find((item) => item.name === name)!.query);
+        const next = await getSearch(
+          parsed,
+          url.searchParams.get("selected"),
+          controller.signal,
+          combine,
+        );
         if (disposed || request !== sequence) return;
         view = next;
         if (next.error && compact) expanded = true;
@@ -235,6 +249,14 @@
         failure instanceof Error ? failure.message : "Die Anwendung konnte nicht geladen werden.";
       loading = false;
     }
+  }
+  // An employer picked in the search box: the same filter as "Nur diese Unternehmen".
+  function addCompany(name: string) {
+    const known = draft.companies.some(
+      (c) => c.toLocaleLowerCase("de") === name.toLocaleLowerCase("de"),
+    );
+    if (!known) draft.companies = [...draft.companies, name];
+    apply();
   }
   function apply() {
     const next = cloneFilters($state.snapshot(draft));
@@ -349,9 +371,13 @@
       class="btn btn-quiet theme-toggle"
       type="button"
       onclick={toggleTheme}
-      aria-label={theme === "dark" ? "Helles Design" : "Dunkles Design"}
-      title={theme === "dark" ? "Helles Design" : "Dunkles Design"}
-      ><Icon name={theme === "dark" ? "sun" : "moon"} /></button
+      aria-label="Dunkles Design an/aus"
+      aria-pressed={theme === "dark"}
+      title="Hell/Dunkel"
+      ><!-- The current design, as on jobklick.it: sun in light, moon in dark. --><Icon
+        name={theme === "dark" ? "moon" : "sun"}
+        strokeWidth={2.25}
+      /></button
     >
   </header>
   <main id="inhalt" tabindex="-1" class={mainClass} aria-busy={loading}>
@@ -380,7 +406,13 @@
             onReset={reset}
           />
           <div class="workspace-main">
-            <QueryForm bind:query={draft.q} onSearch={apply} />{#if view}<Results
+            <QueryForm
+              bind:query={draft.q}
+              bind:refs={draft.s}
+              notice={combineNotice}
+              onSearch={apply}
+              onCompany={addCompany}
+            />{#if view}<Results
                 {view}
                 {config}
                 onNavigate={navigate}

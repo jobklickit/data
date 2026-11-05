@@ -196,13 +196,27 @@ All JOIN companies share one host and its two-second interval.
 
 A discovered generic board whose crawl names more than five employers is a job board,
 not an employer site. It is disabled with status `aggregator` before anything is
-stored, whichever discovery found it.
+stored, whichever discovery found it. A hosted ATS tenant (Lever, Greenhouse, …) reports
+one name for all its postings, so this check can't see an aggregator there; such boards
+are listed with `enabled: false` in `data/companies.yaml`, which also keeps discovery from
+re-adding them. Jobgether (Lever, found in CC-MAIN-2026-43, excluded November 2026) reposts
+other companies' jobs "on behalf of a partner company". Svetness Personal Training
+(Greenhouse, CC-MAIN-2026-39, excluded November 2026) is no aggregator but published about
+5,000 near-identical "Personal Trainer" postings, none in Germany, Austria or Switzerland.
+
+Job hosts without JobPosting markup: some ATSs (MHM HR: `jobs.caritas-hamm.de`,
+`karriere.ludwigshafen.de`, `jobs.bsh-group.de`, …) serve only job pages on their own host and
+list them, plus the start page, in a plain `sitemap.xml`. Since November 2026 such a sitemap
+counts as a job sitemap: its pages are read as text and its listing closes postings it no
+longer lists. Their root often redirects to a login that robots.txt disallows, so the board
+URL is the sitemap. Caritasverband Hamm (checked 2026-11-05) is registered that way.
 
 Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
 `/entfernen`. Both pages open a prefilled email to the contact address; nothing is
 stored. Vet suggestions against these rules. Act on a removal only when the sender's
 address is on the employer's own domain: set `enabled: false` in `data/companies.yaml`
 for curated boards (seed re-enables them otherwise) or `UPDATE companies SET enabled = false`.
+The next crawl closes the open jobs of every disabled board.
 
 ## Shared HTTP behavior
 

@@ -19,7 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-embeddings = ["sentence-transformers>=3.4,<6", "torch>=2.6,<3"]
+# torch: job vectors (crawl and evaluation); onnxruntime + sentencepiece: the API's
+# query model; onnx: quantizing it
+embeddings = ["sentence-transformers>=3.4,<6", "torch>=2.6,<3", "onnxruntime>=1.20,<2", "onnx>=1.17,<2", "sentencepiece>=0.2,<1"]
 
 [dependency-groups]
 dev = [

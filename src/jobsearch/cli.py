@@ -288,6 +288,7 @@ def main():
     sub.add_parser("prepare-model")
     sub.add_parser("embed")
     sub.add_parser("crawl")
+    sub.add_parser("prepare", help="Re-derive stored jobs (geocoding) without crawling")
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
     sub.add_parser("enrich", help="Run optional crawl-time attribute extraction")
     p = sub.add_parser("evaluate")
@@ -350,6 +351,18 @@ def main():
         from jobsearch.embeddings import Encoder, embed_pending
 
         print(embed_pending(Encoder()))
+    elif args.command == "prepare":
+        from jobsearch.db import engine
+        from jobsearch.ingestion.prepare import prepare
+
+        with engine().connect() as lock:
+            if not lock.scalar(select(func.pg_try_advisory_lock(714222))):
+                raise SystemExit("A crawl is running; prepare after it")
+            lock.commit()
+            try:
+                print(json.dumps(prepare()))
+            finally:
+                lock.execute(select(func.pg_advisory_unlock(714222)))
     elif args.command == "crawl":
         from jobsearch.db import engine
         from jobsearch.embeddings import Encoder, embed_pending

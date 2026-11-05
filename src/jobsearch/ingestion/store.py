@@ -26,10 +26,25 @@ def _snapshot_expiry(snapshot: dict) -> datetime | None:
 
 
 def expire_stored_sources(db: Session, *, now: datetime | None = None) -> int:
-    """Apply explicit stored deadlines even when their source is disabled or unavailable."""
+    """Apply explicit stored deadlines even when their source is disabled or unavailable,
+    and close what disabled boards still list: they are never crawled again, so nothing
+    else would (a board disabled in companies.yaml or by hand)."""
     now = now or datetime.now(UTC)
-    affected = set()
-    expired = 0
+    closed = list(
+        db.execute(
+            update(JobSource)
+            .where(
+                JobSource.closed_at.is_(None),
+                JobSource.company_id.in_(select(Company.id).where(Company.enabled.is_(False))),
+            )
+            .values(closed_at=now)
+            .returning(JobSource.job_id)
+        )
+        .scalars()
+        .all()
+    )
+    affected = set(closed)
+    expired = len(closed)
     sources = db.scalars(
         select(JobSource)
         .where(

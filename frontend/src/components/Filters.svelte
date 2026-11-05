@@ -120,6 +120,9 @@
   const effectiveModes = $derived([
     ...new Set([...filters.remote_modes, ...(filters.remote ? [filters.remote] : [])]),
   ]);
+  // Saved searches combined in the search bar bring their own filters; the server applies
+  // only the text, sort and page from here (see web_search), so the panels are greyed out.
+  const combined = $derived(filters.s.length > 0);
   const visibleLocation = $derived(
     filters.location ||
       (typeof filters.latitude === "number" &&
@@ -394,7 +397,8 @@
     <button
       class="btn repeat-add"
       type="button"
-      disabled={locations.length >= 5}
+      disabled={locations.length >= 5 || (!excluded && !visibleLocation.trim())}
+      title={!excluded && !visibleLocation.trim() ? "Zuerst einen Ort eingeben" : undefined}
       onclick={() => addPlace(excluded)}
       ><Icon name="plus" />{excluded ? "Ort ausschließen" : "Weiterer Ort"}</button
     >
@@ -504,7 +508,11 @@
         </div>
         {#if saved.warning}<p class="hint" role="status">{saved.warning}</p>{/if}
       </details>
-      <fieldset class="filter-panel">
+      {#if combined}<p class="filter-note filter-note-info" role="note">
+          Kombinierte Suche: Es gelten die Filter der gespeicherten Suchen. Entferne die @-Suchen in
+          der Suchleiste, um wieder eigene Filter zu setzen.
+        </p>{/if}
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Suchgenauigkeit<InfoTip
             label="Hinweis: Suchgenauigkeit"
@@ -529,7 +537,7 @@
           <span>mehr Treffer</span><span>genauer</span>
         </div>
       </fieldset>
-      <fieldset class="filter-panel location-panel">
+      <fieldset disabled={combined} class="filter-panel location-panel">
         <legend
           >Wo möchtest du arbeiten?<InfoTip
             label="Hinweis: Wo möchtest du arbeiten?"
@@ -547,6 +555,14 @@
               oninput={(event) => editLocation(event.currentTarget.value)}
             />
           </div>
+          <button
+            class="btn btn-icon"
+            type="button"
+            aria-label="Standort nutzen"
+            title="Standort nutzen"
+            disabled={locating}
+            onclick={locate}><Icon name="pin" /></button
+          >
           <div>
             <label for="radius_km">Umkreis (km)</label><input
               id="radius_km"
@@ -558,10 +574,13 @@
             />
           </div>
         </div>
+        <!-- GPS feedback ("Standort übernommen · Genauigkeit …") belongs to the Ort field. -->
+        <p class="hint browser-location-status" role="status" aria-live="polite">
+          {locationStatus}
+        </p>
+        {@render places(false)}
         <div class="browser-location-controls">
-          <button class="btn" type="button" disabled={locating} onclick={locate}
-            ><Icon name="pin" />Standort nutzen</button
-          >{#if filters.latitude !== null}<button
+          {#if filters.latitude !== null}<button
               class="btn btn-danger btn-icon"
               type="button"
               aria-label="Standort löschen"
@@ -574,11 +593,8 @@
             areas={pickerAreas}
             onPick={pick}
           />
-          <p class="hint browser-location-status" role="status" aria-live="polite">
-            {locationStatus}
-          </p>
         </div>
-        {@render places(false)}{@render regions(false)}
+        {@render regions(false)}
         <label class="check"
           ><input type="checkbox" bind:checked={filters.include_remote_anywhere} />Auch Remote-Jobs
           außerhalb dieser Orte</label
@@ -592,7 +608,7 @@
           />Auch Stellen in anderen Ländern oder ohne erkennbares Land</label
         >
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Arbeitsmodell<InfoTip
             label="Hinweis: Arbeitsmodell"
@@ -607,7 +623,7 @@
             zu sehen.
           </p>{/if}
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Anstellungsart<InfoTip
             label="Hinweis: Anstellungsart"
@@ -615,7 +631,7 @@
           /></legend
         >{@render checkGroup("offer_types", config.offer_types, effectiveOffers)}
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Unternehmen<InfoTip
             label="Hinweis: Unternehmen"
@@ -623,7 +639,7 @@
           /></legend
         >{@render companyList("companies")}{@render companyList("excluded_companies")}
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Arbeitszeit<InfoTip
             label="Hinweis: Arbeitszeit"
@@ -631,7 +647,7 @@
           /></legend
         >{@render checkGroup("employment_types", config.employment_types, effectiveHours)}
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend
           >Erfahrung &amp; Merkmale<InfoTip
             label="Hinweis: Erfahrung & Merkmale"
@@ -653,7 +669,7 @@
           Personaldienstleister</label
         >
       </fieldset>
-      <fieldset class="filter-panel">
+      <fieldset disabled={combined} class="filter-panel">
         <legend>Zuletzt gesehen</legend
         >{#each [{ value: null, label: "Beliebig" }, { value: 7, label: "Letzte 7 Tage" }, { value: 1, label: "Letzte 24 Stunden" }] as option}<label
             class="check"
@@ -673,7 +689,7 @@
           /></summary
         >
         <div class="advanced-grid">
-          <fieldset class="filter-panel location-panel">
+          <fieldset disabled={combined} class="filter-panel location-panel">
             <legend
               >Orte ausschließen<InfoTip
                 label="Hinweis: Orte ausschließen"
@@ -690,7 +706,7 @@
               Kartenpunkt</label
             >
           </fieldset>
-          <fieldset class="filter-panel">
+          <fieldset disabled={combined} class="filter-panel">
             <legend
               >Textregeln<InfoTip
                 label="Hinweis: Textregeln"
@@ -739,6 +755,7 @@
               </div>{/each}
           </fieldset>
           {#each Object.entries(config.attribute_groups) as [group, definitions]}<fieldset
+              disabled={combined}
               class="filter-panel"
             >
               <legend>{config.attribute_group_labels[group] || group}</legend
@@ -752,7 +769,7 @@
                   />{definition.label}</label
                 >{/each}
             </fieldset>{/each}
-          <fieldset class="filter-panel">
+          <fieldset disabled={combined} class="filter-panel">
             <legend>Veröffentlichung</legend><label for="posted_days"
               >Veröffentlicht in den letzten Tagen</label
             ><input

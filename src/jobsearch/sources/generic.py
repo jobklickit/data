@@ -2,8 +2,12 @@
 
 HTML discovery cannot certify a complete employer inventory. These crawls always
 remain partial so redesigns, JavaScript shells and missing links never close jobs.
+The one exception is a job sitemap read in full (a job post-type sitemap, or a job host's
+plain sitemap of job pages): a known posting under its path that it no longer lists is
+closed by URL.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -17,9 +21,10 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
-from jobsearch.sources.base import CrawlResult, FeedError, Fetcher
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 from jobsearch.sources.http import CrawlDenied, describe
 from jobsearch.sources.identity import PostingIdentities
+from jobsearch.sources.pagetext import text_posting
 from jobsearch.sources.schemaorg import parse_document
 from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
@@ -29,6 +34,9 @@ logger = logging.getLogger(__name__)
 JOB_PATH = re.compile(
     r"(?:job|career|karriere|stellen|vacanc|position|recruit|ausbildung)|-j\d+\.html$", re.I
 )
+JOB_SITEMAP = re.compile(r"job|stellen|karriere|career|vacanc|offene", re.I)
+# Taxonomy children of a job post type (job-category-sitemap.xml) list archives, not jobs.
+JOB_TAXONOMY = re.compile(r"categor|tag|type|region|location|standort|abteilung|department", re.I)
 ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)", re.I)
 
 
@@ -67,6 +75,80 @@ def _candidate(href: str, current: str, seed: str, *, sitemap: bool = False) -> 
 def _is_sitemap(content: bytes) -> bool:
     stripped = content.lstrip()
     return bool(re.search(rb"<(?:[\w.-]+:)?(?:urlset|sitemapindex)(?:\s|>)", stripped[:2048]))
+
+
+def _job_sitemap(content: bytes, url: str) -> bool:
+    """A urlset whose file name says it lists one job post type (stellenanzeigen-sitemap.xml)."""
+    name = urlsplit(url).path.rsplit("/", 1)[-1]
+    head = content.lstrip()[:2048]
+    return bool(
+        JOB_SITEMAP.search(name)
+        and not JOB_TAXONOMY.search(name)
+        and re.search(rb"<(?:[\w.-]+:)?urlset(?:\s|>)", head)
+    )
+
+
+# A host that serves only job ads (jobs.caritas-hamm.de, karriere.ludwigshafen.de): ATSs such
+# as MHM HR publish all postings in a plain sitemap.xml there, next to the start page.
+JOB_HOST = re.compile(r"^(?:jobs?|karriere|bewerbung|careers?|stellen)\.", re.I)
+START_PAGE = re.compile(r"^/?(?:index(?:\.\w+)?|[a-z]{2})?/?$", re.I)
+
+
+def _job_host_listing(content: bytes, url: str, links: list[str]) -> list[str] | None:
+    """A job host's plain urlset whose entries are all job pages but its start page: the
+    postings, read like a named job sitemap (CLAUDE.md exception). None otherwise."""
+    host = urlsplit(url).hostname or ""
+    if not JOB_HOST.match(host) or not re.search(
+        rb"<(?:[\w.-]+:)?urlset(?:\s|>)", content.lstrip()[:2048]
+    ):
+        return None
+    postings = [link for link in links if not START_PAGE.match(urlsplit(link).path)]
+    if not postings or not all(JOB_PATH.search(urlsplit(link).path) for link in postings):
+        return None
+    return postings
+
+
+def _prefix(urls: list[str]) -> str | None:
+    """The post type's path ("/stellenanzeigen/") shared by all listed pages, or None."""
+    paths = [[part for part in urlsplit(url).path.split("/") if part] for url in urls]
+    if not paths:
+        return None
+    common = []
+    for parts in zip(*paths, strict=False):
+        if len(set(parts)) != 1:
+            break
+        common.append(parts[0])
+    if all(path == common for path in paths):
+        common = common[:-1]  # A single listed posting: its parent is the post type.
+    return "/" + "/".join(common) + "/" if common else None
+
+
+def _key(url: str) -> tuple:
+    parts = urlsplit(url)
+    return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/")
+
+
+async def _text_job(content: bytes, url: str, company: str) -> SourceJob | None:
+    if b"JobPosting" in content:
+        return None  # Broken structured data is not silently replaced by page text.
+    job = text_posting(content, url, company)
+    if job is None:
+        return None
+    try:
+        from jobsearch import local_model
+    except ImportError:
+        return job
+    try:
+        # Values are verbatim from the text; the call is synchronous HTTP to a local server.
+        fields = await asyncio.to_thread(local_model.posting_fields, job.description)
+    except Exception:
+        logger.info("Local posting model failed", exc_info=True)
+        fields = {}
+    if fields.get("location"):
+        job.locations = [Location(city=fields["location"])]
+    if fields.get("employment"):
+        job.employment_hint = fields["employment"]
+    return job
 
 
 def _json(content: bytes):
@@ -116,11 +198,16 @@ def _links(content: bytes, current: str, seed: str, data=...) -> tuple[list[str]
                 candidates.append(element.text or "")
                 if len(candidates) > 5000:
                     break
-        return [
+        urls = [
             url
             for href in candidates[:5000]
             if (url := _candidate(href, current, seed, sitemap=kind == "sitemapindex"))
-        ], len(candidates) > 5000
+        ]
+        if kind == "sitemapindex":
+            # A job post-type child (job-sitemap.xml, stellenanzeigen-sitemap.xml) first:
+            # post/page/category children would otherwise spend the page budget.
+            urls.sort(key=lambda url: not JOB_SITEMAP.search(url.rsplit("/", 1)[-1]))
+        return urls, len(candidates) > 5000
     soup = BeautifulSoup(content, "html.parser")
     candidates = soup.find_all("a", href=True, limit=5001)
     return [
@@ -136,6 +223,12 @@ class Generic:
         config = settings()
         max_pages = getattr(config, "generic_max_pages", 50)
         max_depth = getattr(config, "generic_max_depth", 2)
+        # Pages a job sitemap lists are postings, not exploration: their own queue, served
+        # first, with their own budget, so menu pages can't crowd them out (kitafrankfurt:
+        # 25 of 50 fetches went to /jobs-und-ausbildung/ overview pages, Nov 2026).
+        max_job_pages = getattr(config, "generic_max_job_pages", 500)
+        job_queue: deque = deque()
+        job_fetched = 0
         queue = deque([(seed, 0)])
         guessed_sitemap = None
         if urlsplit(seed).path in {"", "/"} and hasattr(fetcher, "sitemaps"):
@@ -165,17 +258,29 @@ class Generic:
                     break
         fetched = 0
         visited = set()
-        while (queue or known_queue) and fetched < max_pages:
+        job_pages: dict[tuple, str | None] = {}  # Page key -> its job sitemap's post-type path.
+        job_listings: dict[str, tuple[list[str], str | None]] = {}
+        listing_cut = False
+        unread_html: dict[tuple, str] = {}  # HTML pages read before a job sitemap listed them.
+        while (job_queue and job_fetched < max_job_pages) or (
+            (queue or known_queue) and fetched < max_pages
+        ):
+            listed_page = bool(job_queue) and job_fetched < max_job_pages
+            if listed_page:
+                current, depth = job_queue.popleft()
             # Alternate discovery and membership refresh so existing entries cannot
             # consume the entire budget before newly advertised jobs are visited.
-            if queue and (not known_queue or fetched == 0 or fetched % 2 == 1):
+            elif queue and (not known_queue or fetched == 0 or fetched % 2 == 1):
                 current, depth = queue.popleft()
             else:
                 current, depth = known_queue.popleft()
             if current in visited:
                 continue
             visited.add(current)
-            fetched += 1
+            if listed_page:
+                job_fetched += 1
+            else:
+                fetched += 1
             try:
                 unconditional = getattr(fetcher, "get_unconditional", None)
                 response = (
@@ -195,6 +300,7 @@ class Generic:
                     raise CrawlDenied("Generic source redirected outside its registered origin")
                 recognized = False
                 data = _json(content)
+                job_sitemap = _job_sitemap(content, final_url)
                 if not _is_sitemap(content) and data is None:
                     document = parse_document(content, final_url, company)
                     recognized = document.recognized
@@ -215,6 +321,20 @@ class Generic:
                         final_url,
                         allow_rebind=document.complete,
                     )
+                    if _key(current) in job_pages:
+                        prefix = job_pages[_key(current)]
+                        archive = prefix and urlsplit(current).path.rstrip("/") + "/" == prefix
+                        job = None
+                        if not recognized and not archive:
+                            job = await _text_job(content, final_url, company)
+                        if job is not None:
+                            identities.merge(jobs, [job], current, final_url, allow_rebind=True)
+                            warnings.add("text_extracted")
+                        elif not recognized:
+                            warnings.add("text_extraction_skipped")
+                        continue  # A listed page is a leaf, posting or not.
+                    if not recognized:
+                        unread_html[_key(current)] = current
                 if depth >= max_depth or recognized:
                     if depth >= max_depth and not recognized:
                         warnings.add("discovery_depth_budget")
@@ -222,6 +342,34 @@ class Generic:
                 links, truncated = _links(content, final_url, seed, data)
                 if truncated:
                     warnings.add("discovery_link_budget")
+                job_host = False
+                if not job_sitemap and (postings := _job_host_listing(content, final_url, links)):
+                    job_sitemap, job_host, links = True, True, postings
+                # A plain urlset that lists only job URLs (BITE's sitemap.xml.gz): postings,
+                # so they get the job queue and budget too. Text extraction and closures
+                # stay with named job sitemaps (CLAUDE.md exception).
+                inventory = job_sitemap or (
+                    bool(links)
+                    and re.search(rb"<(?:[\w.-]+:)?urlset(?:\s|>)", content.lstrip()[:2048])
+                    and len(re.findall(rb"<(?:[\w.-]+:)?loc[\s>]", content)) == len(links)
+                    and all(JOB_PATH.search(urlsplit(url).path) for url in links)
+                )
+                if inventory:
+                    if job_sitemap:
+                        prefix = "/" if job_host else _prefix(links)  # the whole host is jobs
+                        job_listings[current] = (links, prefix)
+                        listing_cut = listing_cut or truncated
+                    for target in links:
+                        if job_sitemap:
+                            job_pages.setdefault(_key(target), prefix)
+                        if job_sitemap and (read := unread_html.pop(_key(target), None)):
+                            # Read before its listing was known: read once more as a listed page.
+                            visited.discard(read)
+                            job_queue.append((read, depth + 1))
+                        elif target not in scheduled:
+                            scheduled.add(target)  # Known postings too: a full read can close.
+                            job_queue.append((target, depth + 1))
+                    continue
                 for target in links:
                     if target in known_sources:
                         continue  # Refresh existing postings in oldest-observation order instead.
@@ -255,10 +403,37 @@ class Generic:
                     raise
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403:
                     raise  # The site refused us; don't keep asking for its other pages.
-                logger.info("%s: skipped %s", company, describe(exc))
-                warnings.add("resource_unavailable")
+                # The bare-origin home page is only the last fallback: once postings came
+                # from its sitemap, its 404 or off-origin redirect is no missing coverage.
+                fallback = current == seed and bool(jobs)
+                (logger.debug if fallback else logger.info)(
+                    "%s: skipped %s", company, describe(exc)
+                )
+                if not fallback:
+                    warnings.add("resource_unavailable")
         if queue or known_queue:
             warnings.add("discovery_page_budget")
+        if job_queue:
+            warnings.add("job_page_budget")
+        # Every job sitemap read in full (Yoast splits job-sitemap.xml/job-sitemap2.xml):
+        # a known posting under a listed post-type path that none lists any more is gone.
+        if (
+            job_listings
+            and not listing_cut
+            and (listed := {_key(url) for urls, _ in job_listings.values() for url in urls})
+            <= {_key(url) for url in visited}
+        ):
+            scopes = {
+                (_key(urls[0])[0], prefix) for urls, prefix in job_listings.values() if prefix
+            }
+            for known_url, source_id in known_sources.items():
+                host, path = _key(known_url)
+                if (host, path) not in listed and any(
+                    host == scope_host and (path + "/").startswith(prefix) and path + "/" != prefix
+                    for scope_host, prefix in scopes
+                ):
+                    closed.add(source_id)
+                    closed_urls.add(known_url)
         return CrawlResult(
             list(jobs.values()),
             complete=False,

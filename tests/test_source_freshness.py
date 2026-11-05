@@ -169,6 +169,8 @@ def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonic
     db.scalar.return_value = True
 
     def execute(statement):
+        if isinstance(statement, Update):  # Disabled boards: none here.
+            return Mock(**{"scalars.return_value.all.return_value": []})
         if not isinstance(statement, Select):
             return Mock()
         job_id = next(value for value in statement.compile().params.values() if value in jobs)
@@ -246,6 +248,41 @@ def test_discovered_site_naming_many_employers_is_disabled_as_aggregator(monkeyp
     assert summary["status"] == "aggregator"
     assert (board.enabled, board.last_crawl_status) == (False, "aggregator")
     assert "UPDATE job_sources SET closed_at" in str(db.scalars.call_args.args[0])
+
+
+def test_sweep_closes_open_sources_of_disabled_boards(monkeypatch):
+    from jobsearch.ingestion import store
+
+    job_id = uuid4()
+    db = Mock(spec=Session)
+    db.execute.return_value.scalars.return_value.all.return_value = [job_id]
+    db.scalars.return_value = []  # No stored deadlines.
+    refreshed = []
+    monkeypatch.setattr(store, "refresh_canonical", lambda db, job: refreshed.append(job))
+    assert store.expire_stored_sources(db) == 1
+    sweep = str(db.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert sweep.startswith("UPDATE job_sources SET closed_at")
+    assert "companies.enabled IS false" in sweep
+    assert refreshed == [job_id]
+
+
+def test_excluded_boards_stay_disabled_in_the_registry():
+    """Jobgether reposts other employers' jobs; Svetness floods with near-identical postings.
+    Discovery found both; the registry entries keep them out."""
+    from pathlib import Path
+
+    import yaml
+
+    from jobsearch.sources.urls import safe_url
+
+    registry = Path(__file__).parents[1] / "data" / "companies.yaml"
+    rows = yaml.safe_load(registry.read_text())["companies"]
+    for url in (
+        "https://api.lever.co/v0/postings/jobgether?mode=json",
+        "https://boards-api.greenhouse.io/v1/boards/svetness/jobs?content=true",
+    ):
+        (row,) = [row for row in rows if safe_url(row["board_url"]) == url]
+        assert row["enabled"] is False
 
 
 def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):
