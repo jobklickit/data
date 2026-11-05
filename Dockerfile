@@ -8,12 +8,12 @@ RUN bun run --bun build  # type-check runs locally (make check)
 
 FROM python:3.12-slim AS development
 COPY --from=uv /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models PYTHONUNBUFFERED=1
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models PYTHONUNBUFFERED=1 EMBEDDING_RUNTIME=onnx
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --extra embeddings --no-dev --no-install-project
+RUN uv sync --frozen --extra serve --no-dev --no-install-project
 COPY . .
-RUN uv sync --frozen --extra embeddings --no-dev && useradd --uid 10001 --create-home app \
+RUN uv sync --frozen --extra serve --no-dev && useradd --uid 10001 --create-home app \
     && mkdir /models && chown app:app /models
 USER app
 ENV PATH="/app/.venv/bin:$PATH"

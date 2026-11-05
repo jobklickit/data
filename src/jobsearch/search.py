@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from jobsearch.attributes import TAXONOMY
@@ -540,6 +540,7 @@ def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
 
 
 PAGE_SIZE = 100
+VECTOR_CANDIDATES = 1000  # pgvector's hnsw.ef_search maximum
 
 
 def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> dict:
@@ -551,23 +552,41 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
     if query:
         if mode != "keyword" and encoder is not None:  # None: semantic search is off
             vector = encoder.query(query)
-            # ponytail: every matching job is ranked (no candidate cap), so this is an exact
-            # sort over all filtered embeddings; fine for thousands of jobs, add an HNSW
-            # LIMIT + iterative scan per page if the index grows to hundreds of thousands.
+            # The nearest VECTOR_CANDIDATES only: the similarity floor lets ~85% of ~145k jobs
+            # through, and ranking all of them was the slow part. Broad filters: the HNSW index's
+            # nearest 2x pool, then the filters (only a query on embeddings alone reliably uses the
+            # index). What the filters keep is the exact filtered top-k, just fewer than 1000 when
+            # they drop most of the pool. Under a page: narrow filters, so an exact scan, which is
+            # small then. Floor in Python: in SQL it steers the planner off the index.
+            db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+            db.execute(text(f"SET LOCAL hnsw.ef_search = {VECTOR_CANDIDATES}"))
             distance = JobEmbedding.embedding.cosine_distance(vector)
+            matching = (
+                select(Job.id, distance)
+                .join(JobEmbedding)
+                .where(
+                    *where,
+                    JobEmbedding.model_key == config.model_key,
+                    JobEmbedding.content_hash == Job.content_hash,
+                )
+            )
+            pool = (
+                select(JobEmbedding.job_id)
+                .where(JobEmbedding.model_key == config.model_key)
+                .order_by(distance)
+                .limit(2 * VECTOR_CANDIDATES)
+            )
+            nearest = db.execute(
+                matching.where(JobEmbedding.job_id.in_(pool))
+                .order_by(distance)
+                .limit(VECTOR_CANDIDATES)
+            ).all()
+            if len(nearest) < PAGE_SIZE:
+                nearest = db.execute(matching.order_by(distance).limit(VECTOR_CANDIDATES)).all()
             similarity = {
                 job_id: 1 - float(value)
-                for job_id, value in db.execute(
-                    select(Job.id, distance)
-                    .join(JobEmbedding)
-                    .where(
-                        *where,
-                        JobEmbedding.model_key == config.model_key,
-                        JobEmbedding.content_hash == Job.content_hash,
-                        distance <= 1 - filters.min_similarity,
-                    )
-                    .order_by(distance, Job.id)
-                )
+                for job_id, value in sorted(nearest, key=lambda row: (row[1], str(row[0])))
+                if value <= 1 - filters.min_similarity
             }
             vectors = list(similarity)
         if mode != "vector":

@@ -337,7 +337,12 @@ def main():
         from jobsearch.config import settings
 
         config = settings()
-        if config.semantic_search:
+        if config.semantic_search and config.embedding_runtime == "onnx":
+            from jobsearch.embeddings import onnx_files
+
+            onnx_files(download=True)  # ~120 MB, not the full repo
+            print("Model ready")
+        elif config.semantic_search:
             snapshot_download(
                 config.embedding_model,
                 revision=config.embedding_revision,

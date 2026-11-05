@@ -464,3 +464,19 @@ def test_keyword_only_search_runs_without_an_encoder_or_vector_query():
     found = search_module.search(db, None, SearchFilters(q="Pflege"))
     db.execute.assert_not_called()  # the vector branch is the only db.execute in search()
     assert found["ids"] == [job_id]
+
+
+def test_onnx_ids_match_xlmr_tokenizer():
+    # Reference ids from the model's tokenizer.json; skipped where the 5 MB model isn't cached.
+    spm = pytest.importorskip("sentencepiece")
+    try:
+        _, path = embeddings.onnx_files()
+    except Exception:
+        pytest.skip("sentencepiece model not downloaded (jobdata prepare-model)")
+    model = object.__new__(embeddings.OnnxModel)
+    model.spm, model.max_seq_length = spm.SentencePieceProcessor(model_file=path), 512
+    assert model.ids("query: Pflegefachkraft (m/w/d) in Tübingen ✓") == [
+        0, 41, 1294, 12, 73536, 51014, 19285, 15, 39, 64, 434, 64, 71, 16, 23, 60812, 23709, 33,
+        96639, 2,
+    ]  # fmt: skip
+    assert len(model.ids("Pflege " * 600)) == 512

@@ -5,7 +5,9 @@ x-prod: &prod
     driver: journald
 services:
   db: *prod
-  app: *prod
+  app:
+    <<: *prod
+    mem_limit: 768m  # ONNX query encoder: ~450 MB RSS measured (torch needed ~1 GB)
   proxy: *prod
   init:
     logging:

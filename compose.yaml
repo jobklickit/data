@@ -1,6 +1,8 @@
 services:
   db:
     image: pgvector/pgvector:0.8.7-pg18-bookworm
+    # JIT compiled each vector search for ~150 ms and saved nothing on queries this size.
+    command: postgres -c jit=off
     environment:
       POSTGRES_DB: jobsearch
       POSTGRES_USER: jobsearch

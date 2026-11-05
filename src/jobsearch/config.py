@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(384, ge=1, le=2000)
     embedding_batch_size: int = Field(16, ge=1, le=128)
     embedding_threads: int = Field(2, ge=1, le=16)
+    # "onnx": server query encoder without torch (embeddings.OnnxModel); "torch" embeds passages.
+    embedding_runtime: Literal["torch", "onnx"] = "torch"
     # "mps" (Apple GPU) or "cuda" speed up `jobdata embed` when supported.
     embedding_device: Literal["cpu", "mps", "cuda"] = "cpu"
     embedding_query_prefix: str = "query: "

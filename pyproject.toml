@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 embeddings = ["sentence-transformers>=3.4,<6", "torch>=2.6,<3"]
+# The server's query encoder (EMBEDDING_RUNTIME=onnx): no torch.
+serve = ["onnxruntime>=1.20,<2", "sentencepiece>=0.2,<1", "numpy>=2,<3", "huggingface-hub>=0.30"]
 
 [dependency-groups]
 dev = [

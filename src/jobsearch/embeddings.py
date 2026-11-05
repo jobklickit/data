@@ -18,9 +18,82 @@ class InferenceBusy(Exception):
     pass
 
 
+# int8 export of the same e5-small weights for the server (EMBEDDING_RUNTIME=onnx): ~400 MB RSS
+# instead of ~930 MB with torch, ~2 ms instead of ~11 ms per query. Its query vectors are within
+# cosine 0.99 of torch's, so passages embedded with torch keep their model_key.
+ONNX_REPO = "Xenova/multilingual-e5-small"
+ONNX_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
+
+
+def onnx_files(*, download: bool = False) -> tuple[str, str]:
+    from huggingface_hub import hf_hub_download
+
+    config = settings()
+    return (
+        hf_hub_download(
+            ONNX_REPO,
+            "onnx/model_quantized.onnx",
+            revision=ONNX_REVISION,
+            local_files_only=not download,
+        ),
+        # sentencepiece instead of tokenizer.json: same ids, ~70 MB instead of ~385 MB in RAM
+        hf_hub_download(
+            config.embedding_model,
+            "sentencepiece.bpe.model",
+            revision=config.embedding_revision,
+            local_files_only=not download,
+        ),
+    )
+
+
+class OnnxModel:
+    """The slice of SentenceTransformer that Encoder uses: mean pooling, normalized."""
+
+    def __init__(self, *, download: bool = False):
+        import onnxruntime
+        import sentencepiece
+
+        model_path, spm_path = onnx_files(download=download)
+        self.spm = sentencepiece.SentencePieceProcessor(model_file=spm_path)
+        options = onnxruntime.SessionOptions()
+        # Default is every core, which would fight PostgreSQL on the 2 vCPU server.
+        options.intra_op_num_threads = settings().embedding_threads
+        options.inter_op_num_threads = 1
+        self.session = onnxruntime.InferenceSession(
+            model_path, options, providers=["CPUExecutionProvider"]
+        )
+        self.inputs = {i.name for i in self.session.get_inputs()}
+        self.max_seq_length = 512
+
+    def get_embedding_dimension(self) -> int:
+        return self.session.get_outputs()[0].shape[-1]
+
+    def ids(self, text: str) -> list[int]:
+        # XLM-R ids: sentencepiece id + 1 (fairseq offset), its unk (0) is 3, wrapped in <s> </s>.
+        # Matches tokenizer.json, except raw tabs/newlines (queries arrive whitespace-collapsed).
+        pieces = [i + 1 if i else 3 for i in self.spm.encode(text)]
+        return [0, *pieces[: self.max_seq_length - 2], 2]
+
+    def encode(self, texts: list[str], **_):
+        import numpy
+
+        rows = [self.ids(text) for text in texts]
+        width = max(map(len, rows))
+        ids = numpy.array([row + [1] * (width - len(row)) for row in rows], dtype=numpy.int64)
+        mask = (numpy.arange(width) < numpy.array([[len(row)] for row in rows])).astype(numpy.int64)
+        feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": numpy.zeros_like(ids)}
+        hidden = self.session.run(None, {k: v for k, v in feed.items() if k in self.inputs})[0]
+        vectors = (hidden * mask[..., None]).sum(1) / mask.sum(1, keepdims=True)
+        return vectors / numpy.linalg.norm(vectors, axis=1, keepdims=True)
+
+
 class Encoder:
     def __init__(self, *, download: bool = False):
         config = settings()
+        if config.embedding_runtime == "onnx":
+            self.model = OnnxModel(download=download)
+            self._finish(config)
+            return
         torch = importlib.import_module("torch")
         torch.set_num_threads(config.embedding_threads)
         library = importlib.import_module("sentence_transformers")
@@ -32,6 +105,9 @@ class Encoder:
             trust_remote_code=False,
         )
         self.model.max_seq_length = 512
+        self._finish(config)
+
+    def _finish(self, config):
         get_dimensions = getattr(self.model, "get_embedding_dimension", None)
         if get_dimensions is None:
             get_dimensions = self.model.get_sentence_embedding_dimension
@@ -68,6 +144,10 @@ def passage(job: Job) -> str:
 
 def embed_pending(encoder: Encoder) -> int:
     config = settings()
+    if config.embedding_runtime == "onnx":
+        # int8 is for queries only: its passages under the torch model_key would mix two models.
+        logger.warning("Skipping passage embedding: run `uv run --extra embeddings jobdata embed`")
+        return 0
     count = 0
     with session() as db:
         model = db.get(EmbeddingModel, config.model_key)
