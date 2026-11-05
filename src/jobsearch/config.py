@@ -32,7 +32,8 @@ class Settings(BaseSettings):
     ba_access_confirmed: bool = False
     ba_page_limit: int = Field(5, ge=1, le=1000)
     # Off: German full-text search only, no model in RAM.
-    # On (SEMANTIC_SEARCH=1): the API loads the embedding model and fuses both rankings.
+    # On (SEMANTIC_SEARCH=1): the API loads the embedding model and fuses both rankings
+    # (~430 MB with EMBEDDING_RUNTIME=onnx, which the Docker image sets; torch OOMed the 2 GB box).
     semantic_search: bool = False
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_revision: str = "97e13e802c05f5dbe5a86832df6d6f68b252e885"
