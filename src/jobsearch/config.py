@@ -15,15 +15,18 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://jobsearch:local-development-only@localhost:5432/jobsearch"
     crawler_contact_url: str = ""
     crawl_interval_seconds: float = Field(2, ge=1)
-    # Requests in flight across all hosts; each host still gets one per crawl_interval.
-    crawl_global_concurrency: int = Field(8, ge=1, le=32)
+    # Requests in flight across all hosts; each host still gets one per crawl_interval, so
+    # this (x4 = boards in flight) is what bounds the many single-host career sites.
+    # At most 96: httpx pools 100 connections and would queue the rest silently.
+    crawl_global_concurrency: int = Field(64, ge=1, le=96)
     # Boards saving to the database at once. 1 keeps writes serialized (no two boards race
     # on a shared canonical job); raise it when the database is remote. A write conflict
     # fails one board's save, retried next crawl.
     crawl_db_concurrency: int = Field(1, ge=1, le=16)
     # Large Greenhouse boards with content=true reach ~45 MB (Anduril, 2026-10). Peak crawl
-    # memory is about 2 x crawl_max_bytes x crawl_global_concurrency (~1 GB at defaults);
-    # lower either if the crawl container is tight.
+    # memory is at worst 2 x crawl_max_bytes x crawl_global_concurrency; in practice far less,
+    # since only Greenhouse sends bodies that large and it shares one host slot. Lower either
+    # if the crawl container is tight.
     crawl_max_bytes: int = Field(67_108_864, ge=1024)
     generic_max_pages: int = Field(50, ge=1, le=500)
     generic_max_depth: int = Field(2, ge=0, le=5)

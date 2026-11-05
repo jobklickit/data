@@ -2,6 +2,7 @@ import asyncio
 import itertools
 import logging
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -145,6 +146,10 @@ async def crawl_all() -> list[dict]:
     logger.info("Closed %d expired source memberships from stored deadlines", expired)
     logger.info("Crawling %d enabled company boards", len(companies))
     async with PoliteClient(config, validators=Validators()) as client:
+        # DNS checks (two per request), httpx's own lookups and DB saves all run in the default
+        # executor; its stock size (cpu + 4) would cap requests in flight below the global limit.
+        threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
         queue = list(enumerate(companies, start=1))
 
         async def worker():

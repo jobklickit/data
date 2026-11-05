@@ -214,8 +214,8 @@ for curated boards (seed re-enables them otherwise) or `UPDATE companies SET ena
   robots redirects are followed (RFC 9309), and the policy found there applies to the
   original host; unavailable, denied or unexpected policies stop the request.
 - Requests are serialized per origin. The default minimum interval is two seconds,
-  with a global cap of eight requests in flight across origins (`CRAWL_GLOBAL_CONCURRENCY`,
-  at most 32) and any larger source crawl-delay respected.
+  with a global cap of 64 requests in flight across origins (`CRAWL_GLOBAL_CONCURRENCY`,
+  at most 96) and any larger source crawl-delay respected.
 - A board whose last successful crawl found no open job is rechecked after seven days
   instead of every crawl; most Greenhouse boards hold no DACH vacancies.
 - HTTP 429/502/503/504 receive bounded exponential backoff with jitter or `Retry-After`.
