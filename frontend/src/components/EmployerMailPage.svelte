@@ -1,7 +1,10 @@
+<script module lang="ts">
+  // ponytail: no form backend; the email itself is the record (and proves the sender's domain).
+  export const CONTACT = "jobklickit@jpkmiller.de"; // also CONTACT_EMAIL in api/app.py
+</script>
+
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  // ponytail: no form backend; the email itself is the record (and proves the sender's domain).
-  const CONTACT = "jobklickit@jpkmiller.de"; // also CONTACT_EMAIL in api/app.py
   let { remove = false }: { remove?: boolean } = $props();
   let company = $state("");
   let url = $state("");

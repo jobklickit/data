@@ -3,6 +3,7 @@
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
   import { jobklickOrigin } from "../lib/jobklick";
+  import { CONTACT } from "./EmployerMailPage.svelte";
   let { job, standalone = false }: { job: JobView; standalone?: boolean } = $props();
   function date(value: string) {
     const parsed = new Date(value);
@@ -14,6 +15,15 @@
         }).format(parsed)
       : "—";
   }
+  // ponytail: a mailto like the employer pages; add a reports table only if mail volume hurts.
+  const reportHref = $derived(
+    `mailto:${CONTACT}?${new URLSearchParams({
+      subject: `Stelle melden: ${job.title}`,
+      body: `Stelle: ${job.title} (${job.company_name})\nID: ${job.id}\nAnzeige: ${job.canonical_url}\n\nWas stimmt nicht? (abgelaufen, falsche Angaben, unseriös …)\n`,
+    })
+      .toString()
+      .replaceAll("+", "%20")}`,
+  );
 </script>
 
 <article
@@ -78,5 +88,8 @@
         >In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
       >{/if}
   </div>
+  <p class="hint">
+    <a href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
+  </p>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
 </article>
