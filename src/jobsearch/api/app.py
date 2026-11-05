@@ -442,6 +442,9 @@ def web_search(
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
+        # check_ip_budget charged one search; each extra combined search costs one more.
+        for _ in combine[1:]:
+            rate_limit(db, "ip:" + ip_identity(request), settings().web_requests_per_minute)
         summary = per_minute("summary", lambda: stored_summary(db))
         try:
             filter_sets = []

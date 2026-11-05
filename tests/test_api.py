@@ -689,6 +689,8 @@ def test_combined_saved_searches_run_through_search_many(web, monkeypatch):
         return {"results": [], "page": page, "has_more": False, "candidate_count": 0}
 
     monkeypatch.setattr(app_module, "search_many", many)
+    charged = []
+    monkeypatch.setattr(app_module, "rate_limit", lambda db, who, limit: charged.append(who))
     response = web.client.get(
         "/web/search",
         params=[
@@ -703,6 +705,7 @@ def test_combined_saved_searches_run_through_search_many(web, monkeypatch):
         (["Pflege Teilzeit", "Werkstudent Python Teilzeit"], [["Tübingen"], []], 1, "last_seen")
     ]
     web.retrieval.assert_not_called()  # no ordinary search on top
+    assert len(charged) == 1 and charged[0].startswith("ip:")  # second combined search paid
     assert web.client.get("/web/search", params=[("combine", "q=a")] * 6).status_code == 422
     invalid = web.client.get("/web/search", params={"combine": "radius_km=nonsense"}).json()
     assert invalid["error"] == "Eine gespeicherte Suche ist ungültig"
