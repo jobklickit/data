@@ -112,6 +112,18 @@ def test_remote_country_restriction_retains_no_invented_coordinates():
     assert job.locations[0].lat is None and job.locations[0].street_address is None
 
 
+def test_text_address_keeps_place_and_postal_code():
+    # job.kafa-textilpflege.de (2026-11): "address": "72270 Baiersbronn"
+    for text, city, code in (
+        ("72270 Baiersbronn", "Baiersbronn", "72270"),
+        ("Murgstr. 21, 72270 Baiersbronn", "Baiersbronn", "72270"),
+        ("Baiersbronn", "Baiersbronn", None),
+    ):
+        place = {"@type": "Place", "address": text}
+        job = parse_document(document(posting(jobLocation=place)), URL, "R", now=NOW).jobs[0]
+        assert (job.locations[0].city, job.locations[0].postal_code) == (city, code)
+
+
 def test_expiration_date_includes_the_entire_named_day():
     body = document(posting(validThrough="2026-10-24"))
     assert len(parse_document(body, URL, "Registry", now=NOW).jobs) == 1

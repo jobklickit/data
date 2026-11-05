@@ -100,6 +100,15 @@ def _locations(value, references: dict) -> list[Location]:
         if not isinstance(place, dict):
             continue
         address = _resolve(place.get("address", place), references)
+        if isinstance(address, str):
+            # schema.org allows plain text, e.g. "72270 Baiersbronn" or "Murgstr. 21, 72270
+            # Baiersbronn": the last part is the place, a leading 4-5 digit code its postal code.
+            last = _text(address).rpartition(",")[2].strip()
+            code, _, rest = last.partition(" ")
+            if code.isdigit() and len(code) in (4, 5) and rest.strip():
+                address = {"postalCode": code, "addressLocality": rest.strip()}
+            else:
+                address = {"addressLocality": last}
         if not isinstance(address, dict):
             continue
         country = address.get("addressCountry", "")
