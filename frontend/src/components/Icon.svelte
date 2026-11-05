@@ -3,6 +3,8 @@
   const paths: Record<string, string> = {
     search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-3.5-3.5",
     bookmark: "M6 3h12v18l-6-4-6 4z",
+    flag: "M5 21V4h13l-3 4.5 3 4.5H5",
+    layers: "M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5",
     x: "M18 6 6 18M6 6l12 12",
     plus: "M12 5v14M5 12h14",
     pin: "M12 21s-7-6-7-12a7 7 0 0 1 14 0c0 6-7 12-7 12zM9.5 9a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",

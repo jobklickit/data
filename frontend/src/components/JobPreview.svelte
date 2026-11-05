@@ -80,14 +80,16 @@
       /></a
     ><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a
         class="btn"
-        href={job.similar_url}>Ähnliche Stellen</a
+        href={job.similar_url}><Icon name="layers" />Ähnliche Stellen</a
       >{/if}
     {#if jobklickOrigin}<a
         class="btn"
         href={`${jobklickOrigin}/jobs/new?url=${encodeURIComponent(job.canonical_url)}`}
-        >In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
+        ><Icon name="plus" />In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
       >{/if}
-    <a class="btn" href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
+    <a class="btn" href={reportHref}
+      ><Icon name="flag" />Stelle melden<span class="sr-only">: {job.title}</span></a
+    >
   </div>
   {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
 </article>
