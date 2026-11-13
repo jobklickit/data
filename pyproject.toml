@@ -19,6 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# query: what the server's image needs: the API's int8 query model (onnxruntime + sentencepiece) and the model
+# download in prepare-model (huggingface-hub). No torch, ~900 MB less to build and upload.
+query = ["onnxruntime>=1.20,<2", "sentencepiece>=0.2,<1", "huggingface-hub>=0.30"]
 # torch: job vectors (crawl and evaluation); onnxruntime + sentencepiece: the API's
 # query model; onnx: quantizing it
 embeddings = ["sentence-transformers>=3.4,<6", "torch>=2.6,<3", "onnxruntime>=1.20,<2", "onnx>=1.17,<2", "sentencepiece>=0.2,<1"]

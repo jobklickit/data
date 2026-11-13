@@ -416,6 +416,11 @@ embeddings = [
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.14.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
 ]
+query = [
+    { name = "huggingface-hub" },
+    { name = "onnxruntime" },
+    { name = "sentencepiece" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -431,21 +436,24 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7,<1" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "huggingface-hub", marker = "extra == 'query'", specifier = ">=0.30" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "onnx", marker = "extra == 'embeddings'", specifier = ">=1.17,<2" },
     { name = "onnxruntime", marker = "extra == 'embeddings'", specifier = ">=1.20,<2" },
+    { name = "onnxruntime", marker = "extra == 'query'", specifier = ">=1.20,<2" },
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.7,<3" },
     { name = "pyyaml", specifier = ">=6.0.2,<7" },
     { name = "sentence-transformers", marker = "extra == 'embeddings'", specifier = ">=3.4,<6" },
     { name = "sentencepiece", marker = "extra == 'embeddings'", specifier = ">=0.2,<1" },
+    { name = "sentencepiece", marker = "extra == 'query'", specifier = ">=0.2,<1" },
     { name = "sqlalchemy", specifier = ">=2.1.6" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'embeddings'", specifier = ">=2.6,<3", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'embeddings'", specifier = ">=2.6,<3" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
-provides-extras = ["embeddings"]
+provides-extras = ["query", "embeddings"]
 
 [package.metadata.requires-dev]
 dev = [

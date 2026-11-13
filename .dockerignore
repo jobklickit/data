@@ -1,4 +1,5 @@
 .git
+.claude
 # Exclude local configuration and secrets.
 .env*
 .venv

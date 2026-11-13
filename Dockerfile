@@ -1,5 +1,6 @@
 FROM ghcr.io/astral-sh/uv:0.12.23 AS uv
-FROM oven/bun:1.4.2 AS frontend
+# Native platform: the output is static files, and bun under amd64 emulation can crash (MemoryExhaustion).
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS frontend
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -25,9 +26,9 @@ COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy HF_HOME=/models PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --extra embeddings --no-dev --no-install-project
+RUN uv sync --frozen --extra query --no-dev --no-install-project
 COPY . .
-RUN uv sync --frozen --extra embeddings --no-dev && useradd --uid 10001 --create-home app \
+RUN uv sync --frozen --extra query --no-dev && useradd --uid 10001 --create-home app \
     && mkdir /models && chown app:app /models
 COPY --from=query-model /query-model ./query-model
 USER app
