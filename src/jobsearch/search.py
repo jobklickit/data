@@ -640,13 +640,19 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
     return page_of(db, rank(db, encoder, filters, mode), filters.page)
 
 
+# Beyond this a place, or beyond NARROW_REGIONS states, leaves too many jobs to compare
+# exactly (radius_km goes up to 500, all of Germany): those take the capped index path.
+NARROW_KM, NARROW_REGIONS = 100, 3
+
+
 def narrowed(filters: SearchFilters) -> bool:
-    """A filter that leaves a small share of all jobs: a place, a state or employers."""
+    """A filter that leaves a small share of all jobs: a nearby place, a few states or
+    named employers."""
+    places = filters.location or filters.latitude is not None or filters.locations
+    radii = [filters.radius_km, *filters.location_radii]
     return bool(
-        filters.location
-        or filters.latitude is not None
-        or filters.locations
-        or filters.regions
+        (places and max(radii) <= NARROW_KM)
+        or 0 < len(filters.regions) <= NARROW_REGIONS
         or filters.companies
     )
 
@@ -676,6 +682,7 @@ def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hyb
                             distance <= 1 - filters.min_similarity,
                         )
                         .order_by(distance, Job.id)
+                        .limit(SPREAD_LIMIT)
                     )
                 }
             else:

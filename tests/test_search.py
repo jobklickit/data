@@ -536,3 +536,9 @@ def test_only_unnarrowed_semantic_searches_take_the_capped_index_path():
         SearchFilters(companies=["Bosch"]),
     ]:
         assert narrowed(filters)  # few jobs left: exact comparison, nothing capped away
+    # A 500 km radius or many states leave most jobs: the capped index path, not a full scan.
+    assert not narrowed(SearchFilters(location="Stuttgart", radius_km=500))
+    assert not narrowed(
+        SearchFilters(location="Stuttgart", locations=["Berlin"], location_radii=[300])
+    )
+    assert not narrowed(SearchFilters(regions=["DE-BW", "DE-BY", "DE-HE", "DE-NW"]))
