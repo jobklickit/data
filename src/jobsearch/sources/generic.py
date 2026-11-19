@@ -37,6 +37,15 @@ JOB_PATH = re.compile(
 JOB_SITEMAP = re.compile(r"job|stellen|karriere|career|vacanc|offene", re.I)
 # Taxonomy children of a job post type (job-category-sitemap.xml) list archives, not jobs.
 JOB_TAXONOMY = re.compile(r"categor|tag|type|region|location|standort|abteilung|department", re.I)
+# A sitemap of the employers a site advertises for: what job markets publish (newspaper and
+# trade-magazine platforms: CompaniesProfilesSiteMap.xml, sitemap-advertiser.xml), never an
+# employer's own career site (15 of each checked, Nov 2026).
+EMPLOYER_INDEX = re.compile(
+    r"(?:advertiser|compan(?:y|ies)-?profiles?|firmenprofil|arbeitgeberprofil|employer-?profiles?)"
+    r"[^/]*\.xml(?:\.gz)?$",
+    re.I,
+)
+EMPLOYER_INDEX_WARNING = "employer_index"
 ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)", re.I)
 
 
@@ -332,6 +341,10 @@ class Generic:
                             warnings.add("text_extracted")
                         elif not recognized:
                             warnings.add("text_extraction_skipped")
+                            if current in known_sources and b"JobPosting" not in content:
+                                # Read before as a posting, now an overview or empty page.
+                                closed.add(known_sources[current])
+                                closed_urls.add(current)
                         continue  # A listed page is a leaf, posting or not.
                     if not recognized:
                         unread_html[_key(current)] = current
@@ -342,6 +355,8 @@ class Generic:
                 links, truncated = _links(content, final_url, seed, data)
                 if truncated:
                     warnings.add("discovery_link_budget")
+                if any(EMPLOYER_INDEX.search(urlsplit(link).path) for link in links):
+                    warnings.add(EMPLOYER_INDEX_WARNING)
                 job_host = False
                 if not job_sitemap and (postings := _job_host_listing(content, final_url, links)):
                     job_sitemap, job_host, links = True, True, postings

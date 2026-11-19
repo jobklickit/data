@@ -124,3 +124,19 @@ def test_career_paths_on_main_domains_need_two_urls_and_prefer_the_list_path():
         ("generic", "https://pulvermueller.de/karriere/stellenangebote"),
         ("generic", "https://www.firma.at/jobs"),
     ]
+
+
+def test_career_hosts_of_blocked_job_boards_are_never_registered():
+    found = boards(
+        [
+            "de,meinestadt,jobs)/ 2026 {}",  # meinestadt.de is blocked, so is its job host
+            "de,volksstimme,jobs)/stellenangebote/pflege 2026 {}",  # a newspaper's job market
+            "de,caritas-hamm,jobs)/ 2026 {}",
+            "de,myjobs)/jobs/a 2026 {}",  # ends in "jobs.de" but is not below it
+            "de,myjobs)/jobs/b 2026 {}",
+        ]
+    )
+    assert [b.board_url for b in found] == [
+        "https://jobs.caritas-hamm.de/",
+        "https://myjobs.de/jobs",
+    ]

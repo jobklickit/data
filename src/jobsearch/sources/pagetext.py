@@ -35,6 +35,37 @@ POSTCODE = re.compile(
 )
 
 
+# An overview of many jobs, not one: "Stellenangebote | Klinikum", "Stellen bei compassio",
+# "Buchhalter Jobs | WochenSpiegel", "Pflege-Jobs in Harz Jobbörse", "Offene Stellen".
+LISTING_TITLE = re.compile(
+    r"stellenangebote|stellenanzeigen|jobangebote|jobbörse|stellenmarkt|stellenportal|jobsuche"
+    r"|\bjobs\b|^(?:aktuelle |offene |freie |unsere |alle )?(?:stellen|karriere|vakanzen)\b",
+    re.I,
+)
+# One posting names who is meant: "(m/w/d)", "(w|m|d)", "(gn)", "all genders", "Kauffrau*mann".
+GENDER = re.compile(
+    r"\((?:[mwfdx]\s*[/|,]\s*){1,3}[mwfdx]\*?\)|\(gn\*?\)|all genders"
+    r"|\w[*:](?:in|innen|mann|frau)\b",
+    re.I,
+)
+# Archive pages of a job post type: /job-kategorie/pflege/, /job-dauer/unbefristet/.
+LISTING_PATH = re.compile(
+    r"/job[-_]?(?:kategorie|categor(?:y|ies)|dauer|art|typ|type|tags?|standort|location|bereich)/",
+    re.I,
+)
+
+
+def listing_page(title: str, url: str) -> bool:
+    """A page that lists jobs (its title or archive path says so) rather than being one.
+    The title's last segment is often a site name _title didn't know ("Steuerassistenz –
+    Mühlviertler Alm Jobs"), so only what precedes it counts."""
+    head = SEPARATOR.split(title)
+    head = " - ".join(head[:-1]) if len(head) > 1 else title
+    return bool(LISTING_PATH.search(urlsplit(url).path)) or (
+        bool(LISTING_TITLE.search(head)) and not GENDER.search(title)
+    )
+
+
 def _squash(value: str) -> str:
     return " ".join(html.unescape(value).split())
 
@@ -119,7 +150,7 @@ def text_posting(content: bytes, url: str, company: str) -> SourceJob | None:
         except ValueError:
             pass
     text = _main_text(soup)
-    if not title or len(" ".join(text.split())) < MIN_TEXT:
+    if not title or len(" ".join(text.split())) < MIN_TEXT or listing_page(title, canonical):
         return None
     return SourceJob(
         source_job_id=canonical,  # Titles repeat across locations; the URL is the posting.

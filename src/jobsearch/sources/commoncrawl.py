@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from jobsearch.sources.urls import BLOCKED_DOMAINS
+from jobsearch.sources.urls import blocked_host
 
 INDEX_URL = "https://data.commoncrawl.org/cc-index/collections/{crawl}/indexes/{file}"
 
@@ -211,11 +211,13 @@ def boards(lines: Iterable[str]) -> list[Board]:
             found.setdefault(("ashby", match[1]), board("ashby", match[1]))
         elif (match := PATTERNS["career"].match(line)) and match[2] not in CAREER_VENDORS:
             host = f"{match[3]}.{match[2]}.{match[1]}"
+            if blocked_host(host):  # jobs.meinestadt.de, a newspaper's job market
+                continue
             found.setdefault(("generic", host), Board("generic", host, f"https://{host}/"))
         elif (match := PATTERNS["greenhouse"].match(line)) and match[1] not in NOT_BOARDS:
             found.setdefault(("greenhouse", match[1]), board("greenhouse", match[1]))
     for host, paths in career_paths.items():
-        if len(paths) < MIN_CAREER_URLS or any(host.endswith(d) for d in BLOCKED_DOMAINS):
+        if len(paths) < MIN_CAREER_URLS or blocked_host(host):
             continue
         # The deepest list path seen (/karriere/stellenangebote beats /karriere).
         path = max(paths, key=lambda value: (value.count("/"), paths.count(value)))

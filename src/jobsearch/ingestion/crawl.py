@@ -4,6 +4,7 @@ import logging
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import and_, exists, or_, select, update
@@ -16,7 +17,7 @@ from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_ca
 from jobsearch.sources.ashby import Ashby
 from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
-from jobsearch.sources.generic import Generic
+from jobsearch.sources.generic import EMPLOYER_INDEX_WARNING, Generic
 from jobsearch.sources.greenhouse import Greenhouse
 from jobsearch.sources.http import PlatformBlocked, PoliteClient, TenantGone, describe
 from jobsearch.sources.join import Join
@@ -26,6 +27,7 @@ from jobsearch.sources.recruitee import Recruitee
 from jobsearch.sources.softgarden import Softgarden
 from jobsearch.sources.successfactors import SuccessFactors
 from jobsearch.sources.teamtailor import Teamtailor
+from jobsearch.sources.urls import blocked_host
 from jobsearch.sources.workable import Workable
 
 logger = logging.getLogger(__name__)
@@ -179,7 +181,11 @@ def store(company, run_id: int, result, pending) -> dict:
         if (
             board.ats_type == "generic"
             and board.discovery_source.startswith(("commoncrawl", "wdc"))
-            and len({job.company_name.casefold() for job in result.jobs}) > MAX_EMPLOYERS
+            and (
+                len({job.company_name.casefold() for job in result.jobs}) > MAX_EMPLOYERS
+                # Page text names no employer, so a job market's own index of them counts.
+                or EMPLOYER_INDEX_WARNING in result.warnings
+            )
         ):
             raise Aggregator
         summary = persist(db, board, run, result)
@@ -212,6 +218,10 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
 
     run_id = await in_db_thread(start_run)
     try:
+        if blocked_host(urlsplit(company.board_url).hostname or ""):
+            # A job board added to BLOCKED_DOMAINS after registration: disabled and its jobs
+            # closed, like any board found to name many employers.
+            raise Aggregator
         adapter = {
             "personio": Personio(),
             "greenhouse": Greenhouse(),

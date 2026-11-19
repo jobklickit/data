@@ -412,6 +412,36 @@ def test_fully_read_job_sitemap_closes_unlisted_known_postings_under_its_path(mo
     assert result.closed_urls == []
 
 
+def test_overview_pages_are_no_postings():
+    from jobsearch.sources.pagetext import listing_page
+
+    # Titles from production's top results (Nov 2026).
+    for title, url in [
+        ("Stellen bei compassio", "https://karriere.compassio.de/stellen/"),
+        ("Aktuelle Stellenangebote", "https://karriere.tegeler-gruppe.de/stellenangebote/"),
+        ("Stellenangebote Pflege- & Funktionsdienst", "https://karriere.skbs.de/jobs/pflege"),
+        ("Softwareentwickler Jobs", "https://jobs.rnz.de/stellenangebote/softwareentwickler-in"),
+        ("Pflege-Jobs für Pflegefachkräfte in Harz Jobbörse", "https://jobs.example.de/a/b"),
+        ("TOP 5 JOBS Buchhaltung", "https://karriere.otti.at/top-5-jobs-buchhaltung/"),
+        ("Offene Stellen", "https://karriere.ehrmann.de/jobs/offene-stellen/"),
+        ("Freie Stellen – Stadt Schaffhausen", "https://jobs.stadt-schaffhausen.ch/freie-stellen/"),
+        ("unbefristet", "https://pfinztal.de/job-dauer/unbefristet/"),
+        ("Projekt Petra", "https://karriere.projekt-petra.de/job-kategorie/erzieher"),
+    ]:
+        assert listing_page(title, url), title
+    for title, url in [
+        ("Buchhalter Teilzeit (m/w/d) Job in Düsseldorf Stellenangebot", KITA + "/job/1"),
+        ("Jobs im Lager (w|m|d)", KITA + "/job/2"),
+        ("Erzieherinnen bzw. Erzieher (w, m, d) mit staatlicher Anerkennung", KITA + "/job/3"),
+        ("Stellvertretende Kitaleitung", KITA + "/stellen/kitaleitung"),
+        ("Hausmeister", KITA + "/karriere/hausmeister"),
+        ("Minijob im Service", KITA + "/jobs/minijob"),
+        ("Steuerassistenz – Mühlviertler Alm Jobs", KITA + "/jobs/steuerfachassistenz/"),
+        ("Bürokauffrau*mann – Mühlviertler Alm Jobs", KITA + "/jobs/buerokauffraumann/"),
+    ]:
+        assert not listing_page(title, url), title
+
+
 def test_text_title_prefix_and_postcode_rules():
     from jobsearch.sources.pagetext import _title, postcode_places
 
@@ -520,9 +550,51 @@ def test_a_job_hosts_plain_sitemap_is_read_as_text_without_its_start_page(monkey
     assert "Cookies" not in job.description
     assert result.closed_source_ids == ["gone-id"]  # the whole host is the job listing
 
+    # Still listed, stored earlier as a posting, but an overview page: it closes.
+    overview = f"{host}/stellenangebote/pflege"
+    listing = page.replace(b"Erzieher (m/w/d) | Bewerbungsportal", b"Pflege Jobs | Portal")
+    result = asyncio.run(
+        Generic().crawl(
+            RecordedFetcher(
+                {
+                    **pages,
+                    f"{host}/sitemap.xml": sitemap.replace(
+                        b"</urlset>", f"<url><loc>{overview}</loc></url></urlset>".encode()
+                    ),
+                    overview: listing,
+                },
+                known_sources={overview: "overview-id"},
+            ),
+            f"{host}/sitemap.xml",
+            "Caritasverband",
+        )
+    )
+    assert sorted(job.source_job_id for job in result.jobs) == postings
+    assert "overview-id" in result.closed_source_ids
+
     # The same sitemap on an ordinary host stays exploration: no text postings.
     other = {u.replace(host, "https://www.caritas.example"): v for u, v in pages.items()}
     result = asyncio.run(
         Generic().crawl(RecordedFetcher(other), "https://www.caritas.example/sitemap.xml", "C")
     )
     assert result.jobs == []
+
+
+def test_a_sitemap_of_advertised_employers_marks_a_job_market():
+    """Newspaper job markets (jobs.rnz.de, jobs.rnf.de) list the employers they advertise for;
+    an employer's own career site never does."""
+    host = "https://jobs.zeitung.example"
+    index = f"{host}/sitemap.xml"
+    for child, flagged in [
+        ("CompaniesProfilesSiteMap.xml", True),
+        ("sitemap-advertiser.xml", True),
+        ("company-sitemap.xml", False),  # "about the company" pages
+    ]:
+        pages = {
+            index: (
+                f"<sitemapindex><sitemap><loc>{host}/{child}</loc></sitemap></sitemapindex>"
+            ).encode(),
+            f"{host}/{child}": b"<urlset></urlset>",
+        }
+        result = asyncio.run(Generic().crawl(RecordedFetcher(pages), index, "Zeitung"))
+        assert (generic.EMPLOYER_INDEX_WARNING in result.warnings) is flagged, child

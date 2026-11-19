@@ -161,6 +161,8 @@ def discover(paths: list[Path], source: str, min_postings: int = 1, max_employer
             with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
                 yield from handle
 
+    from jobsearch.sources.urls import blocked_host
+
     with session() as db:
         known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
     if source.startswith("wdc"):
@@ -172,13 +174,15 @@ def discover(paths: list[Path], source: str, min_postings: int = 1, max_employer
             if site.postings >= min_postings
             and site.employers <= max_employers
             and site.host not in known
+            and not blocked_host(site.host)
         ]
     else:
         # A career host already registered under another URL (e.g. its sitemap) is skipped.
         found = [
             item
             for item in boards(lines())
-            if item.ats_type != "generic" or urlsplit(item.board_url).hostname not in known
+            if (item.ats_type != "generic" or urlsplit(item.board_url).hostname not in known)
+            and not blocked_host(urlsplit(item.board_url).hostname or "")
         ]
     with session() as db:
         added = 0

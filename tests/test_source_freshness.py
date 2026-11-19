@@ -313,3 +313,56 @@ def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):
     assert (board.enabled, board.last_crawl_status) == (True, "gone")
     asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
     assert (board.enabled, board.last_crawl_status) == (False, "gone")
+
+
+def test_a_registered_board_later_blocked_is_disabled_without_a_request(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    board = SimpleNamespace(
+        ats_type="generic", discovery_source="commoncrawl", enabled=True, last_crawl_status=None
+    )
+    run = SimpleNamespace(id=1, status="running")
+    db = Mock(spec=Session)
+    db.scalars.return_value = []
+    db.get.side_effect = lambda model, _: board if model is Company else run
+
+    @contextmanager
+    def database():
+        yield db
+
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "Generic", lambda: pytest.fail("a blocked board was requested"))
+    company = SimpleNamespace(
+        id=1,
+        name="jobs.volksstimme.de",
+        ats_type="generic",
+        board_url="https://jobs.volksstimme.de/",
+    )
+    summary = asyncio.run(module.crawl_board(SimpleNamespace(), SimpleNamespace(), 1, 1, company))
+    assert summary["status"] == "aggregator" and board.enabled is False
+    assert "UPDATE job_sources SET closed_at" in str(db.scalars.call_args.args[0])
+
+
+def test_a_discovered_site_with_an_employer_index_is_a_job_market(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    def run(discovery_source):
+        board = SimpleNamespace(
+            ats_type="generic", discovery_source=discovery_source, enabled=True, name="x"
+        )
+        db = Mock(spec=Session)
+        db.get.side_effect = lambda model, _: board if model is Company else SimpleNamespace()
+
+        @contextmanager
+        def database():
+            yield db
+
+        monkeypatch.setattr(module, "session", database)
+        monkeypatch.setattr(module, "persist", lambda *args: {"stored": True})
+        job = SourceJob("1", "Pflegekraft (m/w/d)", "jobs.rnz.de", "Text", "https://x.de/1")
+        result = CrawlResult([job], complete=False, warnings=[module.EMPLOYER_INDEX_WARNING])
+        return module.store(SimpleNamespace(id=1), 1, result, {})
+
+    with pytest.raises(module.Aggregator):
+        run("commoncrawl:CC-MAIN-2026-43")
+    assert run("companies.yaml") == {"stored": True}  # a curated board is never judged

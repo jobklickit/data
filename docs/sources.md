@@ -204,6 +204,25 @@ other companies' jobs "on behalf of a partner company". Svetness Personal Traini
 (Greenhouse, CC-MAIN-2026-39, excluded November 2026) is no aggregator but published about
 5,000 near-identical "Personal Trainer" postings, none in Germany, Austria or Switzerland.
 
+Job markets of newspapers and trade magazines (`jobs.<publisher>.de`) slip past the employer
+count: their pages carry no JobPosting, so page text names only the market itself. Three
+rules keep them out (November 2026):
+
+- **Employer index.** Their white-label platforms publish a sitemap of the employers they
+  advertise for (`CompaniesProfilesSiteMap.xml`, `sitemap-advertiser.xml`,
+  `sitemap-company-profiles.xml`); a discovered generic board that lists one is disabled as
+  `aggregator`. Checked with the generic adapter on 15 such markets and 15 employer career
+  hosts: every employer index belonged to a market, none to an employer.
+- **Blocklist.** Markets seen in results or crawls are in `BLOCKED_DOMAINS`
+  (`sources/urls.py`) by job host, since the publisher is an employer too. Discovery never
+  registers them; a registered one is disabled at its next crawl and its jobs close.
+- **Overview pages.** A page-text page whose title says it lists jobs ("Buchhalter Jobs |
+  WochenSpiegel", "Stellenangebote", "Offene Stellen") or whose path is a job archive
+  (`/job-kategorie/`) is no posting; a gender marker such as "(m/w/d)" always counts as one.
+  Checked against 964 page-text titles from production results: 225 rejected, none a posting.
+
+A market with none of these signs still gets through until it is added to the blocklist.
+
 Job hosts without JobPosting markup: some ATSs (MHM HR: `jobs.caritas-hamm.de`,
 `karriere.ludwigshafen.de`, `jobs.bsh-group.de`, …) serve only job pages on their own host and
 list them, plus the start page, in a plain `sitemap.xml`. Since November 2026 such a sitemap
