@@ -5,7 +5,7 @@ from typing import Annotated, Literal, get_origin
 from urllib.parse import parse_qs
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, literal_column, or_, select, text
 from sqlalchemy.orm import Session
 
 from jobsearch.attributes import TAXONOMY
@@ -650,37 +650,77 @@ def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hyb
     if query:
         if mode != "keyword" and encoder is not None:  # None: semantic search is off
             vector = encoder.query(query)
-            # ponytail: every matching job is ranked (no candidate cap), so this is an exact
-            # sort over all filtered embeddings; fine for thousands of jobs, add an HNSW
-            # LIMIT + iterative scan per page if the index grows to hundreds of thousands.
+            # The nearest SPREAD_LIMIT embeddings (all a search shows) from the HNSW index,
+            # then the filters on those: an exact sort over every filtered embedding read the
+            # whole table per search (65k pages at 150k jobs, vs 6k). The index only serves a
+            # query on job_embeddings alone; joined to jobs, the planner sorts everything.
+            # ponytail: a narrow filter (a small radius) keeps few of the nearest; keyword
+            # matches still find the rest. Read further (4× more per round) if that bites.
+            db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
             distance = JobEmbedding.embedding.cosine_distance(vector)
-            similarity = {
-                job_id: 1 - float(value)
+            close = {
+                job_id: float(value)
                 for job_id, value in db.execute(
-                    select(Job.id, distance)
+                    select(JobEmbedding.job_id, distance)
+                    .where(JobEmbedding.model_key == config.model_key)
+                    .order_by(distance)
+                    .limit(SPREAD_LIMIT)
+                )
+                if value <= 1 - filters.min_similarity
+            }
+            passing = set(
+                db.scalars(
+                    select(Job.id)
                     .join(JobEmbedding)
                     .where(
-                        *where,
+                        Job.id.in_(close),
                         JobEmbedding.model_key == config.model_key,
                         JobEmbedding.content_hash == Job.content_hash,
-                        distance <= 1 - filters.min_similarity,
+                        *where,
                     )
-                    .order_by(distance, Job.id)
                 )
+            )
+            similarity = {
+                job_id: 1 - value
+                for job_id, value in sorted(close.items(), key=lambda row: (row[1], str(row[0])))
+                if job_id in passing
             }
             vectors = list(similarity)
         if mode != "vector":
             tsquery = func.websearch_to_tsquery("german", query)
+            # The full rank reads each job's whole search_vector (~4 KB, out of line): for a
+            # broad word that is 100+ MB from disk, 20-30 s on a memory-constrained host. So all matches
+            # are first ordered by title, company and place (short, in the row), then by
+            # freshness; only the first SPREAD_LIMIT, all a search shows, get the full rank.
+            # Up to SPREAD_LIMIT matches the order is exactly the full rank's.
+            light = func.setweight(func.to_tsvector("german", Job.title), literal_column("'A'")).op(
+                "||"
+            )(
+                func.setweight(
+                    func.to_tsvector("german", Job.company_name + " " + Job.location_text),
+                    literal_column("'B'"),
+                )
+            )
             texts = list(
                 db.scalars(
                     select(Job.id)
-                    .where(
-                        *where,
-                        Job.search_vector.op("@@")(tsquery),
+                    .where(*where, Job.search_vector.op("@@")(tsquery))
+                    .order_by(
+                        func.ts_rank_cd(light, tsquery).desc(), Job.last_seen_at.desc(), Job.id
                     )
-                    .order_by(func.ts_rank_cd(Job.search_vector, tsquery).desc(), Job.id)
                 )
             )
+            full = dict(
+                db.execute(
+                    select(Job.id, func.ts_rank_cd(Job.search_vector, tsquery)).where(
+                        Job.id.in_(texts[:SPREAD_LIMIT])
+                    )
+                ).all()
+            )
+            head = sorted(
+                texts[:SPREAD_LIMIT], key=lambda job_id: (-full.get(job_id, 0), str(job_id))
+            )
+            texts = head + texts[SPREAD_LIMIT:]
         ranked = rrf(vectors, texts)
         for job_id, row in ranked:
             row["similarity"] = round(similarity[job_id], 3) if job_id in similarity else None
