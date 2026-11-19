@@ -536,16 +536,19 @@ def conditions(db: Session, filters: SearchFilters) -> list:
                 mentions = [func.lower(Job.description_text).contains(words, autoescape=True)]
             else:
                 mentions = [func.lower(Job.title).contains(words, autoescape=True)]
-            if filters.text_scope == "both":
-                # The description as words, from the full-text index (it holds the title too):
-                # a substring scan read every description, 9.8 s for two terms without a
-                # query. Stemmed words (Werkstudent also finds Werkstudenten), not parts of
-                # words; for an exclusion list about as many jobs (24,949 vs 25,056).
+            if filters.text_scope == "both" and filters.q.strip():
+                # A query leaves few candidates: check their descriptions directly.
+                mentions.append(func.lower(Job.description_text).contains(words, autoescape=True))
+            elif filters.text_scope == "both":
+                # Without a query that read every description (9.8 s for two terms). So
+                # literally, but only where the full-text index has the term's words:
+                # misses the term inside a longer word (Steuerberater for "Berater").
                 mentions.append(
                     Job.id.in_(
                         select(Job.id).where(
                             Job.closed_at.is_(None),
                             Job.search_vector.op("@@")(func.phraseto_tsquery("german", term)),
+                            func.lower(Job.description_text).contains(words, autoescape=True),
                         )
                     )
                 )
