@@ -220,6 +220,11 @@ def robots() -> PlainTextResponse:
         "# Signals do not enforce access or grant a project/data/source license.\n"
         "User-agent: *\n"
         f"Content-Signal: {CONTENT_SIGNAL}\n"
+        # Search result pages are endless filter combinations, each a live database query:
+        # Googlebot rendered ~15k of them a day (Nov 2026). Job pages stay crawlable.
+        "Disallow: /?\n"
+        "Disallow: /web/search\n"
+        "Disallow: /web/suggest\n"
         "Allow: /\n\n"
         f"Sitemap: {absolute('/sitemap.xml')}\n",
         headers=PUBLIC_HEADERS,
