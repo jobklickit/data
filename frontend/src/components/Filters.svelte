@@ -569,7 +569,7 @@
               type="number"
               min="1"
               max="500"
-              required
+              placeholder="25"
               bind:value={filters.radius_km}
             />
           </div>
