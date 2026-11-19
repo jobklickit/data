@@ -448,13 +448,14 @@ def test_company_filters_trim_dedupe_and_match_exact_names_case_insensitively():
 
 
 def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction():
-    sql = str(
+    compiled = (
         select(Job.id)
         .where(*conditions(MagicMock(), SearchFilters()))
-        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+        .compile(dialect=postgresql.dialect())
     )
-    assert "job_locations.country IN ('DE', 'AT', 'CH', 'EU')" in sql
-    assert "NOT (EXISTS" in sql
+    assert "jobs.countries &&" in str(compiled)
+    assert "cardinality(jobs.countries) =" in str(compiled)
+    assert ["DE", "AT", "CH", "EU"] in compiled.params.values()
     assert SearchFilters(countries=["nl", "NL", "de"]).countries == ["NL", "DE"]
     assert SearchFilters(countries=["any", "DE"]).countries == ["ANY"]
     with pytest.raises(ValueError):

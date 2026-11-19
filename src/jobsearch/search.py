@@ -5,8 +5,8 @@ from typing import Annotated, Literal, get_origin
 from urllib.parse import parse_qs
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
-from sqlalchemy import and_, case, func, literal_column, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy.orm import Session, defer
 
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
@@ -528,34 +528,35 @@ def conditions(db: Session, filters: SearchFilters) -> list:
                 .exists()
             )
             where.extend((matching, ~opposition))
-    columns = {
-        "both": (Job.title, Job.description_text),
-        "title": (Job.title,),
-        "description": (Job.description_text,),
-    }[filters.text_scope]
     for required, terms in ((True, filters.required_text), (False, filters.excluded_text)):
         for term in terms:
-            mention = or_(
-                *(func.lower(column).contains(term.lower(), autoescape=True) for column in columns)
-            )
+            words = term.lower()
+            if filters.text_scope == "description":
+                # Literal, exactly this field; reads every candidate's description.
+                mentions = [func.lower(Job.description_text).contains(words, autoescape=True)]
+            else:
+                mentions = [func.lower(Job.title).contains(words, autoescape=True)]
+            if filters.text_scope == "both":
+                # The description as words, from the full-text index (it holds the title too):
+                # a substring scan read every description, 9.8 s for two terms without a
+                # query. Stemmed words (Werkstudent also finds Werkstudenten), not parts of
+                # words; for an exclusion list about as many jobs (24,949 vs 25,056).
+                mentions.append(
+                    Job.id.in_(
+                        select(Job.id).where(
+                            Job.closed_at.is_(None),
+                            Job.search_vector.op("@@")(func.phraseto_tsquery("german", term)),
+                        )
+                    )
+                )
+            mention = or_(*mentions)
             where.append(mention if required else ~mention)
     if "ANY" not in filters.countries:
         # A workplace in a selected country, or no workplace at all (e.g. fully remote
         # without a place); jobs only in an unknown country need "ANY".
-        where.append(
-            or_(
-                select(JobLocation.id)
-                .where(
-                    JobLocation.job_id == Job.id,
-                    # "Remote - Europe" (EU) is open to anyone in a European country.
-                    JobLocation.country.in_(
-                        [*filters.countries, *(["EU"] if EUROPE & set(filters.countries) else [])]
-                    ),
-                )
-                .exists(),
-                ~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists(),
-            )
-        )
+        # "Remote - Europe" (EU) is open to anyone in a European country.
+        allowed = [*filters.countries, *(["EU"] if EUROPE & set(filters.countries) else [])]
+        where.append(or_(Job.countries.overlap(allowed), func.cardinality(Job.countries) == 0))
     # Exact employer names, case-insensitive, as offered by the company suggestions.
     company = func.lower(Job.company_name)
     if filters.companies:
@@ -577,6 +578,8 @@ def rrf(vector_ids: list, text_ids: list) -> list[tuple]:
             row = scores.setdefault(job_id, {"score": 0.0, "vector_rank": None, "text_rank": None})
             row["score"] += weight / (config.rrf_k + rank)
             row[branch] = rank
+    if not (vector_ids and text_ids):
+        return list(scores.items())  # one branch: already in its order
     return sorted(scores.items(), key=lambda x: (-x[1]["score"], str(x[0])))
 
 
@@ -728,20 +731,14 @@ def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hyb
             # are first ordered by title, company and place (short, in the row), then by
             # freshness; only the first SPREAD_LIMIT, all a search shows, get the full rank.
             # Up to SPREAD_LIMIT matches the order is exactly the full rank's.
-            light = func.setweight(func.to_tsvector("german", Job.title), literal_column("'A'")).op(
-                "||"
-            )(
-                func.setweight(
-                    func.to_tsvector("german", Job.company_name + " " + Job.location_text),
-                    literal_column("'B'"),
-                )
-            )
             texts = list(
                 db.scalars(
                     select(Job.id)
                     .where(*where, Job.search_vector.op("@@")(tsquery))
                     .order_by(
-                        func.ts_rank_cd(light, tsquery).desc(), Job.last_seen_at.desc(), Job.id
+                        func.ts_rank_cd(Job.title_vector, tsquery).desc(),
+                        Job.last_seen_at.desc(),
+                        Job.id,
                     )
                 )
             )
@@ -786,7 +783,10 @@ def page_of(db: Session, ranked: list, page: int) -> dict:
     rows = {
         job.id: job
         for job in db.scalars(
-            select(Job).where(Job.id.in_([i for i, _ in selected]), Job.closed_at.is_(None))
+            select(Job)
+            # Both out of line, ~3 page reads a job, and not shown in a result list.
+            .options(defer(Job.description_text), defer(Job.search_vector))
+            .where(Job.id.in_([i for i, _ in selected]), Job.closed_at.is_(None))
         )
     }
     return {

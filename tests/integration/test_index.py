@@ -210,6 +210,20 @@ def test_partial_crawls_do_not_close_jobs_but_complete_disappearance_does(db):
     assert job.closed_at is not None
 
 
+def test_stored_jobs_carry_their_countries_for_the_country_filter(db):
+    company = make_company(db)
+    abroad = source_job("abroad")
+    abroad.locations = [Location("Amsterdam", country="NL")]
+    run(db, company, [source_job(), abroad])
+    jobs = {job.source_job_id: job for job in db.scalars(select(Job))}
+    assert jobs["one"].countries == ["DE"]
+    assert jobs["abroad"].countries == ["NL"]
+    default = {hit["id"] for hit in search(db, None, SearchFilters())["results"]}
+    assert default == {jobs["one"].id}
+    anywhere = {hit["id"] for hit in search(db, None, SearchFilters(countries=["ANY"]))["results"]}
+    assert anywhere == {jobs["one"].id, jobs["abroad"].id}
+
+
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):
     company = make_company(db)
     run(db, company, [source_job()])

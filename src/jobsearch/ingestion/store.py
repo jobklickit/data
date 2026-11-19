@@ -109,6 +109,7 @@ def refresh_canonical(db: Session, job_id) -> None:
         # Preserve extra workplace fields in source JSON until their query model is needed.
         fields = {key: value for key, value in loc.items() if key in JobLocation.__table__.columns}
         db.add(JobLocation(job_id=job_id, **fields))
+    job.countries = sorted({loc.get("country") or "" for loc in snapshot["locations"]})
     if changed:
         db.execute(delete(JobAttribute).where(JobAttribute.job_id == job_id))
     has_rules = db.scalar(

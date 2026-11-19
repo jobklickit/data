@@ -96,6 +96,19 @@ class Job(Base):
     is_staffing_agency: Mapped[bool | None]
     exact_hash: Mapped[str] = mapped_column(index=True)
     content_hash: Mapped[str]
+    # Every workplace country ("" for unknown), kept with job_locations by store.rebuild_job:
+    # the country filter then reads no other table.
+    countries: Mapped[list[str]] = mapped_column(ARRAY(String(2)), server_default="{}")
+    # The first two parts of search_vector, small and in the row: a search ranks every
+    # match by it without re-parsing titles or reading search_vector (out of line).
+    title_vector: Mapped[Any] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "setweight(to_tsvector('german', title), 'A') || "
+            "setweight(to_tsvector('german', company_name || ' ' || location_text), 'B')",
+            persisted=True,
+        ),
+    )
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR,
         Computed(

@@ -19,6 +19,8 @@ def engine():
         pool_timeout=5,
         pool_pre_ping=True,
         hide_parameters=True,
+        # JIT compiled every broad search for ~12 ms+ and won nothing on queries this short.
+        connect_args={"options": "-c jit=off"},
     )
 
 
