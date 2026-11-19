@@ -530,3 +530,62 @@ def test_plural_offers_and_working_hours_are_or_groups_and_preserve_geography_an
         internship.id,
         remote.id,
     }
+
+
+def test_a_bare_town_name_means_the_clearly_larger_town_or_asks(db):
+    from jobsearch.db.models import WorldCity
+    from jobsearch.search import UnknownLocation, resolve_location
+
+    # GeoNames postal rows (few of each) and cities15000 populations, Nov 2026.
+    for code, city, region, lat, lon in [
+        ("60311", "Frankfurt am Main", "Hessen", 50.11, 8.68),
+        ("60313", "Frankfurt am Main", "Hessen", 50.12, 8.69),
+        ("15230", "Frankfurt (Oder)", "Brandenburg", 52.34, 14.55),
+        ("45468", "Mülheim an der Ruhr", "Nordrhein-Westfalen", 51.43, 6.88),
+        ("56218", "Mülheim", "Rheinland-Pfalz", 49.91, 7.02),
+        ("72108", "Rottenburg am Neckar", "Baden-Württemberg", 48.48, 8.94),
+        ("84056", "Rottenburg an der Laaber", "Bayern", 48.70, 12.03),
+        ("67433", "Neustadt an der Weinstraße", "Rheinland-Pfalz", 49.35, 8.14),
+        ("31535", "Neustadt am Rübenberge", "Niedersachsen", 52.50, 9.46),
+        ("60329", "Frankfurter Allee", "Hessen", 50.0, 8.0),  # not a "Frankfurt"
+    ]:
+        db.add(Place(postal_code=code, city=city, region=region, lat=lat, lon=lon))
+    for key, population, lat, lon in [
+        ("frankfurt am main", 650_000, 50.11, 8.68),
+        ("frankfurt", 650_000, 50.11, 8.68),
+        ("frankfurt (oder)", 57_000, 52.34, 14.55),
+        ("mülheim an der ruhr", 170_000, 51.43, 6.88),
+        ("rottenburg am neckar", 42_700, 48.48, 8.94),
+        ("rottenburg", 42_700, 48.48, 8.94),
+        ("neustadt an der weinstraße", 54_000, 49.35, 8.14),
+        ("neustadt", 54_000, 49.35, 8.14),
+        ("neustadt am rübenberge", 44_000, 52.50, 9.46),
+        ("genf", 183_000, 46.20, 6.15),
+        ("zürich", 400_000, 47.37, 8.55),
+        ("kleinstadt", 15_000, 54.0, 10.0),  # cities15000's smallest: unlisted towns are smaller
+    ]:
+        country = "CH" if key in ("genf", "zürich") else "DE"
+        db.add(WorldCity(name_key=key, country=country, population=population, lat=lat, lon=lon))
+    db.flush()
+    assert resolve_location(db, "Frankfurt") == pytest.approx((50.115, 8.685))
+    assert resolve_location(db, "Mülheim") == (51.43, 6.88)  # not the village on the Mosel
+    assert resolve_location(db, "Rottenburg") == (48.48, 8.94)
+    assert resolve_location(db, "72108 Rottenburg") == (48.48, 8.94)
+    assert resolve_location(db, "84056 Rottenburg") == (48.70, 12.03)
+    assert resolve_location(db, "Genf") == (46.20, 6.15)  # postal data says "Genève"
+    with pytest.raises(UnknownLocation, match="67433 Neustadt an der Weinstraße, 31535"):
+        resolve_location(db, "Neustadt")  # 54,000 vs 44,000: ask
+    with pytest.raises(UnknownLocation, match="nicht gefunden"):
+        resolve_location(db, "Atlantis")
+
+    # Job workplaces use the same choice; an unclear name gets no point instead of a guess.
+    from jobsearch.ingestion.geocode import job_locations
+
+    def point(city, **fields):
+        [found] = job_locations(db, [Location(city, **fields)])
+        return found.country, found.lat, found.lon
+
+    assert point("Mülheim", country="DE") == ("DE", 51.43, 6.88)
+    assert point("Frankfurt") == ("DE", pytest.approx(50.115), pytest.approx(8.685))
+    assert point("Rottenburg am Neckar", postal_code="72108") == ("DE", 48.48, 8.94)
+    assert point("Neustadt", country="DE") == ("DE", None, None)

@@ -3,7 +3,7 @@ import re
 from collections import Counter
 from dataclasses import replace
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from jobsearch.db.models import Place, WorldCity
@@ -302,6 +302,88 @@ def unique_points(places: list[Place]) -> list[Place]:
     return list({(p.lat, p.lon, region_code(p.region)): p for p in places}.values())
 
 
+def centroid(rows: list) -> tuple[float, float]:
+    rows = unique_points(rows)
+    return sum(p.lat for p in rows) / len(rows), sum(p.lon for p in rows) / len(rows)
+
+
+def named_like(city: str, name: str) -> bool:
+    """ "Frankfurt" names "Frankfurt am Main" and "Frankfurt (Oder)", not "Frankfurter Allee"."""
+    city, name = city.lower(), name.lower()
+    return bool(name) and (city == name or city.startswith((name + " ", name + "(")))
+
+
+def kilometres(a: tuple[float, float], b: tuple[float, float]) -> float:
+    (lat1, lon1), (lat2, lon2) = (map(math.radians, point) for point in (a, b))
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    )
+    return 6371 * 2 * math.asin(math.sqrt(min(1.0, h)))
+
+
+DACH = ("DE", "AT", "CH")
+# A name meant for one town: the largest by population at least twice the next one (a town
+# missing from world_cities is smaller than its smallest imported town: 15,000 with GeoNames
+# cities15000, 1,000 with cities1000); without population data, the one with at least four
+# times the postcodes (Frankfurt am Main 41, Frankfurt (Oder) 4).
+SIZE_RATIO, POSTCODE_RATIO = 2, 4
+WORLD_CITY_KM = 20
+
+
+def town_places(db: Session, name: str, country: str = "") -> tuple[list[Place], list[list]]:
+    """The postcode rows of the town a bare name means ("Frankfurt" → Frankfurt am Main,
+    "Mülheim" → an der Ruhr, not the village on the Mosel) and every candidate town, largest
+    first. No rows chosen when no town clearly stands out (Neustadt, Weil)."""
+    alias = CITY_ALIASES.get(name.casefold())
+    if alias and (not country or country == alias[0]):
+        country, name = alias
+    key = name.lower()
+    query = select(Place).where(
+        or_(
+            Place.city_key == key,
+            Place.city_key.startswith(key + " ", autoescape=True),
+            Place.city_key.startswith(key + "(", autoescape=True),
+        )
+    )
+    if country:
+        query = query.where(Place.country == country)
+    towns: dict[tuple, list] = {}
+    for place in db.scalars(query.limit(5000)):
+        towns.setdefault((place.country, region_code(place.region), place.city), []).append(place)
+    if len(towns) < 2:
+        rows = list(towns.values())
+        return (rows[0] if rows else []), rows
+    middles = {town: centroid(rows) for town, rows in towns.items()}
+    # Population by place, not by name: world_cities keeps one row per name and country
+    # ("landsberg" is Landsberg am Lech), so each city goes to the nearest candidate.
+    population: dict[tuple, int] = {}
+    names = {name.casefold(), *(town[2].casefold() for town in towns)}
+    for big in db.scalars(
+        select(WorldCity).where(
+            WorldCity.name_key.in_(names), WorldCity.country.in_({t[0] for t in towns})
+        )
+    ):
+        distance, nearest = min(
+            (kilometres(middles[t], (big.lat, big.lon)), t) for t in towns if t[0] == big.country
+        )
+        if distance <= WORLD_CITY_KM:
+            population[nearest] = max(population.get(nearest, 0), big.population)
+    if population:
+        unlisted = db.scalar(
+            select(func.min(WorldCity.population)).where(WorldCity.country.in_(DACH))
+        )
+        size = {t: population.get(t, max(1, unlisted or 1)) for t in towns}
+        ratio = SIZE_RATIO
+    else:
+        size = {t: len({p.postal_code for p in rows}) for t, rows in towns.items()}
+        ratio = POSTCODE_RATIO
+    ranked = sorted(towns, key=lambda t: -size[t])
+    first, second = ranked[:2]
+    clear = (first in population or not population) and size[first] >= ratio * size[second]
+    return (towns[first] if clear else []), [towns[t] for t in ranked]
+
+
 def supported_locations(db: Session, locations: list[Location]) -> list[Location]:
     resolved = []
     for loc in locations:
@@ -324,12 +406,33 @@ def supported_locations(db: Session, locations: list[Location]) -> list[Location
         places = unique_points(
             lookup_places(db, city=city, postal_code=loc.postal_code or "", country=country or "")
         )
+        exact = candidates = places
+        code = (loc.postal_code or "").strip()
+        if not (code and places and all(p.postal_code == code for p in places)):
+            # "63071 Offenbach am Main": the postcode decides; GeoNames says "Offenbach".
+            query = select(Place).where(Place.postal_code == code)
+            if country:
+                query = query.where(Place.country == country)
+            coded = [
+                p
+                for p in (db.scalars(query.limit(50)) if code else ())
+                if named_like(p.city, city) or named_like(city, p.city)
+            ]
+            if len({(p.country, region_code(p.region)) for p in coded}) == 1:
+                places = candidates = unique_points(coded)
+            else:
+                # A bare name ("Frankfurt", "Mülheim"): the clearly larger town, as in search;
+                # none when no town stands out ("Neustadt"), never the first exact village.
+                chosen, ranked = town_places(db, city, country or "")
+                if ranked:
+                    places = unique_points(chosen)
+                    candidates = [p for rows in ranked for p in rows]
         regions = {region_code(p.region) for p in places}
         if country is None:
-            countries = {p.country for p in places}
+            countries = {p.country for p in exact or candidates}
             # Same-name places within one country (Frankfurt am Main / Frankfurt (Oder))
             # still fix the country; coordinates below need a single state.
-            if not places or len(countries) != 1:
+            if not countries or len(countries) != 1:
                 continue
             country = countries.pop()
         result = replace(
@@ -391,6 +494,11 @@ def country_in_text(text: str) -> str:
     # Short codes only in capitals, so "de"/"us" inside ordinary words never match.
     if match := re.search(r"\b(USA|US|UK)\b", whole):
         return {"UK": "GB"}.get(match[1], "US")
+    # "Remote DE", "Remote - EU", "AT (Homeoffice)": a capital code beside a remote word.
+    if re.search(r"(?i)remote|home ?office", whole) and (
+        match := re.search(r"\b(DE|AT|CH|EU)\b", whole)
+    ):
+        return match[1]
     # Georgia is also a country: only its code ("Atlanta, GA") counts.
     # A state name only as its own part: "Texas", "Remote - California", not "Crans-Montana".
     parts = {p.strip() for p in re.split(r"[,;(]|\s[-–]\s", whole.casefold().rstrip(")"))}
@@ -433,12 +541,17 @@ def job_locations(db: Session, locations: list[Location]) -> list[Location]:
     result = []
     for loc in locations:
         resolved = supported_locations(db, [loc])
-        if not resolved and not loc.country:
+        # A DACH country without a point: the place may sit inside the text, as for a
+        # country-less one ("Germany - Frankfurt am Main", "Munich (Hybrid)").
+        pointless = loc.country in DACH and all(found.lat is None for found in resolved)
+        if (not resolved and not loc.country) or pointless:
             text = clean_text(loc.city or "")
             for candidate in place_candidates(text):
                 if candidate == text or candidate.casefold() in REMOTE_WORDS:
                     continue
-                if resolved := supported_locations(db, [replace(loc, city=candidate)]):
+                found = supported_locations(db, [replace(loc, city=candidate)])
+                if found and (not pointless or found[0].lat is not None):
+                    resolved = found
                     break
         if resolved:
             result.extend(resolved)
@@ -455,7 +568,10 @@ def job_locations(db: Session, locations: list[Location]) -> list[Location]:
             "",
         )
         country = country or country_in_text(text) or ""
-        city = world_city(db, parts[0], country)
+        # A DACH place name the postcodes can't settle ("Neustadt": DE or AT) stays
+        # unknown; the largest same-named city abroad is no answer.
+        known = not country and town_places(db, parts[0])[1]
+        city = None if known else world_city(db, parts[0], country)
         if city is not None:
             result.append(
                 Location(

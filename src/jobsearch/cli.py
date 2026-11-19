@@ -105,8 +105,9 @@ CITY_NAME = re.compile(r"^[A-Za-zÀ-ɏ' .()\-]{3,60}$")
 
 
 def import_cities(path: Path) -> int:
-    """Replace world_cities from a manually obtained GeoNames cities15000.zip/.txt
-    (download.geonames.org/export/dump/, CC BY 4.0); Latin-script name variants only."""
+    """Replace world_cities from a manually obtained GeoNames cities1000.zip or cities15000.zip
+    (download.geonames.org/export/dump/, CC BY 4.0); Latin-script name variants only. Towns
+    under 15,000 are kept for DE/AT/CH only: they tell "Lindau" (Bodensee) from its villages."""
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as archive:
             text = archive.read(path.stem + ".txt").decode("utf-8")
@@ -116,6 +117,8 @@ def import_cities(path: Path) -> int:
     for row in csv.reader(io.StringIO(text), delimiter="\t", quoting=csv.QUOTE_NONE):
         if len(row) < 15 or not row[8] or not row[14].isdigit():
             continue
+        if int(row[14]) < 15000 and row[8] not in ("DE", "AT", "CH"):
+            continue  # cities1000: small towns only where search resolves bare town names
         city = dict(country=row[8], population=int(row[14]), lat=float(row[4]), lon=float(row[5]))
         for name in {row[1], row[2], *row[3].split(",")}:
             if CITY_NAME.match(name):

@@ -13,7 +13,7 @@ from jobsearch.attributes import RULE_VERSION
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Job, JobLocation, JobSource
-from jobsearch.ingestion.geocode import EUROPE, job_locations
+from jobsearch.ingestion.geocode import DACH, EUROPE, job_locations
 from jobsearch.ingestion.normalize import remote_type
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
@@ -29,7 +29,12 @@ def locations(db: Session) -> set:
         select(JobSource).where(
             JobSource.closed_at.is_(None),
             select(JobLocation.id)
-            .where(JobLocation.job_id == JobSource.job_id, JobLocation.country == "")
+            .where(
+                JobLocation.job_id == JobSource.job_id,
+                (JobLocation.country == "")
+                # A DACH workplace without a point: radius searches never find it.
+                | (JobLocation.lat.is_(None) & JobLocation.country.in_(DACH)),
+            )
             .exists(),
         )
     ).all()
@@ -37,9 +42,20 @@ def locations(db: Session) -> set:
     touched, closed, now = set(), 0, datetime.now(UTC)
     for source in sources:
         snapshot = source.snapshot
-        kept = [loc for loc in snapshot["locations"] if loc.get("country")]
+        unplaced = [
+            loc
+            for loc in snapshot["locations"]
+            if loc.get("country") in DACH and loc.get("lat") is None
+        ]
+        kept = [loc for loc in snapshot["locations"] if loc.get("country") and loc not in unplaced]
         names = {loc["city"] for loc in kept}
         found = [Location(**loc) for loc in kept]
+        for loc in unplaced:  # again from the source's own fields (city, postcode, country)
+            key = repr(sorted(loc.items()))
+            if key not in places:
+                places[key] = job_locations(db, [Location(**loc)])
+            found.extend(places[key])
+            names.add(loc["city"])
         for office in snapshot["fields"]["location_text"].split("; "):
             if not office or office.split(",")[0].strip() in names:
                 continue

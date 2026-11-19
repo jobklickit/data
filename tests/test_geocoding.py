@@ -421,6 +421,12 @@ def test_unresolved_feed_places_name_their_country_or_region():
         "Crans-Montana": "",
         "Georgia": "",
         "Remote": "",
+        "Worldwide - Remote": "",  # unknown: often a US company's "anywhere in the US"
+        "Remote US": "US",  # remote, but only from the US: never in a DACH search
+        "Remote (US only)": "US",
+        "Remote DE": "DE",
+        "Remote - EU": "EU",
+        "Detmold Homeoffice": "",  # "de" inside a word is no code
         "Field": "",
         "Berlin, DE": "",
     }

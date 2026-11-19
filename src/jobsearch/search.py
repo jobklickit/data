@@ -11,9 +11,17 @@ from sqlalchemy.orm import Session
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Job, JobEmbedding, JobLocation, JobSource
+from jobsearch.db.models import Job, JobEmbedding, JobLocation, JobSource, Place
 from jobsearch.embeddings import Encoder
-from jobsearch.ingestion.geocode import EUROPE, lookup_places, region_code, unique_points
+from jobsearch.ingestion.geocode import (
+    DACH,
+    EUROPE,
+    centroid,
+    named_like,
+    region_code,
+    town_places,
+    world_city,
+)
 
 Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
 RemoteMode = Literal["remote", "hybrid", "onsite"]
@@ -274,23 +282,39 @@ def resolve_location(db: Session, value: str) -> tuple[float, float]:
         return coordinates
     # "70173", "70173 Stuttgart" and "CH-8000 Zürich" (AT/CH share four-digit codes).
     postal = re.fullmatch(r"(?:([A-Za-z]{2})-)?(\d{4,5})(?:\s+(.+))?", value.strip())
-    rows = (
-        lookup_places(
-            db,
-            postal_code=postal[2],
-            city=(postal[3] or "").strip(),
-            country=(postal[1] or "").upper(),
-        )
-        if postal
-        else lookup_places(db, city=value.strip())
-    )
+    if not postal:
+        return town(db, value.strip())
+    query = select(Place).where(Place.postal_code == postal[2])
+    if postal[1]:
+        query = query.where(Place.country == postal[1].upper())
+    rows = list(db.scalars(query.limit(200)))
+    # "72108 Rottenburg": the postcode decides, the name may be short ("Rottenburg am Neckar").
+    named = [p for p in rows if named_like(p.city, (postal[3] or "").strip())]
+    rows = named or rows
     if not rows or len({(p.country, region_code(p.region)) for p in rows}) != 1:
         raise UnknownLocation(
             f"Ort „{value}“ nicht eindeutig gefunden. "
             "Bitte PLZ und Ort angeben, z. B. „78224 Singen“."
         )
-    rows = unique_points(rows)
-    return sum(p.lat for p in rows) / len(rows), sum(p.lon for p in rows) / len(rows)
+    return centroid(rows)
+
+
+def town(db: Session, name: str) -> tuple[float, float]:
+    """The point of the town a bare name means ("Frankfurt", "Halle", "Mülheim"), or
+    UnknownLocation naming the candidates with a postcode when no town clearly stands out."""
+    chosen, ranked = town_places(db, name)
+    if chosen:
+        return centroid(chosen)
+    if not ranked:
+        # Names the postal data spells differently: "Genf", "Giessen", "Halle (Saale)".
+        big = world_city(db, name)
+        if big is not None and big.country in DACH:
+            return big.lat, big.lon
+        raise UnknownLocation(
+            f"Ort „{name}“ nicht gefunden. Bitte PLZ und Ort angeben, z. B. „78224 Singen“."
+        )
+    choices = ", ".join(f"{min(p.postal_code for p in rows)} {rows[0].city}" for rows in ranked[:4])
+    raise UnknownLocation(f"„{name}“ gibt es mehrmals, z. B. {choices}. Bitte PLZ und Ort angeben.")
 
 
 def search_origin(db: Session, filters: SearchFilters) -> tuple[float, float] | None:

@@ -185,8 +185,10 @@ PostgreSQL; no online geocoder calls occur.
 # Postcodes for Germany, Austria and Switzerland, downloaded manually from
 # https://download.geonames.org/export/zip/ (its robots.txt forbids automated fetching):
 uv run jobdata import-places data/geonames/DE.zip   # likewise AT.zip, CH.zip
-# City → country (and point) worldwide, e.g. "Munich", "Amsterdam" (export/dump/):
-uv run jobdata import-cities data/geonames/cities15000.zip
+# City → country (and point) worldwide, e.g. "Munich", "Amsterdam" (export/dump/).
+# cities1000.zip also tells a bare "Lindau" or "Landsberg" from same-named villages
+# (towns under 15,000 are kept for DE/AT/CH only); cities15000.zip asks for a postcode there.
+uv run jobdata import-cities data/geonames/cities1000.zip
 ```
 
 Each import replaces that country's postcodes. German company postcodes ("70131 LBS Süd")

@@ -99,11 +99,15 @@ def test_unknown_or_ambiguous_location_never_silently_ignores_radius():
     db.scalars.return_value = []
     with pytest.raises(UnknownLocation):
         conditions(db, SearchFilters(location="Unbekannt"))
-    db.scalars.return_value = [
-        SimpleNamespace(region="BW", country="DE"),
-        SimpleNamespace(region="BY", country="DE"),
+    places = [
+        SimpleNamespace(
+            region=region, country="DE", city=f"Neustadt {n}", postal_code=code, lat=n, lon=n
+        )
+        for n, (region, code) in enumerate([("BW", "70000"), ("BY", "80000")], 48)
     ]
-    with pytest.raises(UnknownLocation):
+    # Two towns, one postcode each, no population data: a postcode is needed.
+    db.scalars.side_effect = [places, []]
+    with pytest.raises(UnknownLocation, match="70000 Neustadt 48"):
         conditions(db, SearchFilters(location="Neustadt"))
 
 
@@ -272,11 +276,11 @@ def test_regions_and_literal_terms_are_canonicalized_without_dropping_negation()
 def test_search_areas_resolve_each_named_origin_once_and_preserve_coordinates(monkeypatch):
     calls = []
 
-    def lookup(db, *, city="", postal_code="", country=""):
-        calls.append((city, postal_code))
-        return [SimpleNamespace(lat=48.78, lon=9.18, region="BW", country="DE")]
+    def lookup(db, name):
+        calls.append((name, ""))
+        return 48.78, 9.18
 
-    monkeypatch.setattr(search_module, "lookup_places", lookup)
+    monkeypatch.setattr(search_module, "town", lookup)
     filters = SearchFilters(
         location="Stuttgart",
         locations=["Stuttgart", "Berlin"],
