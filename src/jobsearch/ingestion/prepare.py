@@ -6,7 +6,7 @@ import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from jobsearch.attributes import RULE_VERSION
@@ -111,7 +111,27 @@ def rules(db: Session) -> set:
     )
 
 
-STEPS = {"expired": None, "locations": locations, "remote": remote, "rules": rules}
+def countries(db: Session) -> int:
+    """jobs.countries again from job_locations where they differ: a crawl started before the
+    column existed wrote jobs without it, and those showed up everywhere as "no workplace"."""
+    return db.execute(
+        text(
+            "UPDATE jobs SET countries = located.countries FROM ("
+            " SELECT jobs.id, coalesce((SELECT array_agg(DISTINCT coalesce(country, '')"
+            "  ORDER BY coalesce(country, '')) FROM job_locations WHERE job_id = jobs.id),"
+            "  '{}') AS countries FROM jobs WHERE closed_at IS NULL) located"
+            " WHERE jobs.id = located.id AND jobs.countries IS DISTINCT FROM located.countries"
+        )
+    ).rowcount
+
+
+STEPS = {
+    "expired": None,
+    "locations": locations,
+    "remote": remote,
+    "rules": rules,
+    "countries": countries,
+}
 
 
 def prepare() -> dict:
@@ -124,9 +144,12 @@ def prepare() -> dict:
                 report[name] = expire_stored_sources(db)  # Refreshes its own jobs.
             else:
                 changed = step(db)
-                db.flush()
-                for job_id in sorted(changed, key=str):
-                    refresh_canonical(db, job_id)
-                report[name] = len(changed)
+                if isinstance(changed, int):  # updated in place, nothing to refresh
+                    report[name] = changed
+                else:
+                    db.flush()
+                    for job_id in sorted(changed, key=str):
+                        refresh_canonical(db, job_id)
+                    report[name] = len(changed)
         logger.info("Prepare %s: %d committed", name, report[name])
     return report

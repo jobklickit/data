@@ -224,6 +224,24 @@ def test_stored_jobs_carry_their_countries_for_the_country_filter(db):
     assert anywhere == {jobs["one"].id, jobs["abroad"].id}
 
 
+def test_prepare_resyncs_countries_a_crawl_without_the_column_left_empty(db):
+    from jobsearch.ingestion.prepare import countries
+
+    company = make_company(db)
+    abroad = source_job("abroad")
+    abroad.locations = [Location("Amsterdam", country="NL")]
+    run(db, company, [abroad])
+    job = db.scalar(select(Job))
+    job.countries = []  # as written by a crawl from before the column
+    db.flush()
+    assert {hit["id"] for hit in search(db, None, SearchFilters())["results"]} == {job.id}
+    assert countries(db) == 1
+    db.refresh(job)
+    assert job.countries == ["NL"]
+    assert search(db, None, SearchFilters())["results"] == []
+    assert countries(db) == 0
+
+
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):
     company = make_company(db)
     run(db, company, [source_job()])
