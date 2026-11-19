@@ -326,15 +326,25 @@ DACH = ("DE", "AT", "CH")
 # A name meant for one town: the largest by population at least twice the next one (a town
 # missing from world_cities is smaller than its smallest imported town: 15,000 with GeoNames
 # cities15000, 1,000 with cities1000); without population data, the one with at least four
-# times the postcodes (Frankfurt am Main 41, Frankfurt (Oder) 4).
+# times the postcodes (Frankfurt am Main 41, Frankfurt (Oder) 4). That is for a search, where
+# an unclear name can be asked about. A job's workplace has no one to ask, so only a town
+# ten times the next one counts (Frankfurt, Halle, Münster; not Borken, 42,000 vs 12,600).
 SIZE_RATIO, POSTCODE_RATIO = 2, 4
+WORKPLACE_RATIOS = (10, 10)
 WORLD_CITY_KM = 20
 
 
-def town_places(db: Session, name: str, country: str = "") -> tuple[list[Place], list[list]]:
+def town_places(
+    db: Session,
+    name: str,
+    country: str = "",
+    region: str | None = None,
+    ratios: tuple[int, int] = (SIZE_RATIO, POSTCODE_RATIO),
+) -> tuple[list[Place], list[list]]:
     """The postcode rows of the town a bare name means ("Frankfurt" → Frankfurt am Main,
     "Mülheim" → an der Ruhr, not the village on the Mosel) and every candidate town, largest
-    first. No rows chosen when no town clearly stands out (Neustadt, Weil)."""
+    first. No rows chosen when no town clearly stands out (Neustadt, Weil). A stated region
+    (ISO code) keeps only its towns: "Halle" in DE-NW is Halle (Westf.)."""
     alias = CITY_ALIASES.get(name.casefold())
     if alias and (not country or country == alias[0]):
         country, name = alias
@@ -351,6 +361,8 @@ def town_places(db: Session, name: str, country: str = "") -> tuple[list[Place],
     towns: dict[tuple, list] = {}
     for place in db.scalars(query.limit(5000)):
         towns.setdefault((place.country, region_code(place.region), place.city), []).append(place)
+    if region:
+        towns = {town: rows for town, rows in towns.items() if town[1] == region}
     if len(towns) < 2:
         rows = list(towns.values())
         return (rows[0] if rows else []), rows
@@ -374,10 +386,10 @@ def town_places(db: Session, name: str, country: str = "") -> tuple[list[Place],
             select(func.min(WorldCity.population)).where(WorldCity.country.in_(DACH))
         )
         size = {t: population.get(t, max(1, unlisted or 1)) for t in towns}
-        ratio = SIZE_RATIO
+        ratio = ratios[0]
     else:
         size = {t: len({p.postal_code for p in rows}) for t, rows in towns.items()}
-        ratio = POSTCODE_RATIO
+        ratio = ratios[1]
     ranked = sorted(towns, key=lambda t: -size[t])
     first, second = ranked[:2]
     clear = (first in population or not population) and size[first] >= ratio * size[second]
@@ -423,7 +435,8 @@ def supported_locations(db: Session, locations: list[Location]) -> list[Location
             else:
                 # A bare name ("Frankfurt", "Mülheim"): the clearly larger town, as in search;
                 # none when no town stands out ("Neustadt"), never the first exact village.
-                chosen, ranked = town_places(db, city, country or "")
+                stated = region_code(loc.region) if loc.region else None
+                chosen, ranked = town_places(db, city, country or "", stated, WORKPLACE_RATIOS)
                 if ranked:
                     places = unique_points(chosen)
                     candidates = [p for rows in ranked for p in rows]

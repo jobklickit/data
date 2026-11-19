@@ -589,3 +589,7 @@ def test_a_bare_town_name_means_the_clearly_larger_town_or_asks(db):
     assert point("Frankfurt") == ("DE", pytest.approx(50.115), pytest.approx(8.685))
     assert point("Rottenburg am Neckar", postal_code="72108") == ("DE", 48.48, 8.94)
     assert point("Neustadt", country="DE") == ("DE", None, None)
+    # The region a posting states decides; a workplace needs a town ten times the next.
+    assert point("Frankfurt", country="DE", region="Brandenburg") == ("DE", 52.34, 14.55)
+    assert point("Mülheim", country="DE", region="DE-RP") == ("DE", 49.91, 7.02)
+    assert point("Rottenburg", country="DE") == ("DE", None, None)  # 42,700: under 10 × 15,000
