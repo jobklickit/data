@@ -640,6 +640,17 @@ def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="h
     return page_of(db, rank(db, encoder, filters, mode), filters.page)
 
 
+def narrowed(filters: SearchFilters) -> bool:
+    """A filter that leaves a small share of all jobs: a place, a state or employers."""
+    return bool(
+        filters.location
+        or filters.latitude is not None
+        or filters.locations
+        or filters.regions
+        or filters.companies
+    )
+
+
 def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> list:
     """Every matching job in result order, as (job id, ranking explanation) pairs."""
     config = settings()
@@ -650,41 +661,58 @@ def rank(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hyb
     if query:
         if mode != "keyword" and encoder is not None:  # None: semantic search is off
             vector = encoder.query(query)
-            # The nearest SPREAD_LIMIT embeddings (all a search shows) from the HNSW index,
-            # then the filters on those: an exact sort over every filtered embedding read the
-            # whole table per search (65k pages at 150k jobs, vs 6k). The index only serves a
-            # query on job_embeddings alone; joined to jobs, the planner sorts everything.
-            # ponytail: a narrow filter (a small radius) keeps few of the nearest; keyword
-            # matches still find the rest. Read further (4× more per round) if that bites.
-            db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
             distance = JobEmbedding.embedding.cosine_distance(vector)
-            close = {
-                job_id: float(value)
-                for job_id, value in db.execute(
-                    select(JobEmbedding.job_id, distance)
-                    .where(JobEmbedding.model_key == config.model_key)
-                    .order_by(distance)
-                    .limit(SPREAD_LIMIT)
-                )
-                if value <= 1 - filters.min_similarity
-            }
-            passing = set(
-                db.scalars(
-                    select(Job.id)
-                    .join(JobEmbedding)
-                    .where(
-                        Job.id.in_(close),
-                        JobEmbedding.model_key == config.model_key,
-                        JobEmbedding.content_hash == Job.content_hash,
-                        *where,
+            if narrowed(filters):
+                # A place, region or employer leaves few jobs: compare them all, exactly.
+                similarity = {
+                    job_id: 1 - float(value)
+                    for job_id, value in db.execute(
+                        select(Job.id, distance)
+                        .join(JobEmbedding)
+                        .where(
+                            *where,
+                            JobEmbedding.model_key == config.model_key,
+                            JobEmbedding.content_hash == Job.content_hash,
+                            distance <= 1 - filters.min_similarity,
+                        )
+                        .order_by(distance, Job.id)
+                    )
+                }
+            else:
+                # Otherwise that exact sort read the whole embedding table per search (65k
+                # pages at 150k jobs): the nearest SPREAD_LIMIT (all a search shows) come from
+                # the HNSW index (6k pages), then the filters apply to those. The index only
+                # serves a query on job_embeddings alone; joined, the planner sorts everything.
+                db.execute(text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
+                close = {
+                    job_id: float(value)
+                    for job_id, value in db.execute(
+                        select(JobEmbedding.job_id, distance)
+                        .where(JobEmbedding.model_key == config.model_key)
+                        .order_by(distance)
+                        .limit(SPREAD_LIMIT)
+                    )
+                    if value <= 1 - filters.min_similarity
+                }
+                passing = set(
+                    db.scalars(
+                        select(Job.id)
+                        .join(JobEmbedding)
+                        .where(
+                            Job.id.in_(close),
+                            JobEmbedding.model_key == config.model_key,
+                            JobEmbedding.content_hash == Job.content_hash,
+                            *where,
+                        )
                     )
                 )
-            )
-            similarity = {
-                job_id: 1 - value
-                for job_id, value in sorted(close.items(), key=lambda row: (row[1], str(row[0])))
-                if job_id in passing
-            }
+                similarity = {
+                    job_id: 1 - value
+                    for job_id, value in sorted(
+                        close.items(), key=lambda row: (row[1], str(row[0]))
+                    )
+                    if job_id in passing
+                }
             vectors = list(similarity)
         if mode != "vector":
             tsquery = func.websearch_to_tsquery("german", query)

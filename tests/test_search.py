@@ -523,3 +523,16 @@ def test_combined_searches_are_or_merged_and_name_their_sources(monkeypatch):
     assert sorted(order) == [1, 2, 3]  # OR: everything either search found, once
     sources = {job_id: row["sources"] for job_id, row in ranked}
     assert sources == {1: [0], 2: [0, 1], 3: [1]}
+
+
+def test_only_unnarrowed_semantic_searches_take_the_capped_index_path():
+    from jobsearch.search import narrowed
+
+    assert not narrowed(SearchFilters(q="Pflege"))
+    for filters in [
+        SearchFilters(location="Stuttgart"),
+        SearchFilters(latitude=48.7, longitude=9.2),
+        SearchFilters(regions=["DE-BW"]),
+        SearchFilters(companies=["Bosch"]),
+    ]:
+        assert narrowed(filters)  # few jobs left: exact comparison, nothing capped away
