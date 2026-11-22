@@ -452,6 +452,8 @@ def test_text_title_prefix_and_postcode_rules():
     assert _title("Koch - Service | Gasthof", ["Anderer Name"]) == "Koch - Service | Gasthof"
     assert postcode_places("Tel. 069 212 48793 Streik-Hotline") == []
     assert postcode_places("in 60311 Frankfurt am Main arbeiten")[0].city == "Frankfurt am Main"
+    # A house number on the line above is not a phone number (karriere.autoruppert.de).
+    assert postcode_places("Ort:\nLandwehr 1\n36100 Petersberg")[0].city == "Petersberg"
     assert generic._prefix([KITA + "/job/a/", KITA + "/job/b"]) == "/job/"
     assert generic._prefix([KITA + "/job/a/"]) == "/job/" and generic._prefix([KITA + "/a"]) is None
 
@@ -572,6 +574,21 @@ def test_a_job_hosts_plain_sitemap_is_read_as_text_without_its_start_page(monkey
     assert sorted(job.source_job_id for job in result.jobs) == postings
     assert "overview-id" in result.closed_source_ids
 
+    # A job host's sitemap that also lists other pages (WordPress page sitemap: imprint,
+    # "Job-Alarm" form; karriere.asbauer.de) is no job listing: nothing is read as text.
+    mixed = sitemap.replace(
+        b"</urlset>",
+        f"<url><loc>{host}/impressum/</loc></url><url><loc>{host}/job-alarm/</loc></url></urlset>".encode(),
+    )
+    result = asyncio.run(
+        Generic().crawl(
+            RecordedFetcher({**pages, f"{host}/sitemap.xml": mixed, f"{host}/job-alarm/": page}),
+            f"{host}/sitemap.xml",
+            "Caritasverband",
+        )
+    )
+    assert result.jobs == [] and "text_extracted" not in result.warnings
+
     # The same sitemap on an ordinary host stays exploration: no text postings.
     other = {u.replace(host, "https://www.caritas.example"): v for u, v in pages.items()}
     result = asyncio.run(
@@ -598,3 +615,35 @@ def test_a_sitemap_of_advertised_employers_marks_a_job_market():
         }
         result = asyncio.run(Generic().crawl(RecordedFetcher(pages), index, "Zeitung"))
         assert (generic.EMPLOYER_INDEX_WARNING in result.warnings) is flagged, child
+
+
+def test_a_known_posting_that_moved_to_another_origin_for_good_is_closed(monkeypatch):
+    """karriere.blutspende.de/offer-redirect/?offerApiId=… answers 301 to the vendor's host:
+    the stored posting can never be read here again. A temporary redirect closes nothing."""
+    from jobsearch.sources.http import CrawlDenied, MovedAway
+
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=50, generic_max_depth=2)
+    )
+    moved, away = SEED + "/jobs/old-link", SEED + "/jobs/maintenance"
+    fetcher = RecordedFetcher(
+        {
+            SEED: b'<a href="/karriere/jobs/42">Job</a>',
+            SEED + "/jobs/42": job_body(),
+            moved: MovedAway("Redirect leaves the configured source origin"),
+            away: CrawlDenied("Redirect leaves the configured source origin"),
+        },
+        known_sources={moved: "moved-id", away: "away-id"},
+    )
+    result = asyncio.run(Generic().crawl(fetcher, SEED, "Example"))
+    assert [job.source_job_id for job in result.jobs] == ["42"]
+    assert result.closed_source_ids == ["moved-id"] and result.closed_urls == [moved]
+
+
+def test_an_offer_path_is_a_job_page_only_on_a_job_host():
+    """JobShop: karriere.bsdwest.de/offer/<title>/<id>, 56 postings in its sitemap."""
+    host = "https://karriere.example.org"
+    assert generic._candidate(host + "/offer/fahrer-m-w-d/0f6c", host + "/sitemap.xml", host + "/")
+    assert not generic._candidate(host + "/transfusionsmedizin", host + "/sitemap.xml", host + "/")
+    shop = "https://www.example.org"
+    assert not generic._candidate(shop + "/offer/sofa/0f6c", shop + "/sitemap.xml", shop + "/")

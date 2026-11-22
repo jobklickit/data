@@ -23,6 +23,10 @@ class CrawlDenied(Exception):
     """Access could not be established; never try a workaround."""
 
 
+class MovedAway(CrawlDenied):
+    """A same-origin page answered with a permanent redirect (301/308) to another origin."""
+
+
 class PlatformBlocked(CrawlDenied):
     """Skipped: the shared platform answered 403 earlier in this crawl. The board itself
     was not requested, so its crawl state stays as it was."""
@@ -254,7 +258,8 @@ class PoliteClient:
                 target = safe_url(urljoin(url, response.headers["Location"]))
                 if same_origin and urlsplit(target).netloc != origin:
                     await resolve(target)  # A dead target means a dead site, not a move.
-                    raise CrawlDenied(
+                    permanent = response.status_code in (301, 308)
+                    raise (MovedAway if permanent else CrawlDenied)(
                         f"Redirect leaves the configured source origin: {bare_url(target)}"
                     )
                 if urlsplit(target).hostname != urlsplit(url).hostname:

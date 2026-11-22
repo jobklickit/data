@@ -115,7 +115,8 @@ def _main_text(soup: BeautifulSoup) -> str:
 
 
 def postcode_places(text: str) -> list[Location]:
-    match = POSTCODE.search(" ".join(text.split()))
+    # Lines stay apart: "Landwehr 1\n36100 Petersberg" is an address, not a phone number's tail.
+    match = POSTCODE.search(text)
     if not match:
         return []
     return [Location(city=match.group(2), postal_code=match.group(1), country="DE")]

@@ -22,7 +22,7 @@ from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
-from jobsearch.sources.http import CrawlDenied, describe
+from jobsearch.sources.http import CrawlDenied, MovedAway, describe
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.pagetext import text_posting
 from jobsearch.sources.schemaorg import parse_document
@@ -46,6 +46,10 @@ EMPLOYER_INDEX = re.compile(
     re.I,
 )
 EMPLOYER_INDEX_WARNING = "employer_index"
+# On a job host an offer is a job offer (JobShop: karriere.bsdwest.de/offer/<title>/<id>);
+# elsewhere it may be a product, so the word is not part of JOB_PATH.
+JOB_HOST = re.compile(r"^(?:jobs?|karriere|bewerbung|careers?|stellen)\.", re.I)
+OFFER_PATH = re.compile(r"/offers?/", re.I)
 ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)", re.I)
 
 
@@ -76,7 +80,8 @@ def _candidate(href: str, current: str, seed: str, *, sitemap: bool = False) -> 
         and not seed_path.lower().endswith((".xml", ".xml.gz"))
         and (path == seed_path or path.startswith(seed_path + "/"))
     )
-    if not inside_scope and not JOB_PATH.search(path):
+    offer = JOB_HOST.match(urlsplit(url).hostname or "") and OFFER_PATH.search(path)
+    if not inside_scope and not JOB_PATH.search(path) and not offer:
         return None
     return url
 
@@ -97,9 +102,8 @@ def _job_sitemap(content: bytes, url: str) -> bool:
     )
 
 
-# A host that serves only job ads (jobs.caritas-hamm.de, karriere.ludwigshafen.de): ATSs such
-# as MHM HR publish all postings in a plain sitemap.xml there, next to the start page.
-JOB_HOST = re.compile(r"^(?:jobs?|karriere|bewerbung|careers?|stellen)\.", re.I)
+# A host that serves only job ads (JOB_HOST: jobs.caritas-hamm.de, karriere.ludwigshafen.de):
+# ATSs such as MHM HR publish all postings in a plain sitemap.xml there, next to the start page.
 START_PAGE = re.compile(r"^/?(?:index(?:\.\w+)?|[a-z]{2})?/?$", re.I)
 
 
@@ -111,8 +115,20 @@ def _job_host_listing(content: bytes, url: str, links: list[str]) -> list[str] |
         rb"<(?:[\w.-]+:)?urlset(?:\s|>)", content.lstrip()[:2048]
     ):
         return None
+    # Every page the sitemap lists counts, not only ``links``: those are already cut down to
+    # job paths, which hid the imprint and "Job-Alarm" pages of a WordPress page sitemap.
+    pages = [
+        (loc.text or "").strip()
+        for entry in fromstring(content).iter()
+        if entry.tag.rsplit("}", 1)[-1] == "url"
+        for loc in entry
+        if loc.tag.rsplit("}", 1)[-1] == "loc"
+    ]
     postings = [link for link in links if not START_PAGE.match(urlsplit(link).path)]
-    if not postings or not all(JOB_PATH.search(urlsplit(link).path) for link in postings):
+    if not postings or not all(
+        START_PAGE.match(path) or JOB_PATH.search(path)
+        for path in (urlsplit(page).path for page in pages)
+    ):
         return None
     return postings
 
@@ -400,10 +416,15 @@ class Generic:
                 ParseError,
                 DefusedXmlException,
             ) as exc:
-                if (
-                    isinstance(exc, httpx.HTTPStatusError)
-                    and exc.response.status_code in (404, 410)
-                    and current in known_sources
+                # Gone, or moved to another origin for good (301/308): a posting that can
+                # never be read here again must not stay open. Not the board itself, and
+                # not a temporary redirect (karriere.blutspende.de/offer-redirect, Nov 2026).
+                gone = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (
+                    404,
+                    410,
+                )
+                if (gone or (isinstance(exc, MovedAway) and current != seed)) and (
+                    current in known_sources
                 ):
                     closed.add(known_sources[current])
                     closed_urls.add(current)

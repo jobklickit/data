@@ -527,3 +527,23 @@ def test_a_host_without_dns_is_gone_but_a_resolving_move_is_denied(no_network, m
             assert not isinstance(denied.value, TenantGone)
 
     asyncio.run(run())
+
+
+def test_only_a_permanent_redirect_to_another_origin_counts_as_moved_away(no_network):
+    from jobsearch.sources.http import MovedAway
+
+    def handle(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /")
+        status = 301 if request.url.path == "/moved" else 302
+        return httpx.Response(status, headers={"Location": "https://other.example.org/jobs"})
+
+    async def run(path):
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.get_unconditional("https://example.org" + path, same_origin=True)
+
+    with pytest.raises(MovedAway):
+        asyncio.run(run("/moved"))
+    with pytest.raises(CrawlDenied) as denied:
+        asyncio.run(run("/away"))
+    assert not isinstance(denied.value, MovedAway)
