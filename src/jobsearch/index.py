@@ -180,7 +180,9 @@ class Index:
         found, at = [], self.titles.find(needle)
         while at >= 0:
             found.append(at)
-            at = self.titles.find(needle, at + 1)
+            # On to the next title: a one-letter term costs a step per job, not per occurrence.
+            end = self.titles.find(b"\0", at)
+            at = self.titles.find(needle, end) if end >= 0 else -1
         return self.flag(np.searchsorted(self.title_start, found, "right") - 1)
 
     def within(self, lat: float, lon: float, radius_km: float) -> np.ndarray:

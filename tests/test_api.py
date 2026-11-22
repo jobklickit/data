@@ -729,3 +729,6 @@ def test_combined_saved_searches_run_through_search_many(web, monkeypatch):
     assert web.client.get("/web/search", params=[("combine", "q=a")] * 6).status_code == 422
     invalid = web.client.get("/web/search", params={"combine": "radius_km=nonsense"}).json()
     assert invalid["error"] == "Eine gespeicherte Suche ist ungültig"
+    charged.clear()
+    web.client.get("/web/map", params=[("combine", "radius_km=nonsense")] * 2)
+    assert charged == [charged[0]] and charged[0].startswith("map:")  # the map pays likewise

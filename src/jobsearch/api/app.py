@@ -540,6 +540,9 @@ def web_map(
     No source URLs: keyless clients would get up to MAP_POINT_LIMIT links per request."""
     points: list[dict] = []
     with session() as db:
+        # As in web_search: check_ip_budget charged one; each extra combined search one more.
+        for _ in combine[1:]:
+            rate_limit(db, "map:" + ip_identity(request), settings().web_requests_per_minute)
         try:
             filter_sets = combined_filters(combine, filters.q)
             ranking = (
@@ -570,7 +573,11 @@ def web_map(
                 )
                 .join(ranked, ranked.c.job_id == JobLocation.job_id)
                 .join(Job, Job.id == JobLocation.job_id)
-                .where(JobLocation.lat.is_not(None), JobLocation.lon.is_not(None))
+                .where(
+                    JobLocation.lat.is_not(None),
+                    JobLocation.lon.is_not(None),
+                    Job.closed_at.is_(None),  # the index may be minutes old; jobs is not
+                )
                 .order_by(ranked.c.position, JobLocation.id)
                 # Jobs can list many workplaces; bound the rows, not just the job ids.
                 .limit(MAP_POINT_LIMIT)
