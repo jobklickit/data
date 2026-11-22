@@ -6,6 +6,8 @@ import json
 import logging
 import re
 import sys
+import threading
+import time
 import zipfile
 from pathlib import Path
 
@@ -377,18 +379,37 @@ def main():
         from jobsearch.enrichment import enrich_pending
         from jobsearch.ingestion.crawl import crawl
         from jobsearch.ingestion.deduplicate import merge_near_duplicates
+        from jobsearch.stats import save_snapshot
 
         logger.info("Starting crawl; connecting to the database")
         with engine().connect() as lock:
             if not lock.scalar(select(func.pg_try_advisory_lock(714222))):
                 raise SystemExit("Another crawl is already running")
             lock.commit()
+            finished = threading.Event()
+
+            def store_statistics():
+                started = time.monotonic()
+                try:
+                    save_snapshot()
+                    logger.info("Statistics page stored in %.0f s", time.monotonic() - started)
+                except Exception:
+                    logger.exception("Statistics page not stored")
+
+            def hourly():
+                # A full crawl runs for days and what it stores is live at once; a page
+                # stored only at its end stayed three weeks old (Nov 2026).
+                store_statistics()
+                while not finished.wait(3600):
+                    store_statistics()
+
             try:
                 logger.info("Applying database migrations")
                 command.upgrade(Config("alembic.ini"), "head")
                 logger.info("Loading company registry")
                 seed(Path("data/companies.yaml"))
                 discover_pending()
+                threading.Thread(target=hourly, daemon=True).start()
                 print(json.dumps(crawl(), ensure_ascii=False, indent=2))
                 logger.info("Loading the local CPU embedding model")
                 encoder = Encoder()
@@ -401,12 +422,10 @@ def main():
                 print(json.dumps({"embedded": embedded, "merged": merged}))
                 logger.info("Checking optional attribute enrichment")
                 print(json.dumps({"extraction": enrich_pending()}))
-                logger.info("Storing the statistics page")
-                from jobsearch.stats import save_snapshot
-
-                save_snapshot()
                 logger.info("Crawl finished")
             finally:
+                finished.set()
+                store_statistics()  # also after a crawl that was stopped or failed
                 lock.execute(select(func.pg_advisory_unlock(714222)))
                 lock.commit()
     elif args.command == "enrich":

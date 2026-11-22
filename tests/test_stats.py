@@ -153,3 +153,21 @@ def test_snapshot_is_served_without_recomputing(monkeypatch):
     stats.save_snapshot()
     assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}
     assert live.call_count == 2  # once for the fallback, once for the save; none after
+
+
+def test_a_crawl_that_stops_early_still_stores_the_statistics_page(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+
+    import pytest
+
+    from jobsearch import cli, db
+
+    stored = []
+    monkeypatch.setattr(db, "engine", MagicMock())  # the advisory lock is granted
+    monkeypatch.setattr(stats, "save_snapshot", lambda: stored.append(True))
+    monkeypatch.setattr(cli.command, "upgrade", MagicMock(side_effect=KeyboardInterrupt))
+    monkeypatch.setattr(sys, "argv", ["jobdata", "crawl"])
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    assert stored == [True]
