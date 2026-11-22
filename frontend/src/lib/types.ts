@@ -158,7 +158,6 @@ export interface SearchView {
   next_url: string;
   previous_url: string;
   reset_url: string;
-  map_points: MapPoint[];
   map_areas: MapArea[];
   map_origin: { lat: number; lon: number } | null;
   error: string | null;

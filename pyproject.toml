@@ -16,6 +16,7 @@ dependencies = [
   "sqlalchemy>=2.1.6",
   "pgvector>=0.5.1",
   "mcp>=2.3.0",
+  "numpy>=2,<3",
 ]
 
 [project.optional-dependencies]

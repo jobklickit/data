@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from jobsearch.db.models import Company, CrawlRun, JobSource, Place
 from jobsearch.ingestion.geocode import lookup_places, supported_locations, unique_points
-from jobsearch.search import SearchFilters, conditions
+from jobsearch.search import SearchFilters, search_areas
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
 
@@ -200,7 +200,7 @@ def test_postcode_search_does_not_confuse_iso_and_geonames_state_names():
         place("Stuggart", "70173", lat=48.78, lon=9.18, region="DE-BW"),
     ]
     # Same physical place with source-specific region names must remain searchable.
-    assert conditions(database(rows), SearchFilters(location="70173"))
+    assert search_areas(database(rows), SearchFilters(location="70173"))
 
 
 def test_unresolved_location_is_kept_as_possibly_european(monkeypatch):

@@ -8,12 +8,14 @@
   import Icon from "./Icon.svelte";
   let {
     view,
+    mapPoints,
     config,
     onNavigate,
     small,
     tableViewport = $bindable<HTMLElement | undefined>(),
   }: {
     view: SearchView;
+    mapPoints: string;
     config: Config;
     onNavigate: (url: string) => void;
     small: boolean;
@@ -213,7 +215,7 @@
     {#if view.selected_job}<JobPreview job={view.selected_job} />{:else}<p class="preview-empty">
         Wähle eine Stelle aus der Liste, um Details zu sehen.
       </p>{/if}<MapPanel
-      points={view.map_points}
+      query={mapPoints}
       areas={view.map_areas}
       regions={view.filters.regions}
       excludedRegions={view.filters.excluded_regions}

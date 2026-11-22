@@ -14,6 +14,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     MetaData,
     Numeric,
     String,
@@ -138,6 +139,29 @@ class Job(Base):
             "posted_at",
             postgresql_where=text("closed_at IS NULL"),
         ),
+    )
+
+
+class JobSearch(Base):
+    """What a keyword search reads: one narrow row per open job, so matching and title ranking
+    never touch the wide jobs rows. A trigger
+    on jobs (migration b8e1f4c7a920) writes it when a job's text changes, opens or closes.
+    search_vector differs from jobs.search_vector in one weight: the offer type is D, so
+    'C' is the description alone (the text filters); rank with RANK_WEIGHTS for the same order.
+    ponytail: jobs.search_vector, jobs.title_vector, ix_jobs_fts and ix_job_embeddings_hnsw
+    are unused by search now; drop them in a follow-up migration once this runs on prod."""
+
+    __tablename__ = "job_search"
+    # A small integer instead of the uuid: a broad word matches tens of thousands of jobs,
+    # and their numbers travel to the API's in-memory index (jobsearch.index).
+    n: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), unique=True)
+    title_vector: Mapped[Any] = mapped_column(TSVECTOR)
+    search_vector: Mapped[Any] = mapped_column(TSVECTOR)
+    __table_args__ = (
+        Index("ix_job_search_fts", "search_vector", postgresql_using="gin"),
+        # Out of line above 256 bytes: the rows a match reads hold little but title_vector.
+        {"postgresql_with": {"toast_tuple_target": 256}},
     )
 
 

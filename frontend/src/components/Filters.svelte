@@ -710,7 +710,7 @@
             <legend
               >Textregeln<InfoTip
                 label="Hinweis: Textregeln"
-                text="Alle Pflichttexte müssen vorkommen. Kein Ausschlusstext darf vorkommen. Groß-/Kleinschreibung ist egal. „Rufbereitschaft“ schließt auch „keine Rufbereitschaft“ aus. Für belegte Zusagen nutze Merkmale und Benefits."
+                text="Alle Pflichttexte müssen vorkommen. Kein Ausschlusstext darf vorkommen. Groß-/Kleinschreibung ist egal. Im Titel zählt auch ein Wortteil („Berater“ findet „Steuerberater“), in der Beschreibung nur ganze Wörter in jeder Beugung („Berater“ findet „Beraterin“). „Rufbereitschaft“ schließt auch „keine Rufbereitschaft“ aus. Für belegte Zusagen nutze Merkmale und Benefits."
               /></legend
             ><label for="text_scope">Suchen in</label><select
               id="text_scope"

@@ -1,3 +1,4 @@
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
@@ -16,11 +17,12 @@ from sqlalchemy import String, func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from starlette.concurrency import run_in_threadpool
 
+from jobsearch import index
 from jobsearch.api import discovery, frontend, markdown
 from jobsearch.api.auth import ip_identity, rate_limit, require_key
 from jobsearch.api.mcp import McpServices, build_mcp
 from jobsearch.api.schemas import JobDetail, JobPublic, SearchResponse
-from jobsearch.api.web import JobDetailView, SearchView, StatsView, WebConfig
+from jobsearch.api.web import JobDetailView, MapView, SearchView, StatsView, WebConfig
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
@@ -35,6 +37,8 @@ from jobsearch.search import (
     SearchFilters,
     UnknownLocation,
     public_job,
+    rank,
+    rank_many,
     resolve_location,
     saved_filters,
     search,
@@ -104,8 +108,16 @@ async def lifespan(app: FastAPI):
         website_url=origin,
     )
     app.state.mcp_http = transport
-    async with server.session_manager.run():
-        yield
+    # The search index loads in the background and reloads when jobs change; until the
+    # first load is done, searches answer 503 (starting_handler).
+    stop = threading.Event()
+    if settings().index_refresh_seconds:
+        index.start(stop)
+    try:
+        async with server.session_manager.run():
+            yield
+    finally:
+        stop.set()
 
 
 app = FastAPI(
@@ -239,6 +251,10 @@ def check_ip_budget(request: Request) -> None:
             # Map popups open job pages; exploring the map must not use up the search budget.
             rate_limit(db, "job:" + ip_identity(request), 60)
             return
+        if path == "/web/map":
+            # One per search while the map is open; its own bucket for the same reason.
+            rate_limit(db, "map:" + ip_identity(request), settings().web_requests_per_minute)
+            return
         rate_limit(
             db,
             "ip:" + ip_identity(request),
@@ -260,6 +276,15 @@ async def busy_handler(request: Request, exc: InferenceBusy):
         {"detail": "Suche ausgelastet. Bitte gleich noch einmal versuchen."},
         status_code=503,
         headers={"Retry-After": "1"},
+    )
+
+
+@app.exception_handler(index.Loading)
+async def starting_handler(request: Request, exc: index.Loading):
+    return JSONResponse(
+        {"detail": "Die Suche startet gerade. Bitte in einer Minute noch einmal versuchen."},
+        status_code=503,
+        headers={"Retry-After": "30"},
     )
 
 
@@ -427,18 +452,31 @@ class InvalidSavedSearch(ValueError):
     pass
 
 
+def combined_filters(combine: list[str], extra_text: str) -> list[SearchFilters]:
+    """The saved searches behind the search bar's @-references, each from its URL query."""
+    filter_sets = []
+    for saved in combine:
+        try:
+            filter_sets.append(saved_filters(saved, extra_text))
+        except ValueError as exc:  # pydantic's ValidationError included
+            raise InvalidSavedSearch("Eine gespeicherte Suche ist ungültig") from exc
+    return filter_sets
+
+
+# Saved searches combined with OR (the search bar's @-references), each its URL query.
+# Their own filters apply; of the outer ones only q (added to each), sort and page.
+Combine = Annotated[list[str], Query(max_length=MAX_COMBINED)]
+
+
 @app.get("/web/search", response_model=SearchView, include_in_schema=False)
 def web_search(
     request: Request,
     filters: Annotated[SearchFilters, Query()],
     selected: UUID | None = None,
-    # Saved searches combined with OR (the search bar's @-references), each its URL query.
-    # Their own filters apply; of the outer ones only q (added to each), sort and page.
-    combine: Annotated[list[str], Query(max_length=MAX_COMBINED)] = [],  # noqa: B006
+    combine: Combine = [],  # noqa: B006
 ):
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
-    points: list[dict] = []
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
@@ -447,12 +485,7 @@ def web_search(
             rate_limit(db, "ip:" + ip_identity(request), settings().web_requests_per_minute)
         summary = per_minute("summary", lambda: stored_summary(db))
         try:
-            filter_sets = []
-            for saved in combine:
-                try:
-                    filter_sets.append(saved_filters(saved, filters.q))
-                except ValueError as exc:  # pydantic's ValidationError included
-                    raise InvalidSavedSearch("Eine gespeicherte Suche ist ungültig") from exc
+            filter_sets = combined_filters(combine, filters.q)
             areas = [area for each in filter_sets or [filters] for area in search_areas(db, each)]
             first_area = next((area for area in areas if not area["excluded"]), None)
             if first_area is not None:
@@ -472,58 +505,9 @@ def web_search(
             if results:
                 degree_status(db, results)
                 selected_job = next((job for job in results if job["id"] == selected), results[0])
-            # Every matching job, not just this page; the map clusters them client-side.
-            # No source URLs: keyless clients would get up to MAP_POINT_LIMIT links per request.
-            # ponytail: rides on every search even with the map closed and is capped at
-            # MAP_POINT_LIMIT; move to a /web/map endpoint fetched on open if payloads hurt.
-            rank = {
-                job_id: position
-                for position, job_id in enumerate(
-                    found.get("ids", [hit.id for hit in payload.results])[:MAP_POINT_LIMIT]
-                )
-            }
-            if rank:
-                # Rank order before the limit, so the cap drops the least relevant rows; one
-                # array parameter joined WITH ORDINALITY (array_position per row is O(n²)).
-                ranked = (
-                    func.unnest(
-                        literal(list(rank), ARRAY(JobLocation.job_id.type)),
-                    )
-                    .table_valued("job_id", with_ordinality="position")
-                    .render_derived()
-                )
-                rows = db.execute(
-                    select(
-                        JobLocation.job_id,
-                        Job.title,
-                        Job.company_name,
-                        JobLocation.lat,
-                        JobLocation.lon,
-                        JobLocation.city,
-                        JobLocation.precision,
-                    )
-                    .join(ranked, ranked.c.job_id == JobLocation.job_id)
-                    .join(Job, Job.id == JobLocation.job_id)
-                    .where(JobLocation.lat.is_not(None), JobLocation.lon.is_not(None))
-                    .order_by(ranked.c.position, JobLocation.id)
-                    # Jobs can list many workplaces; bound the rows, not just the job ids.
-                    .limit(MAP_POINT_LIMIT)
-                )
-                for job_id, title, company, lat, lon, city, precision in rows:
-                    points.append(
-                        {
-                            "id": job_id,
-                            "title": title,
-                            "company_name": company,
-                            "location_text": city,
-                            "lat": float(lat),
-                            "lon": float(lon),
-                            "precision": precision,
-                        }
-                    )
         except (UnknownLocation, InvalidSavedSearch) as exc:
             error = str(exc)
-            areas, points, origin = [], [], None
+            areas, origin = [], None
     return {
         "filters": filters,
         "results": results,
@@ -538,11 +522,72 @@ def web_search(
         "has_more": has_more,
         "candidate_count": candidate_count,
         "result_count": len(results),
-        "map_points": points,
         "map_areas": areas,
         "map_origin": origin,
         "error": error,
     }
+
+
+@app.get("/web/map", response_model=MapView, include_in_schema=False)
+def web_map(
+    request: Request,
+    filters: Annotated[SearchFilters, Query()],
+    combine: Combine = [],  # noqa: B006
+):
+    """The workplaces of every matching job, not just one page; the map clusters them
+    client-side. Asked for when the map is open: it was part of every search response
+    (up to 2.5 MB and 10,000 row reads) with the map closed.
+    No source URLs: keyless clients would get up to MAP_POINT_LIMIT links per request."""
+    points: list[dict] = []
+    with session() as db:
+        try:
+            filter_sets = combined_filters(combine, filters.q)
+            ranking = (
+                rank_many(db, request.app.state.encoder, filter_sets, filters.sort)
+                if filter_sets
+                else rank(db, request.app.state.encoder, filters)
+            )
+        except (UnknownLocation, InvalidSavedSearch):
+            return {"points": []}  # the search response carries the message
+        ids = ranking.ids(MAP_POINT_LIMIT)
+        if ids:
+            # Rank order before the limit, so the cap drops the least relevant rows; one
+            # array parameter joined WITH ORDINALITY (array_position per row is O(n²)).
+            ranked = (
+                func.unnest(literal(ids, ARRAY(JobLocation.job_id.type)))
+                .table_valued("job_id", with_ordinality="position")
+                .render_derived()
+            )
+            rows = db.execute(
+                select(
+                    JobLocation.job_id,
+                    Job.title,
+                    Job.company_name,
+                    JobLocation.lat,
+                    JobLocation.lon,
+                    JobLocation.city,
+                    JobLocation.precision,
+                )
+                .join(ranked, ranked.c.job_id == JobLocation.job_id)
+                .join(Job, Job.id == JobLocation.job_id)
+                .where(JobLocation.lat.is_not(None), JobLocation.lon.is_not(None))
+                .order_by(ranked.c.position, JobLocation.id)
+                # Jobs can list many workplaces; bound the rows, not just the job ids.
+                .limit(MAP_POINT_LIMIT)
+            )
+            for job_id, title, company, lat, lon, city, precision in rows:
+                points.append(
+                    {
+                        "id": job_id,
+                        "title": title,
+                        "company_name": company,
+                        "location_text": city,
+                        "lat": float(lat),
+                        "lon": float(lon),
+                        "precision": precision,
+                    }
+                )
+    return {"points": points}
 
 
 @app.get("/web/jobs/{job_id}", response_model=JobDetailView, include_in_schema=False)

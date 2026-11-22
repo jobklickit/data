@@ -26,6 +26,28 @@ flowchart TD
   Search --> PG
 ```
 
+## Search index in memory
+
+The API process keeps one compact copy of what filters and
+sort orders need ([`index.py`](../src/jobsearch/index.py), about 300 bytes a job): flags,
+dates, codes for employer and place, workplace coordinates, attribute statuses, lowercased
+titles and one sign bit per embedding dimension. Any filter combination, its count and
+its order are array operations on that copy. PostgreSQL remains the only datastore and
+still answers three things per search:
+
+- keyword matches and their rank, from `job_search` (one narrow row per open job, kept by
+  a trigger on `jobs`), returned as small integers;
+- exact cosine distances for the 2,000 jobs a meaning search shortlists by sign bits;
+- the rows of the page shown, by primary key.
+
+The copy is loaded in the background when the API starts (searches answer 503 until it is
+there; the health check does not wait for it) and reloaded when the indexed tables
+changed, checked every `INDEX_REFRESH_SECONDS` (default 600). A stored job is
+searchable at most that much later; a closed job disappears at once, because the page is
+read from `jobs`. Vector bits are centred on the corpus mean, taken once per process, and
+reused across reloads for unchanged jobs. Tests and the command line keep no copy: each
+search loads its own.
+
 ## Schema and generated migrations
 
 SQLAlchemy declarative models are the schema source of truth. The main definitions
@@ -113,8 +135,11 @@ E5-small is a baseline, not an established winner for German job retrieval.
 
 Search applies eligibility and user filters before both retrieval branches:
 
-1. Cosine vector retrieval ranks every filtered job by pgvector cosine distance. Meaning-only matches must reach
-   `min_similarity` (default 0.82, user-adjustable); keyword matches always count.
+1. Vector retrieval shortlists the filtered jobs by the sign bits of their embeddings (in
+   memory, see above) and ranks the 2,000 shortlisted by exact pgvector cosine distance; with
+   fewer filtered jobs all are compared exactly. On 133k jobs the shortlist held 95 of the
+   true top 100 on average. Meaning-only matches must reach `min_similarity` (default 0.82,
+   user-adjustable); keyword matches always count.
 2. German `tsvector`/`websearch_to_tsquery` retrieval ranks with `ts_rank_cd`, weighting
    title above company/location and description.
 3. Reciprocal Rank Fusion adds `weight / (k + rank)` from each branch. Defaults are
@@ -184,11 +209,13 @@ plural group's effective union. A chip removes its choice from that effective un
 clears the legacy scalar and preserves other choices as repeated plural parameters.
 Other groups, geographic/text constraints and pagination-reset rules remain intact.
 
-Literal `required_text`/`excluded_text` lists allow up to ten 100-character phrases
+`required_text`/`excluded_text` lists allow up to ten 100-character phrases
 per polarity, scoped to title, description or both. Matching ignores case; all required
-phrases and none of the excluded phrases must match within the chosen scope. These
-constraints are independent of semantic `q` retrieval and apply before both retrieval
-branches. Public API results still omit the internal description searched by this
+phrases and none of the excluded phrases must match within the chosen scope. A title
+matches literally, inside a longer word too; a description matches whole words in their
+stemmed form and the phrase's order, from the full-text index (a literal scan read every
+description from disk). These constraints are independent of semantic `q` retrieval and
+apply before both retrieval branches. Public API results still omit the internal description searched by this
 filter.
 
 Presentation URLs encode repeated lists with standard query parameters. Chip removal
@@ -347,8 +374,9 @@ timestamp. There is no server bookmark table, account or sync. Reads validate an
 allowlist old data; writes require a user action. Storage failures are announced and
 allow temporary in-memory changes. Saved entries do not establish current availability.
 
-Public `/web/config`, `/web/search`, `/web/jobs/{id}` and `/web/stats` supply the
-browser without an API key. They share the website's pseudonymized per-IP request
+Public `/web/config`, `/web/search`, `/web/map`, `/web/jobs/{id}` and `/web/stats` supply
+the browser without an API key. `/web/map` returns the map points of a search and is
+requested only while the map is open. They share the website's pseudonymized per-IP request
 budget (20/minute by default), checked before inference, and use explicit response
 models. They expose configuration and public snippets/metadata, never internal
 job descriptions, embeddings, cleaned source snapshots or raw extraction evidence.

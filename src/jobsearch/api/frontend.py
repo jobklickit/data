@@ -45,7 +45,7 @@ def frontend_csp() -> str:
     )
 
 
-SHORT_LIVED = frozenset({"/web/search", "/web/suggest"})
+SHORT_LIVED = frozenset({"/web/search", "/web/map", "/web/suggest"})
 
 
 def cache_control(path: str, status_code: int) -> str:

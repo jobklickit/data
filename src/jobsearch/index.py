@@ -1,0 +1,555 @@
+"""Open jobs as columns in the API's memory: filters, counts and sort orders of a search
+without the database.
+
+The index columns take about 300 bytes a job; any
+combination of filters is a few array operations. PostgreSQL stays the only datastore: it
+answers keyword matches, exact vector distances and the rows of the page shown.
+
+ponytail: a reload reads every open job again (seconds); load only jobs seen since the last
+one if that gets too slow.
+"""
+
+import ctypes
+import gc
+import logging
+import math
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache
+from uuid import UUID
+
+import numpy as np
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from jobsearch.config import settings
+from jobsearch.ingestion.geocode import region_code
+
+logger = logging.getLogger(__name__)
+
+# A meaning search compares bits first: the WIDE jobs with the fewest differing sign bits,
+# of those the SHORTLIST that score best against the query's real values. Only the shortlist
+# is compared exactly, in PostgreSQL. Measured on 133k jobs, 12 queries: 95 of the true
+# top 100 and 650 of the top 1000 are in the shortlist (bits without the mean: 32 and 193).
+WIDE, SHORTLIST = 8000, 2000
+CHUNK = 5000
+NEVER = np.iinfo(np.int64).min
+
+JOBS = text("""
+    SELECT uuid_send(j.id),
+           (extract(epoch FROM j.last_seen_at) * 1000000)::bigint,
+           (extract(epoch FROM j.posted_at) * 1000000)::bigint,
+           j.offer_type, j.remote_type, j.entry_level, j.is_staffing_agency IS TRUE,
+           'full_time' = ANY (j.employment_type), 'part_time' = ANY (j.employment_type),
+           coalesce(j.salary_min, j.salary_max)::float8, j.salary_currency, j.salary_period,
+           j.countries, lower(j.company_name), lower(j.location_text), lower(j.title),
+           j.content_hash
+    FROM jobs j WHERE j.closed_at IS NULL
+""")
+# Each job's number in the keyword table. Its own read: joined to the query above, it was
+# one index lookup per job (4 GB of page reads at 133k jobs).
+NUMBERS = text("SELECT uuid_send(job_id), n FROM job_search")
+# The other tables are read whole, without a join to jobs (each join read the jobs table
+# from disk once more); rows of closed jobs find no row here and are dropped.
+LOCATIONS = text("SELECT uuid_send(job_id), lat, lon, region FROM job_locations")
+ATTRIBUTES = text("SELECT uuid_send(job_id), code, status FROM job_attributes")
+# A few percent of the pages; the whole table when it is too small to sample.
+# REPEATABLE: the same sample, so the same results, after every restart.
+MEAN = text("""
+    SELECT coalesce(
+        (SELECT avg(embedding) FROM job_embeddings TABLESAMPLE SYSTEM (5) REPEATABLE (0)
+         WHERE model_key = :key),
+        (SELECT avg(embedding) FROM job_embeddings WHERE model_key = :key))::real[]
+""")
+BITS = """
+    SELECT uuid_send(job_id), content_hash,
+           binary_quantize(embedding - cast(:mean AS vector))::text
+    FROM job_embeddings WHERE model_key = :key
+"""
+
+
+class Codes(dict):
+    """Value -> small integer, in order of first appearance."""
+
+    def __missing__(self, value):
+        self[value] = len(self)
+        return self[value]
+
+    def of(self, values) -> np.ndarray:
+        return np.fromiter((self[value] for value in values), np.int32, len(values))
+
+
+def halves(ids: bytes) -> tuple[np.ndarray, np.ndarray]:
+    """uuids as two unsigned integers each; (high, low) orders like PostgreSQL's uuid."""
+    pairs = np.frombuffer(ids, ">u8").reshape(-1, 2)
+    return pairs[:, 0].astype(np.uint64), pairs[:, 1].astype(np.uint64)
+
+
+def pack(values: np.ndarray) -> np.ndarray:
+    """Sign bits of centred vectors, as 64-bit words."""
+    return np.packbits(values > 0, axis=-1).view(np.uint64)
+
+
+class Index:
+    """One value per open job ("row") unless noted. Text columns are codes into a Codes."""
+
+    count: int
+    high: np.ndarray  # the job id's upper and lower 64 bits
+    low: np.ndarray
+    by_high: np.ndarray  # rows ordered by `high`, and those values: id -> row
+    sorted_high: np.ndarray
+    id_rank: np.ndarray  # position in id order, the tie-break of every sort
+    newest: np.ndarray  # rows by last_seen, newest first
+    number: np.ndarray  # job_search.n, -1 without a row there
+    numbers: np.ndarray  # the same sorted, and their rows: n -> row
+    by_number: np.ndarray
+    last_seen: np.ndarray  # microseconds since 1970
+    posted: np.ndarray  # NEVER if unknown
+    offer: np.ndarray
+    remote: np.ndarray
+    entry: np.ndarray
+    staffing: np.ndarray
+    full_time: np.ndarray
+    part_time: np.ndarray
+    amount: np.ndarray  # stated salary, NaN if none
+    currency: np.ndarray
+    period: np.ndarray
+    company: np.ndarray  # lowercased name
+    place: np.ndarray  # lowercased location_text
+    content: np.ndarray  # hash of content_hash: has the job changed since its vector bits?
+    offers: Codes
+    remotes: Codes
+    currencies: Codes
+    periods: Codes
+    companies: Codes
+    places: Codes
+    titles: bytes  # lowercased, UTF-8, separated by NUL
+    title_start: np.ndarray  # where each row's title starts in `titles`
+    no_country: np.ndarray
+    countries: dict[str, np.ndarray]  # country code -> rows with a workplace there
+    attributes: dict[tuple, np.ndarray]  # (code, status) -> rows
+    # One entry per workplace (job_locations row):
+    location_row: np.ndarray
+    lat: np.ndarray  # NaN without a point
+    lon: np.ndarray
+    region: np.ndarray  # German state code or ""
+    has_location: np.ndarray
+    has_point: np.ndarray
+    # Meaning search: sign bits of (embedding - mean); mean is None without vectors.
+    bits: np.ndarray
+    has_vector: np.ndarray
+    mean: np.ndarray | None
+    # Filled while serving: sort orders, resolved place names, text filter matches.
+    orders: dict[str, np.ndarray]
+    origins: dict[str, tuple[float, float]]
+    matches: dict[tuple, np.ndarray]
+
+    def rows_of(self, high: np.ndarray, low: np.ndarray) -> np.ndarray:
+        """The row of each uuid, -1 for jobs this index does not hold."""
+        if not self.count:
+            return np.full(len(high), -1, np.int32)
+        at = np.minimum(np.searchsorted(self.sorted_high, high), self.count - 1)
+        rows = self.by_high[at]
+        return np.where((self.high[rows] == high) & (self.low[rows] == low), rows, -1)
+
+    def rows_of_numbers(self, numbers) -> np.ndarray:
+        """The row of each job_search.n, as a keyword query returns them; -1 for a job
+        stored after this index was loaded."""
+        numbers = np.asarray(numbers, np.int64)
+        if not len(self.numbers):
+            return np.full(len(numbers), -1, np.int32)
+        at = np.minimum(np.searchsorted(self.numbers, numbers), len(self.numbers) - 1)
+        return np.where(self.numbers[at] == numbers, self.by_number[at], -1)
+
+    def ids(self, rows) -> list[UUID]:
+        high, low = self.high[rows].tolist(), self.low[rows].tolist()
+        return [UUID(int=(h << 64) | lo) for h, lo in zip(high, low, strict=True)]
+
+    def flag(self, rows) -> np.ndarray:
+        """Row numbers as a yes/no column."""
+        out = np.zeros(self.count, bool)
+        out[rows] = True
+        return out
+
+    def title_has(self, term: str) -> np.ndarray:
+        """Jobs whose lowercased title contains the term, literally."""
+        needle = term.lower().encode()
+        if b"\0" in needle or not needle:
+            return np.zeros(self.count, bool)
+        found, at = [], self.titles.find(needle)
+        while at >= 0:
+            found.append(at)
+            at = self.titles.find(needle, at + 1)
+        return self.flag(np.searchsorted(self.title_start, found, "right") - 1)
+
+    def within(self, lat: float, lon: float, radius_km: float) -> np.ndarray:
+        """Workplaces (location rows) inside the circle; the same box and great-circle
+        distance the SQL filter used."""
+        latitude_delta = radius_km / 110
+        maximum_latitude = min(90, abs(lat) + latitude_delta)
+        longitude_delta = radius_km / (110 * max(0.01, math.cos(math.radians(maximum_latitude))))
+        a = (
+            np.sin(np.radians(self.lat - lat) / 2) ** 2
+            + math.cos(math.radians(lat))
+            * np.cos(np.radians(self.lat))
+            * np.sin(np.radians(self.lon - lon) / 2) ** 2
+        )
+        distance = 6371 * 2 * np.arcsin(np.sqrt(np.minimum(1.0, a)))
+        return (  # NaN (no coordinates) fails every comparison
+            (self.lat >= lat - latitude_delta)
+            & (self.lat <= lat + latitude_delta)
+            & (self.lon >= lon - longitude_delta)
+            & (self.lon <= lon + longitude_delta)
+            & (distance <= radius_km)
+        )
+
+    def since(self, column: np.ndarray, days: int) -> np.ndarray:
+        cutoff = datetime.now(UTC) - timedelta(days=days)
+        return column >= int(cutoff.timestamp() * 1_000_000)
+
+    def order(self, db: Session, sort: str) -> np.ndarray:
+        """Every row in the order of a sort key, as ORDER BY gave it: missing values last,
+        equal keys by job id. Computed on first use (text keys ask the database how it
+        collates them) and kept for this index's life."""
+        if sort in ("relevance", "last_seen"):
+            return self.newest
+        if sort not in self.orders:
+            column, direction = sort.rsplit("_", 1)
+            if column == "salary":
+                key = self.amount
+            elif column == "remote":
+                position = {"hybrid": 0.0, "remote": 1.0, "onsite": 2.0}
+                key = np.array([position.get(name, np.nan) for name in self.remotes])[self.remote]
+            elif column == "title":
+                titles = self.titles.decode().split("\0") if self.count else []
+                ranks = collated(db, set(titles) - {""})
+                key = np.array([ranks.get(title, np.nan) for title in titles], float)
+            else:
+                names, codes = (
+                    (self.companies, self.company)
+                    if column == "company"
+                    else (self.places, self.place)
+                )
+                key = ranked(db, names, blank=np.nan)[codes]
+            missing = ~np.isfinite(key)
+            keys = [self.id_rank, np.where(missing, np.inf, -key if direction == "desc" else key)]
+            if column == "salary":
+                # First jobs with an amount; within them by currency, then period, then amount.
+                keys += [
+                    ranked(db, self.periods)[self.period],
+                    ranked(db, self.currencies)[self.currency],
+                    np.isnan(self.amount),
+                ]
+            self.orders[sort] = np.lexsort(keys).astype(np.int32)
+        return self.orders[sort]
+
+    def nearest(self, vector: list[float], rows: np.ndarray) -> np.ndarray:
+        """Of these rows, the SHORTLIST most likely closest to the query vector."""
+        rows = rows[self.has_vector[rows]]
+        if len(rows) <= SHORTLIST or self.mean is None:
+            return rows
+        centred = (np.asarray(vector, np.float32) - self.mean)[: self.bits.shape[1] * 64]
+        differing = np.bitwise_count(self.bits[rows] ^ pack(centred)).sum(axis=1)
+        if len(rows) > WIDE:
+            rows = rows[np.argpartition(differing, WIDE)[:WIDE]]
+        signs = np.unpackbits(self.bits[rows].view(np.uint8), axis=1).astype(np.float32) * 2 - 1
+        return rows[np.argpartition(-(signs @ centred), SHORTLIST)[:SHORTLIST]]
+
+
+def collated(db: Session, values) -> dict:
+    """Position of each text in the database's sort order."""
+    values = list(values)
+    order = db.execute(
+        text("SELECT o FROM unnest(cast(:values AS text[])) WITH ORDINALITY u(t, o) ORDER BY t"),
+        {"values": values},
+    ).scalars()
+    return {values[o - 1]: float(rank) for rank, o in enumerate(order)}
+
+
+def ranked(db: Session, names: Codes, blank: float = 0.0) -> np.ndarray:
+    """Sort position per code; a missing value sorts last, an empty one where `blank` says
+    (NaN: like a missing one)."""
+    ranks = collated(db, [name for name in names if name])
+    ranks[""] = blank if np.isnan(blank) else -1.0
+    return np.array([ranks.get(name, np.inf) for name in names], float)
+
+
+def grouped(keys: Codes, codes: list, rows: list) -> dict:
+    """Rows per key, from (code, row) pairs collected in chunks."""
+    if not codes:
+        return {}
+    code, row = np.concatenate(codes), np.concatenate(rows).astype(np.int32)
+    order = np.argsort(code, kind="stable")
+    bounds = np.searchsorted(code[order], np.arange(len(keys) + 1))
+    return {key: row[order[bounds[i] : bounds[i + 1]]] for key, i in keys.items()}
+
+
+def chunks(db: Session, statement, parameters=None):
+    # Streamed in chunks as columns: all rows at once were 250 MB of tuples at 130k jobs.
+    result = db.execute(statement, parameters or {}, execution_options={"stream_results": True})
+    for chunk in result.partitions(CHUNK):
+        yield list(zip(*chunk, strict=True))
+
+
+def load(db: Session, previous: "Index | None" = None) -> Index:
+    """Read every open job. `previous` (the index being replaced) lends its vector bits for
+    jobs whose content has not changed, so a reload does not read the embeddings again."""
+    started = time.monotonic()
+    ix = Index()
+    # Per chunk only arrays and one bytes object are kept: long-lived small objects (a list
+    # of every title, say) cost several times the index in memory the process never returns.
+    ids, columns, titles = [], [], []
+    offers, remotes, currencies, periods, companies, places = (Codes() for _ in range(6))
+    country, country_codes, country_rows, stateless = Codes(), [], [], []
+    count = 0
+    for c in chunks(db, JOBS):
+        ids.append(b"".join(c[0]))
+        columns.append(
+            (
+                np.array(c[1], np.int64),
+                np.array([NEVER if at is None else at for at in c[2]], np.int64),
+                offers.of(c[3]),
+                remotes.of(c[4]),
+                np.array(c[5], bool),
+                np.array(c[6], bool),
+                np.array(c[7], bool),
+                np.array(c[8], bool),
+                np.array([np.nan if amount is None else amount for amount in c[9]], float),
+                currencies.of(c[10]),
+                periods.of(c[11]),
+                companies.of(c[13]),
+                places.of(c[14]),
+                np.array([hash(content) for content in c[16]], np.int64),
+            )
+        )
+        workplaces = [len(codes) for codes in c[12]]
+        rows = np.arange(count, count + len(c[0]), dtype=np.int32)
+        country_rows.append(np.repeat(rows, workplaces))
+        country_codes.append(country.of([code for codes in c[12] for code in codes]))
+        stateless.append(np.array(workplaces) == 0)
+        titles.append("\0".join(c[15]).encode())
+        count += len(c[0])
+    ix.count = count
+    ix.high, ix.low = halves(b"".join(ids))
+    kinds = [np.int64] * 2 + [np.int32] * 2 + [bool] * 4 + [float] + [np.int32] * 4 + [np.int64]
+    (
+        ix.last_seen,
+        ix.posted,
+        ix.offer,
+        ix.remote,
+        ix.entry,
+        ix.staffing,
+        ix.full_time,
+        ix.part_time,
+        ix.amount,
+        ix.currency,
+        ix.period,
+        ix.company,
+        ix.place,
+        ix.content,
+    ) = (
+        [np.concatenate(column) for column in zip(*columns, strict=True)]
+        if columns
+        else [np.empty(0, kind) for kind in kinds]
+    )
+    ix.offers, ix.remotes, ix.currencies, ix.periods, ix.companies, ix.places = (
+        offers,
+        remotes,
+        currencies,
+        periods,
+        companies,
+        places,
+    )
+    ix.by_high = np.argsort(ix.high, kind="stable").astype(np.int32)
+    ix.sorted_high = ix.high[ix.by_high]
+    ix.id_rank = np.empty(count, np.int32)
+    ix.id_rank[np.lexsort((ix.low, ix.high))] = np.arange(count, dtype=np.int32)
+    ix.newest = np.lexsort((ix.id_rank, -ix.last_seen)).astype(np.int32)
+    ix.number = np.full(count, -1, np.int64)
+    for c in chunks(db, NUMBERS):
+        rows = ix.rows_of(*halves(b"".join(c[0])))
+        ix.number[rows[rows >= 0]] = np.array(c[1], np.int64)[rows >= 0]
+    ix.by_number = np.argsort(ix.number, kind="stable").astype(np.int32)
+    ix.by_number = ix.by_number[ix.number[ix.by_number] >= 0]
+    ix.numbers = ix.number[ix.by_number]
+    ix.titles = b"\0".join(titles)
+    ends = np.flatnonzero(np.frombuffer(ix.titles, np.uint8) == 0)
+    ix.title_start = np.concatenate(([0], ends + 1))
+    ix.mean = None
+    ix.no_country = np.concatenate(stateless) if stateless else np.empty(0, bool)
+    ix.countries = grouped(country, country_codes, country_rows)
+    ix.orders, ix.origins, ix.matches = {}, {}, {}
+    del ids, columns, titles, country_codes, country_rows, stateless
+
+    parts: list[tuple] = []
+
+    @lru_cache(None)
+    def region(name):  # a German state's code, or nothing
+        code = region_code(name) or ""
+        return code if len(code) == 5 and code.startswith("DE-") else ""
+
+    for c in chunks(db, LOCATIONS):
+        rows = ix.rows_of(*halves(b"".join(c[0])))
+        parts.append(
+            (
+                rows,
+                np.array([np.nan if lat is None else lat for lat in c[1]], float),
+                np.array([np.nan if lon is None else lon for lon in c[2]], float),
+                np.array([region(name) for name in c[3]], "U5"),
+            )
+        )
+    if parts:
+        rows, lat, lon, regions = (np.concatenate(part) for part in zip(*parts, strict=True))
+        known = rows >= 0
+        ix.location_row, ix.lat, ix.lon, ix.region = (
+            rows[known],
+            lat[known],
+            lon[known],
+            regions[known],
+        )
+    else:
+        ix.location_row = np.empty(0, np.int32)
+        ix.lat = ix.lon = np.empty(0, float)
+        ix.region = np.empty(0, "U5")
+    ix.has_location = ix.flag(ix.location_row)
+    ix.has_point = ix.flag(ix.location_row[~np.isnan(ix.lat)])
+
+    statuses, status_codes, status_rows = Codes(), [], []
+    for c in chunks(db, ATTRIBUTES):
+        rows = ix.rows_of(*halves(b"".join(c[0])))
+        status_codes.append(statuses.of(list(zip(c[1], c[2], strict=True)))[rows >= 0])
+        status_rows.append(rows[rows >= 0])
+    ix.attributes = grouped(statuses, status_codes, status_rows)
+
+    load_bits(db, ix, previous)
+    logger.info("Search index: %d jobs in %.1f s", count, time.monotonic() - started)
+    return ix
+
+
+def load_bits(db: Session, ix: Index, previous: Index | None) -> None:
+    config = settings()
+    words = config.embedding_dimensions // 64
+    ix.bits = np.zeros((ix.count, words), np.uint64)
+    ix.has_vector = np.zeros(ix.count, bool)
+    parameters: dict = {"key": config.model_key}
+    statement = BITS
+    if previous is not None and previous.mean is not None and previous.count:
+        # Stored bits and query bits must share one mean, so it stays for the process's life.
+        ix.mean = previous.mean
+        old = previous.rows_of(ix.high, ix.low)
+        kept = (old >= 0) & previous.has_vector[old] & (previous.content[old] == ix.content)
+        ix.bits[kept], ix.has_vector[kept] = previous.bits[old[kept]], True
+        statement += " AND job_id = ANY (:ids)"
+        parameters["ids"] = ix.ids(np.flatnonzero(~kept))
+    else:
+        mean = db.execute(MEAN, {"key": config.model_key}).scalar() if words else None
+        ix.mean = None if mean is None else np.array(mean, np.float32)
+    if ix.mean is None:
+        return  # no vectors stored (or SEMANTIC_SEARCH's model never ran)
+    parameters["mean"] = "[" + ",".join(map(str, ix.mean.tolist())) + "]"
+    for c in chunks(db, text(statement), parameters):
+        rows = ix.rows_of(*halves(b"".join(c[0])))
+        # Only a vector of the job's current content counts (a stale one waits for the crawl).
+        current = rows >= 0
+        current[current] = (
+            np.array([hash(content) for content in c[1]])[current] == (ix.content[rows[current]])
+        )
+        bits = pack(
+            np.frombuffer("".join(c[2]).encode(), np.uint8).reshape(len(rows), -1)[:, : words * 64]
+            == ord("1")
+        )
+        ix.bits[rows[current]], ix.has_vector[rows[current]] = bits[current], True
+
+
+# The index the API serves from, replaced as a whole by keep_fresh. Elsewhere (tests, the
+# command line) there is none and every search loads its own, exact and slow.
+_serving: Index | None = None
+_starting = False  # the API runs and has not finished its first load
+
+
+class Loading(Exception):
+    """The API has started, its first index load has not finished: no search yet."""
+
+
+def current(db: Session) -> Index:
+    if _serving is None and _starting:
+        raise Loading
+    return _serving or load(db)
+
+
+def serve(db: Session) -> None:
+    """Load once and keep: for a process that searches one snapshot many times (evaluation)."""
+    global _serving
+    _serving = load(db)
+
+
+def origins() -> dict:
+    """Places a search named, already resolved to points, for as long as one index serves."""
+    if _serving is None:
+        return {}
+    if len(_serving.origins) > 10_000:
+        _serving.origins.clear()
+    return _serving.origins
+
+
+def fingerprint(db: Session) -> int:
+    """Changes whenever a row of the indexed tables was written (PostgreSQL's own counters)."""
+    return db.execute(
+        text(
+            "SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0)::bigint"
+            " FROM pg_stat_user_tables WHERE schemaname = current_schema() AND relname IN"
+            " ('jobs', 'job_locations', 'job_attributes', 'job_embeddings', 'job_search')"
+        )
+    ).scalar_one()
+
+
+_seen: int | None = None
+
+
+def refresh() -> None:
+    """Load the index if there is none or the data changed. Never raises: a failed reload
+    keeps the previous index."""
+    from jobsearch.db import session
+
+    global _serving, _seen
+    try:
+        with session() as db:
+            now = fingerprint(db)
+            if _serving is None or now != _seen:
+                _serving, _seen = load(db, _serving), now
+        release()
+    except Exception:
+        logger.exception("Search index refresh failed; serving the previous one")
+
+
+def release() -> None:
+    """Hand the memory of a load's leftovers and of the replaced index back to the system.
+    glibc keeps it otherwise: 400 MB resident instead of 210 MB at 400k jobs (measured)."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # not glibc (macOS): nothing to trim
+
+
+def start(stop: threading.Event) -> None:
+    """Load the index in a background thread and keep it fresh until `stop` is set. The
+    API starts without waiting for the initial scan. Searches raise Loading
+    until it is there."""
+    global _starting
+    _starting = True
+    threading.Thread(target=keep_fresh, args=(stop,), daemon=True, name="search-index").start()
+
+
+def keep_fresh(stop: threading.Event) -> None:
+    """Reload whenever the data changed, checked every index_refresh_seconds. A job appears
+    in searches at most that much later than it was stored; a closed one is dropped at once
+    when its page is read."""
+    global _serving, _seen, _starting
+    refresh()
+    # A failed first load is tried again soon, not after the full interval.
+    while not stop.wait(settings().index_refresh_seconds if _serving else 15):
+        refresh()
+    _serving = _seen = None
+    _starting = False

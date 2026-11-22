@@ -143,7 +143,8 @@ group. Different groups intersect. Regions such as `regions=DE-BW` and paired
 `locations`/`location_radii` form a geographic OR; `include_remote_anywhere=true`
 adds fully remote jobs. With no positive area, that flag selects only fully remote
 jobs. Exclusion mode and `located_only` still matter; consult the schema.
-Repeated `required_text`/`excluded_text` are literal phrases, scoped with `text_scope`.
+Repeated `required_text`/`excluded_text` are phrases scoped with `text_scope`: literal in
+titles, whole stemmed words in descriptions.
 Unknown attributes or invalid filters produce 422; missing information stays unknown.
 Radius is approximate straight-line distance, never driving or public-transport time.
 
@@ -224,6 +225,7 @@ def robots() -> PlainTextResponse:
         # Googlebot rendered ~15k of them a day (Nov 2026). Job pages stay crawlable.
         "Disallow: /?\n"
         "Disallow: /web/search\n"
+        "Disallow: /web/map\n"
         "Disallow: /web/suggest\n"
         "Allow: /\n\n"
         f"Sitemap: {absolute('/sitemap.xml')}\n",

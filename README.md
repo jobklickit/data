@@ -65,8 +65,8 @@ The website needs no key. `make key` prints a public-API key once; use it in
 Keys are stored hashed, individually rate-limited, and revocable with
 `jobdata revoke-key UUID`. `GET /health` is public.
 
-The browser uses public `/web/config`, `/web/search`, `/web/jobs/{id}` and `/web/stats`
-JSON endpoints. These share the website IP budget (20 requests/minute by default)
+The browser uses public `/web/config`, `/web/search`, `/web/map`, `/web/jobs/{id}` and
+`/web/stats` JSON endpoints. These share the website IP budget (20 requests/minute by default)
 and expose allowlisted snippets/metadata, never internal descriptions, vectors or
 raw source snapshots. They do not replace the keyed `/api/v1/*` API.
 
@@ -116,7 +116,7 @@ with `Authorization` or `X-API-Key`. `X-Cache` reports `MISS`, `HIT`, `REVALIDAT
 not another database; recreating the proxy clears it. Preview disables both browser
 and proxy asset caching, so refreshing still shows static CSS edits.
 
-Anonymous `/web/search` and `/web/suggest` responses are `public, max-age=60`: Nginx
+Anonymous `/web/search`, `/web/map` and `/web/suggest` responses are `public, max-age=60`: Nginx
 keeps them in a separate 24 MiB tmpfs zone, collapses identical concurrent requests into
 one upstream call and serves the stale copy while refreshing. A job closed by a crawl
 can therefore appear for up to a minute; cached hits skip the IP quota. The search
@@ -250,10 +250,12 @@ when Berlin is excluded. A remote-anywhere match bypasses these workplace exclus
 is excluded, including fully remote jobs. `located_only=true` separately requires a
 usable stored map point; fully remote jobs without one then do not qualify.
 
-`required_text` and `excluded_text` each accept up to ten repeated literal phrases.
+`required_text` and `excluded_text` each accept up to ten repeated phrases.
 Every required phrase must occur and no excluded phrase may occur, ignoring case.
 `text_scope=both` searches title and internal cleaned description; `title` and
-`description` restrict that scope. These filters do not interpret wildcards, job
+`description` restrict that scope. Titles match literally, inside longer words too
+("Berater" finds "Steuerberater"); descriptions match whole words in their stemmed form
+("Berater" finds "Beraterin", not "Steuerberater"). These filters do not interpret wildcards, job
 categories or semantic intent; the main `q` field remains the semantic search.
 
 Unstated coordinates and regions cannot satisfy their respective positive filters.
@@ -392,7 +394,8 @@ outstanding part of M1. See [sources, terms and verification](docs/sources.md).
 ## Explainable ranking
 
 1. Apply open-job eligibility and filters in both retrieval branches.
-2. Retrieve local cosine embeddings using HNSW and bounded iterative scans (only with `SEMANTIC_SEARCH=1`).
+2. Retrieve by meaning (only with `SEMANTIC_SEARCH=1`): shortlist 2,000 jobs by the sign bits of their
+   embeddings in memory, then rank those by exact cosine similarity in PostgreSQL.
 3. Retrieve German full text using `websearch_to_tsquery` and `ts_rank_cd`.
 4. Fuse ranks with `wv/(k+vector_rank) + wt/(k+text_rank)`, zero for missing branches.
 5. Break ties by stable job ID; return branch ranks and score.

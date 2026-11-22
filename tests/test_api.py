@@ -404,17 +404,6 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
             "evidence": "PRIVATE_AREA",
         }
     ]
-    web.db.execute.return_value = [
-        (
-            JOB_ID,
-            hit["title"],
-            hit["company_name"],
-            48.7,
-            9.1,
-            "Stuttgart",
-            "city",
-        )
-    ]
     response = web.client.get("/web/search?q=Computer")
     assert response.status_code == 200
     body = response.json()
@@ -424,35 +413,66 @@ def test_public_search_allowlists_jobs_ranks_bookmarks_stats_and_map_metadata(we
     assert job["bookmark_data"]["last_seen_at"] == STAMP.isoformat().replace("+00:00", "Z")
     assert body["selected_job"]["id"] == str(JOB_ID)
     assert body["index_summary"]["open_jobs"] == 198
-    assert body["map_points"][0]["title"] == hit["title"]
-    # Keyless map payloads carry no source links (bulk extraction).
-    assert "canonical_url" not in body["map_points"][0]
+    assert "map_points" not in body  # asked for separately, when the map is open
     assert body["map_origin"] == {"lat": 48.7, "lon": 9.1}
     for forbidden in ("PRIVATE_", "description_text", 'embedding"', "content_hash", "evidence"):
         assert forbidden not in response.text
     assert "set-cookie" not in response.headers
 
 
-def test_map_points_cover_every_ranked_job_not_just_the_page(web):
+def test_map_points_cover_every_ranked_job_not_just_the_page(web, monkeypatch):
     other = UUID("00000000-0000-0000-0000-000000000009")
-    web.retrieval.side_effect = None
-    web.retrieval.return_value = {
-        "results": [public_hit()],
-        "page": 1,
-        "has_more": True,
-        "candidate_count": 2,
-        "ids": [other, JOB_ID],
-    }
+    ranking = MagicMock()
+    ranking.ids.return_value = [other, JOB_ID]
+    monkeypatch.setattr(app_module, "rank", lambda db, encoder, filters: ranking)
     # The database orders rows by rank (array_position) before applying the point limit.
     web.db.execute.return_value = [
         (other, "Folgeseite", "B GmbH", 52.5, 13.4, "Berlin", "city"),
         (JOB_ID, "Seite", "A GmbH", 48.7, 9.1, "Stuttgart", "city"),
     ]
-    body = web.client.get("/web/search").json()
-    assert [point["id"] for point in body["map_points"]] == [str(other), str(JOB_ID)]
-    assert body["map_points"][0]["title"] == "Folgeseite"
-    assert body["map_points"][0]["company_name"] == "B GmbH"
-    assert body["result_count"] == 1
+    response = web.client.get("/web/map?q=Computer&page=2")
+    points = response.json()["points"]
+    ranking.ids.assert_called_once_with(app_module.MAP_POINT_LIMIT)  # every page's jobs
+    assert [point["id"] for point in points] == [str(other), str(JOB_ID)]
+    assert points[0]["title"] == "Folgeseite"
+    assert points[0]["company_name"] == "B GmbH"
+    # Keyless map payloads carry no source links (bulk extraction).
+    assert set(points[0]) == {
+        "id",
+        "title",
+        "company_name",
+        "location_text",
+        "lat",
+        "lon",
+        "precision",
+    }
+    assert response.headers["Cache-Control"] == "public, max-age=60"
+    web.retrieval.assert_not_called()
+
+
+def test_searches_answer_503_until_the_first_index_load_is_done(web, monkeypatch):
+    from jobsearch import index
+
+    monkeypatch.setattr(index, "_starting", True)
+    with pytest.raises(index.Loading):
+        index.current(MagicMock())
+    web.retrieval.side_effect = index.Loading()
+    for path in ("/web/search?q=IT", "/web/map?q=IT"):
+        monkeypatch.setattr(app_module, "rank", MagicMock(side_effect=index.Loading()))
+        response = web.client.get(path)
+        assert response.status_code == 503 and response.headers["Retry-After"] == "30"
+        assert "startet" in response.json()["detail"]
+        assert response.headers["Cache-Control"] == "no-store"
+    assert web.client.get("/health").status_code == 200  # the container is healthy meanwhile
+
+
+def test_map_of_an_unknown_place_is_empty_not_an_error(web, monkeypatch):
+    def unknown(db, encoder, filters):
+        raise UnknownLocation("Ort Neustadt nicht eindeutig gefunden.")
+
+    monkeypatch.setattr(app_module, "rank", unknown)
+    response = web.client.get("/web/map?location=Neustadt")
+    assert response.status_code == 200 and response.json() == {"points": []}
 
 
 def test_public_search_selection_falls_back_to_visible_results_and_degree_conflicts_are_explicit(
@@ -544,7 +564,7 @@ def test_unknown_area_returns_explicit_browser_error_without_misleading_map_or_s
     assert response.status_code == 200
     body = response.json()
     assert "Neustadt" in body["error"]
-    assert body["results"] == [] and body["map_areas"] == [] and body["map_points"] == []
+    assert body["results"] == [] and body["map_areas"] == []
     assert body["map_origin"] is None
     web.retrieval.assert_not_called()
 

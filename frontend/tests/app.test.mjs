@@ -80,7 +80,6 @@ function searchView(url) {
         { url: "/", label: key, aria_sort: "none", direction: "asc" },
       ]),
     ),
-    map_points: [],
     map_areas: [],
     map_origin: null,
     error: null,

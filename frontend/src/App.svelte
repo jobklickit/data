@@ -8,7 +8,7 @@
     SearchView,
     StatsView,
   } from "./lib/types";
-  import { getConfig, getJob, getSearch, getStats, RequestError } from "./lib/api";
+  import { getConfig, getJob, getSearch, getStats, mapQuery, RequestError } from "./lib/api";
   import {
     cloneFilters,
     defaultFilters,
@@ -32,6 +32,7 @@
 
   let config = $state<Config | null>(null);
   let view = $state<SearchView | null>(null);
+  let mapPoints = $state(""); // query of /web/map for the search in `view`
   let jobDetail = $state<JobDetailView | null>(null);
   let stats = $state<StatsView | null>(null);
   let summary = $state<IndexSummary | null>(null);
@@ -155,6 +156,7 @@
         );
         if (disposed || request !== sequence) return;
         view = next;
+        mapPoints = mapQuery(parsed, combine);
         if (next.error && compact) expanded = true;
         if (next.index_summary) summary = next.index_summary;
         if (
@@ -414,6 +416,7 @@
               onCompany={addCompany}
             />{#if view}<Results
                 {view}
+                {mapPoints}
                 {config}
                 onNavigate={navigate}
                 {small}

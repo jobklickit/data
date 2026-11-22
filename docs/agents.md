@@ -40,7 +40,7 @@ Honor HTTP 429 and `Retry-After`; back off after a busy tool error or HTTP 503.
 | `get_database_stats` | `{}` | Allowlisted index counts and crawl status |
 
 For example, the `search_jobs` arguments below express BW **or** fully remote,
-with either of two offer types and a literal exclusion:
+with either of two offer types and a text exclusion:
 
 ```json
 {

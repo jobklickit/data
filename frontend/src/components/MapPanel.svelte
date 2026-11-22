@@ -96,7 +96,7 @@
   import type { MapArea, MapPoint } from "../lib/types";
   import InfoTip from "./InfoTip.svelte";
   let {
-    points,
+    query,
     areas,
     regions = [],
     excludedRegions = [],
@@ -105,7 +105,7 @@
     selected = "",
     error = null,
   }: {
-    points: MapPoint[];
+    query: string; // of /web/map: the search whose jobs the map shows
     areas: MapArea[];
     regions?: string[];
     excludedRegions?: string[];
@@ -115,6 +115,7 @@
     error?: string | null;
   } = $props();
   let expanded = $state(consentGranted);
+  let points = $state.raw<MapPoint[]>([]);
   let ready = $state(false);
   let loading = $state(false);
   let status = $state("");
@@ -326,6 +327,15 @@
         maxZoom: 17,
       });
       map.attributionControl.setPrefix(false);
+      // A view before any layer: a search area's circle has no bounds on a map without
+      // one, and opening the map on a search with a place failed.
+      map.fitBounds(
+        [
+          [45.8, 5.8],
+          [55.1, 17.2],
+        ],
+        { animate: false },
+      );
       let reported = false;
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution:
@@ -363,6 +373,22 @@
       if (!disposed) loading = false;
     }
   }
+  // Points are fetched only while the map is open: most searches never show it, and they
+  // were up to 2.5 MB of every search response. Derived, so that selecting another result
+  // (a new view object with the same query) does not fetch them again.
+  const wanted = $derived(ready && !error ? query : null);
+  $effect(() => {
+    if (wanted === null) return;
+    const controller = new AbortController();
+    fetch("/web/map?" + wanted, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    })
+      .then((response) => (response.ok ? response.json() : { points: [] }))
+      .then((body: { points: MapPoint[] }) => (points = body.points))
+      .catch(() => {});
+    return () => controller.abort();
+  });
   $effect(() => {
     const snapshot = { points, areas, selected };
     if (!ready || !map) return;

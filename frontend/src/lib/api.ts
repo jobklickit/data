@@ -57,6 +57,13 @@ export function getSearch(
   for (const query of combine) params.append("combine", query);
   return getJSON<SearchView>("/web/search?" + params, signal);
 }
+// The query of /web/map for a search: every page of it has the same map points.
+export function mapQuery(filters: Filters, combine: string[] = []) {
+  const params = serializeFilters(filters);
+  params.delete("page");
+  for (const query of combine) params.append("combine", query);
+  return params.toString();
+}
 export function getJob(id: string, filters?: Filters, signal?: AbortSignal) {
   return getJSON<JobDetailView>(
     "/web/jobs/" + encodeURIComponent(id) + (filters ? "?" + serializeFilters(filters) : ""),

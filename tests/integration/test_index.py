@@ -481,36 +481,155 @@ def test_located_only_is_an_independent_coordinate_requirement_even_for_remote_a
     ) == {mapped.id}
 
 
-def test_literal_text_scope_wildcards_and_negated_mentions_are_not_semantic_inferences(db):
+def test_text_filters_match_titles_literally_and_descriptions_by_whole_words(db):
     title = add_job(
         db,
         source_id="title",
         title="Python Ausbildung",
-        description="Keine Reisen erforderlich. 100% Praxis.",
+        description="Keine Reisen erforderlich. 100% Praxis im Steuerbüro.",
     )
     description = add_job(
-        db, source_id="description", title="IT Support", description="PYTHON mit 1000 Praxistests."
+        db,
+        source_id="description",
+        title="IT Supportberater",
+        description="PYTHON mit 1000 Praxistests. Eine Ausbildung ist erforderlich.",
+        offer="job",
     )
-    underscore = add_job(db, source_id="underscore", title="Test", description="100_Test")
+    other = add_job(db, source_id="other", title="Test_100%", description="Viel Reise, kein Büro.")
+
+    def hits(scope, **terms):
+        return hit_ids(db, SearchFilters(text_scope=scope, **terms))
+
+    assert hits("both", required_text=["python"]) == {title.id, description.id}
+    # "both" finds the words anywhere in the posting, but a job's own offer type is no mention.
+    assert hits("both", required_text=["Ausbildung"]) == {title.id, description.id}
+    assert hits("both", required_text=["Beispiel GmbH"]) == {title.id, description.id, other.id}
+    assert hits("title", required_text=["python"]) == {title.id}
+    assert hits("description", required_text=["python"]) == {description.id}
+    # Titles literally: inside a longer word, and % and _ are characters, not wildcards.
+    assert hits("title", required_text=["BERATER"]) == {description.id}
+    assert hits("title", required_text=["_100%"]) == {other.id}
+    assert hits("title", required_text=["t%"]) == set()
+    # Descriptions by whole words in their stemmed form: "Reise" is "Reisen", but "Praxis"
+    # is not "Praxistests" and "Büro" is not "Steuerbüro".
+    assert hits("description", required_text=["Reise"]) == {title.id, other.id}
+    assert hits("description", required_text=["Praxis"]) == {title.id}
+    assert hits("description", required_text=["Büro"]) == {other.id}
+    assert hits("description", excluded_text=["reisen"]) == {description.id}
+    # A phrase keeps its order; a job's offer type is not part of its description.
+    assert hits("description", required_text=["Ausbildung ist erforderlich"]) == {description.id}
+    assert hits("description", required_text=["erforderlich Ausbildung"]) == set()
+    assert hits("description", required_text=["Ausbildung"]) == {description.id}
+    assert hits("description", required_text=["der und"]) == set()  # only stop words
+
+
+def test_the_keyword_table_follows_a_job_through_change_close_reopen_and_delete(db):
+    job = add_job(db, title="Ausbildung IT", description="Computer reparieren.")
+
+    def row():
+        db.expire_all()
+        return db.execute(
+            text("SELECT n, search_vector::text FROM job_search WHERE job_id = :id"),
+            {"id": job.id},
+        ).one_or_none()
+
+    def finds(word):
+        return bool(hit_ids(db, SearchFilters(q=word)))
+
+    first = row()
+    assert first is not None and finds("Computer")
+    # A crawl that only confirms the job leaves its row alone.
+    job.last_seen_at = datetime(2030, 1, 1, tzinfo=UTC)
     db.flush()
-    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="both")) == {
-        title.id,
-        description.id,
-    }
-    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="title")) == {title.id}
-    assert hit_ids(db, SearchFilters(required_text=["python"], text_scope="description")) == {
-        description.id
-    }
-    assert hit_ids(db, SearchFilters(required_text=["100%"], text_scope="description")) == {
-        title.id
-    }
-    assert hit_ids(db, SearchFilters(required_text=["100_"], text_scope="description")) == {
-        underscore.id
-    }
-    assert hit_ids(db, SearchFilters(excluded_text=["reisen"], text_scope="description")) == {
-        description.id,
-        underscore.id,
-    }
+    assert row() == first
+    job.description_text = "Netzwerke verlegen."
+    db.flush()
+    assert row().n == first.n and finds("Netzwerke") and not finds("Computer")
+    job.closed_at = datetime.now(UTC)
+    db.flush()
+    assert row() is None and not finds("Netzwerke")
+    job.closed_at = None
+    db.flush()
+    assert row() is not None and finds("Netzwerke")
+    db.delete(job)
+    db.flush()
+    assert row() is None
+
+
+def test_reloading_the_index_follows_changes_and_reuses_unchanged_vector_bits(db):
+    import numpy as np
+
+    from jobsearch import index
+
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+    rng = np.random.default_rng(1)
+
+    def embedded(source_id):
+        job = add_job(db, source_id=source_id, title=source_id)
+        vector = rng.normal(size=config.embedding_dimensions).tolist()
+        add_embedding(db, job, vector)
+        return job, vector
+
+    (same, _), (edited, _), (closed, _), (redone, _) = (
+        embedded(name) for name in ("same", "edited", "closed", "redone")
+    )
+    first = index.load(db)
+
+    def at(ix, job):  # the job's row, or None
+        row = ix.rows_of(*index.halves(job.id.bytes))[0]
+        return None if row < 0 else int(row)
+
+    assert first.has_vector.all() and first.count == 4
+    # A crawl: one job appears, one changes without a new vector yet, one changes and is
+    # embedded again, one closes.
+    new, new_vector = embedded("new")
+    edited.content_hash = "edited"
+    redone.content_hash = "redone"
+    redone_vector = rng.normal(size=config.embedding_dimensions).tolist()
+    stored = db.get(JobEmbedding, (redone.id, config.model_key))
+    stored.content_hash, stored.embedding = "redone", redone_vector
+    closed.closed_at = datetime.now(UTC)
+    db.flush()
+    second = index.load(db, first)
+
+    assert second.count == 4 and at(second, closed) is None
+    assert second.mean is first.mean  # stored bits and query bits share one mean
+    assert (second.bits[at(second, same)] == first.bits[at(first, same)]).all()
+    assert second.has_vector[at(second, same)] and not second.has_vector[at(second, edited)]
+    for job, vector in ((new, new_vector), (redone, redone_vector)):
+        expected = index.pack(np.array(vector, np.float32) - first.mean)
+        assert second.has_vector[at(second, job)]
+        assert (second.bits[at(second, job)] == expected).all()
+    # And the reloaded index holds the same jobs and vectors as a fresh one.
+    fresh = index.load(db)
+    rows = second.rows_of(fresh.high, fresh.low)
+    assert (rows >= 0).all() and (second.has_vector[rows] == fresh.has_vector).all()
+
+
+def test_a_meaning_search_ranks_by_exact_similarity_within_the_filters(db):
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+
+    def vector(*head):
+        return [*head] + [0.0] * (config.embedding_dimensions - len(head))
+
+    near = add_job(db, source_id="near", title="Nah")
+    nearer = add_job(db, source_id="nearer", title="Näher", offer="job")
+    far = add_job(db, source_id="far", title="Fern")
+    add_job(db, source_id="none", title="Ohne Vektor")
+    add_embedding(db, near, vector(1.0, 0.3))
+    add_embedding(db, nearer, vector(1.0, 0.1))
+    add_embedding(db, far, vector(0.0, 1.0))
+    encoder = MagicMock()
+    encoder.query.return_value = vector(1.0)
+    found = search(db, encoder, SearchFilters(q="x"), mode="vector")["results"]
+    assert [hit["id"] for hit in found] == [nearer.id, near.id]  # far: below min_similarity
+    assert found[0]["ranking"]["similarity"] == pytest.approx(0.995, abs=1e-3)
+    only = search(db, encoder, SearchFilters(q="x", offer_types=["ausbildung"]), mode="vector")
+    assert [hit["id"] for hit in only["results"]] == [near.id]
 
 
 def test_plural_offers_and_working_hours_are_or_groups_and_preserve_geography_and_text(db):

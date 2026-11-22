@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from jobsearch import index
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.models import Job, JobEmbedding
@@ -282,6 +283,7 @@ def evaluate(path: Path, *, encoder: Encoder | None = None) -> dict:
     with session() as db:
         # One database snapshot covers all branches and queries, even if a crawler is running.
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        index.serve(db)
         rows = [
             (str(job_id), content_hash)
             for job_id, content_hash in db.execute(

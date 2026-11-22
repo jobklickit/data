@@ -1,39 +1,121 @@
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import and_, select
-from sqlalchemy.dialects import postgresql
 
-from jobsearch import embeddings
+from jobsearch import embeddings, index
 from jobsearch import search as search_module
+from jobsearch.attributes import TAXONOMY
 from jobsearch.config import Settings
 from jobsearch.db.models import Job
 from jobsearch.ingestion.normalize import normalize
 from jobsearch.search import (
     SearchFilters,
     UnknownLocation,
-    conditions,
+    matching,
     public_job,
-    rrf,
     search_areas,
     search_origin,
 )
 from jobsearch.sources.base import Location, SourceJob
 
-
-def test_rrf_rewards_agreement_and_retains_explanations():
-    rows = rrf(["vector-only", "shared"], ["keyword-only", "shared"])
-    assert rows[0][0] == "shared"
-    assert rows[0][1]["vector_rank"] == 2
-    assert rows[0][1]["text_rank"] == 2
-    assert {job_id for job_id, _ in rows} == {"vector-only", "keyword-only", "shared"}
+NOW = datetime.now(UTC)
 
 
-def test_rrf_ties_have_stable_job_id_order():
-    assert [job_id for job_id, _ in rrf(["b"], ["a"])] == ["a", "b"]
+def micros(moment):
+    return int(moment.timestamp() * 1_000_000)
+
+
+def an_index(*jobs, described=None):
+    """The in-memory index over jobs given as dicts (offices: (lat, lon, region) tuples),
+    loaded through index.load from a stand-in database. `described` maps a text filter's
+    term to the jobs (positions) whose description the full-text index would match."""
+    rows, offices, observed = [], [], []
+    for job in jobs:
+        job_id = job.get("id", uuid4()).bytes
+        posted = job.get("posted")
+        rows.append(
+            (
+                job_id,
+                micros(job.get("seen", NOW)),
+                None if posted is None else micros(posted),
+                job.get("offer", "job"),
+                job.get("remote", "onsite"),
+                job.get("entry", False),
+                job.get("staffing", False),
+                "full_time" in job.get("hours", ()),
+                "part_time" in job.get("hours", ()),
+                job.get("salary"),
+                job.get("currency"),
+                job.get("period"),
+                job.get("countries", ["DE"]),
+                job.get("company", "beispiel gmbh").lower(),
+                job.get("place", "berlin").lower(),
+                job.get("title", "stelle").lower(),
+                "content",
+            )
+        )
+        offices += [(job_id, *office) for office in job.get("offices", ())]
+        observed += [(job_id, code, status) for code, status in job.get("attributes", ())]
+    numbers = [(row[0], number) for number, row in enumerate(rows)]
+    tables = {
+        index.JOBS: rows,
+        index.NUMBERS: numbers,
+        index.LOCATIONS: offices,
+        index.ATTRIBUTES: observed,
+    }
+
+    def execute(statement, parameters=None, execution_options=None):
+        result = MagicMock()
+        result.partitions.return_value = [tables[statement]] if tables.get(statement) else []
+        result.scalar.return_value = (
+            (described or {}).get((parameters or {}).get("term"), [])
+            if statement is search_module.DESCRIPTION or statement is search_module.ANYWHERE
+            else None
+        )
+        return result
+
+    db = MagicMock()
+    db.execute.side_effect = execute
+    db.scalars.return_value = []
+    return db, index.load(db)
+
+
+BW, BE = (48.78, 9.18, "Baden-Württemberg"), (52.52, 13.4, "Berlin")
+
+
+def passing(db, ix, **filters):
+    """Positions of the jobs that pass the filters."""
+    return np.flatnonzero(matching(db, ix, SearchFilters.model_validate(filters))).tolist()
+
+
+def test_fusion_rewards_agreement_and_retains_explanations(monkeypatch):
+    db, ix = an_index({}, {}, {})  # 0: vector only, 1: keyword only, 2: both
+    found = np.full(3, np.nan)
+    monkeypatch.setattr(search_module, "by_meaning", lambda *_: (np.array([0, 2]), found))
+    monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1, 2]))
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    ranking = search_module.rank(db, MagicMock(), SearchFilters(q="x"), ix=ix)
+    assert ranking.rows[0] == 2
+    assert ranking.explanation(2)["vector_rank"] == 2
+    assert ranking.explanation(2)["text_rank"] == 2
+    assert ranking.explanation(0)["text_rank"] is None
+    assert sorted(ranking.rows.tolist()) == [0, 1, 2]
+
+
+def test_fusion_ties_have_stable_job_id_order(monkeypatch):
+    first, second = sorted([uuid4(), uuid4()], key=str)
+    db, ix = an_index({"id": second}, {"id": first})
+    found = np.full(2, np.nan)
+    monkeypatch.setattr(search_module, "by_meaning", lambda *_: (np.array([0]), found))
+    monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1]))
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    ranking = search_module.rank(db, MagicMock(), SearchFilters(q="x"), ix=ix)
+    assert ranking.ids() == [first, second]
 
 
 def test_empty_html_selects_are_unset_not_validation_errors():
@@ -74,8 +156,27 @@ def test_low_similarity_is_raised_to_the_floor_not_rejected(sent, used):
     assert SearchFilters.model_validate({"min_similarity": sent}).min_similarity == used
 
 
-def test_filters_are_database_predicates_before_retrieval():
-    filters = SearchFilters(
+def test_every_job_filter_must_pass():
+    wanted = dict(
+        offer="ausbildung",
+        entry=True,
+        remote="hybrid",
+        hours=["part_time"],
+        posted=NOW - timedelta(days=2),
+    )
+    db, ix = an_index(
+        wanted,
+        {**wanted, "offer": "job"},
+        {**wanted, "entry": False},
+        {**wanted, "remote": "onsite"},
+        {**wanted, "hours": ["full_time"]},
+        {**wanted, "staffing": True},
+        {**wanted, "posted": NOW - timedelta(days=30)},
+        {**wanted, "posted": None},
+    )
+    found = passing(
+        db,
+        ix,
         offer_type="ausbildung",
         entry_level=True,
         remote="hybrid",
@@ -83,22 +184,15 @@ def test_filters_are_database_predicates_before_retrieval():
         exclude_staffing=True,
         posted_days=7,
     )
-    compiled = and_(*conditions(MagicMock(), filters)).compile(dialect=postgresql.dialect())
-    sql = str(compiled)
-    assert "jobs.closed_at IS NULL" in sql
-    assert "jobs.entry_level IS true" in sql
-    assert "jobs.employment_type &&" in sql
-    assert "jobs.is_staffing_agency IS NOT true" in sql
-    assert {"hybrid"} <= {value for value in compiled.params.values() if isinstance(value, str)}
-    assert ["part_time"] in compiled.params.values()
-    assert ["ausbildung"] in compiled.params.values()
+    assert found == [0]
+    assert passing(db, ix) == list(range(8))
 
 
 def test_unknown_or_ambiguous_location_never_silently_ignores_radius():
     db = MagicMock()
     db.scalars.return_value = []
     with pytest.raises(UnknownLocation):
-        conditions(db, SearchFilters(location="Unbekannt"))
+        search_areas(db, SearchFilters(location="Unbekannt"))
     places = [
         SimpleNamespace(
             region=region, country="DE", city=f"Neustadt {n}", postal_code=code, lat=n, lon=n
@@ -108,7 +202,7 @@ def test_unknown_or_ambiguous_location_never_silently_ignores_radius():
     # Two towns, one postcode each, no population data: a postcode is needed.
     db.scalars.side_effect = [places, []]
     with pytest.raises(UnknownLocation, match="70000 Neustadt 48"):
-        conditions(db, SearchFilters(location="Neustadt"))
+        search_areas(db, SearchFilters(location="Neustadt"))
 
 
 def test_visible_browser_coordinates_roundtrip_without_city_lookup():
@@ -122,9 +216,10 @@ def test_visible_browser_coordinates_roundtrip_without_city_lookup():
     )
     db.execute.assert_not_called()
     db.scalars.assert_not_called()
-    sql = str(and_(*conditions(db, filters)).compile(dialect=postgresql.dialect()))
-    assert "job_locations.lat BETWEEN" in sql
-    assert "asin" in sql
+    # The radius applies around the coordinates: a workplace 1 km away, one in Berlin.
+    db, ix = an_index({"offices": [(48.48, 8.94, None)]}, {"offices": [BE]}, {})
+    assert passing(db, ix, location="48.476123, 8.934567", countries=["ANY"]) == [0]
+    db.scalars.assert_not_called()
 
 
 def test_editing_browser_location_to_a_city_replaces_the_old_coordinates():
@@ -301,90 +396,65 @@ def test_search_areas_resolve_each_named_origin_once_and_preserve_coordinates(mo
 
 
 def test_unknown_excluded_origin_is_not_silently_ignored_even_for_remote_jobs():
-    db = MagicMock()
-    db.scalars.return_value = []
+    db, ix = an_index({"remote": "remote"})
     with pytest.raises(UnknownLocation, match="Unknown"):
-        conditions(db, SearchFilters(excluded_locations=["Unknown"], include_remote_anywhere=True))
+        passing(db, ix, excluded_locations=["Unknown"], include_remote_anywhere=True)
 
 
 def test_geography_uses_same_office_for_workplace_exclusion_and_strict_mode_is_separate():
-    options = dict(regions=["BW"], excluded_regions=["BE"], include_remote_anywhere=True)
-    sql = str(
-        select(Job.id)
-        .where(
-            *conditions(
-                MagicMock(), SearchFilters.model_validate({**options, "countries": ["ANY"]})
-            )
-        )
-        .compile(dialect=postgresql.dialect())
+    db, ix = an_index(
+        {"offices": [BW, BE]},  # 0: one office qualifies, another is excluded
+        {"offices": [BE]},
+        {"offices": [BW]},
+        {"remote": "remote"},  # 3: fully remote, no workplace
+        {"remote": "remote", "offices": [BE]},
     )
-    assert sql.count("EXISTS") == 1
-    assert "regexp_replace" in sql and "coalesce" in sql
-    assert " OR jobs.remote_type =" in sql
-    strict = str(
-        select(Job.id)
-        .where(
-            *conditions(
-                MagicMock(),
-                SearchFilters.model_validate(
-                    {**options, "exclude_location_mode": "job", "countries": ["ANY"]}
-                ),
-            )
-        )
-        .compile(dialect=postgresql.dialect())
+    options = dict(
+        regions=["BW"], excluded_regions=["BE"], include_remote_anywhere=True, countries=["ANY"]
     )
-    assert strict.count("EXISTS") == 2
-    assert "AND NOT (EXISTS" in strict
+    assert passing(db, ix, **options) == [0, 2, 3, 4]
+    # Strict mode rejects the whole job for any excluded workplace, remote or not.
+    assert passing(db, ix, **options, exclude_location_mode="job") == [2, 3]
 
 
 def test_no_geographic_filter_does_not_require_a_location_row():
-    sql = str(
-        select(Job.id)
-        .where(*conditions(MagicMock(), SearchFilters(countries=["ANY"])))
-        .compile(dialect=postgresql.dialect())
-    )
-    assert "job_locations" not in sql
+    db, ix = an_index({}, {"offices": [BW]})
+    assert passing(db, ix, countries=["ANY"]) == [0, 1]
+    # An exclusion alone keeps jobs without any workplace too.
+    assert passing(db, ix, excluded_regions=["BW"], countries=["ANY"]) == [0]
 
 
 def test_map_point_requirement_is_an_outer_and_that_remote_cannot_bypass():
-    filters = SearchFilters(
-        regions=["BW"], include_remote_anywhere=True, located_only=True, countries=["ANY"]
+    db, ix = an_index(
+        {"offices": [BW]},
+        {"remote": "remote"},
+        {"remote": "remote", "offices": [(None, None, "Berlin")]},  # a place without a point
+        {"remote": "remote", "offices": [BE]},
     )
-    expressions = conditions(MagicMock(), filters)
-    assert len(expressions) == 3  # Open job AND geographic union AND a known map point.
-    geography = str(expressions[1].compile(dialect=postgresql.dialect()))
-    point = str(expressions[2].compile(dialect=postgresql.dialect()))
-    assert "OR jobs.remote_type =" in geography
-    assert "job_locations.lat IS NOT NULL" in point
-    assert "job_locations.lon IS NOT NULL" in point
-    assert "remote_type" not in point
+    options = dict(regions=["BW"], include_remote_anywhere=True, countries=["ANY"])
+    assert passing(db, ix, **options) == [0, 1, 2, 3]
+    assert passing(db, ix, **options, located_only=True) == [0, 3]
 
 
 def test_remote_anywhere_without_a_positive_area_means_fully_remote_only():
-    expressions = conditions(
-        MagicMock(), SearchFilters(include_remote_anywhere=True, countries=["ANY"])
-    )
-    compiled = select(Job.id).where(*expressions).compile(dialect=postgresql.dialect())
-    assert "remote" in compiled.params.values()
-    assert "jobs.remote_type =" in str(compiled)
-    assert "job_locations" not in str(compiled)
+    db, ix = an_index({"offices": [BW]}, {"remote": "remote"}, {"remote": "hybrid"})
+    assert passing(db, ix, include_remote_anywhere=True, countries=["ANY"]) == [1]
 
 
-def test_literal_text_filters_escape_like_wildcards_and_use_only_requested_fields():
-    filters = SearchFilters(
-        required_text=["100%_ / Python"], excluded_text=["Reisen"], text_scope="description"
+def test_title_terms_are_literal_and_description_terms_come_from_the_full_text_index():
+    db, ix = an_index(
+        {"title": "100%_ / Python Entwicklung"},
+        {"title": "100 Prozent Python"},  # % and _ are no wildcards
+        {"title": "Steuerberater"},
+        {"title": "Reisen"},
+        described={"Reisen": [1], "100%_ / Python": [2]},
     )
-    compiled = (
-        select(Job.id)
-        .where(*conditions(MagicMock(), filters))
-        .compile(dialect=postgresql.dialect())
-    )
-    sql = str(compiled)
-    assert "lower(jobs.description_text) LIKE" in sql
-    assert "lower(jobs.title)" not in sql
-    assert "ESCAPE '/'" in sql
-    assert "100/%/_ // python" in compiled.params.values()
-    assert "reisen" in compiled.params.values()
+    assert passing(db, ix, required_text=["100%_ / Python"], text_scope="title") == [0]
+    assert passing(db, ix, required_text=["BERATER"], text_scope="title") == [2]  # inside a word
+    # Only the requested field: the title "Reisen" is no description match.
+    assert passing(db, ix, excluded_text=["Reisen"], text_scope="description") == [0, 2, 3]
+    assert passing(db, ix, required_text=["100%_ / Python"], text_scope="description") == [2]
+    assert passing(db, ix, required_text=["Reisen"]) == [1, 3]  # both: either field
 
 
 def test_plural_offer_and_hour_filters_trim_blanks_and_deduplicate_valid_choices():
@@ -414,7 +484,17 @@ def test_plural_offer_and_hour_filters_reject_invalid_or_oversized_choices(value
 
 
 def test_legacy_and_plural_choices_union_within_groups_but_keep_other_filters_and():
-    filters = SearchFilters(
+    db, ix = an_index(
+        {"offer": "ausbildung", "hours": ["part_time"], "title": "Python", "offices": [BW]},
+        {"offer": "praktikum", "hours": ["full_time"], "title": "Python", "remote": "remote"},
+        {"offer": "job", "hours": ["full_time"], "title": "Python", "offices": [BW]},
+        {"offer": "praktikum", "hours": [], "title": "Python", "offices": [BW]},
+        {"offer": "praktikum", "hours": ["full_time"], "title": "Java", "offices": [BW]},
+        {"offer": "praktikum", "hours": ["full_time"], "title": "Python", "offices": [BE]},
+    )
+    found = passing(
+        db,
+        ix,
         offer_type="ausbildung",
         offer_types=["praktikum"],
         employment_type="full_time",
@@ -422,54 +502,104 @@ def test_legacy_and_plural_choices_union_within_groups_but_keep_other_filters_an
         regions=["BW"],
         include_remote_anywhere=True,
         required_text=["Python"],
+        text_scope="title",
         countries=["ANY"],
     )
-    predicates = conditions(MagicMock(), filters)
-    compiled = select(Job.id).where(*predicates).compile(dialect=postgresql.dialect())
-    assert ["ausbildung", "praktikum"] in compiled.params.values()
-    assert ["full_time", "part_time"] in compiled.params.values()
-    assert "jobs.offer_type IN" in str(compiled)
-    assert "jobs.employment_type &&" in str(compiled)
-    assert "jobs.employment_type @>" not in str(compiled)
-    assert len(predicates) == 5  # Open AND offer OR-group AND hours OR-group AND text AND geo.
+    assert found == [0, 1]  # offer OR-group AND hours OR-group AND text AND geography
 
 
 def test_company_filters_trim_dedupe_and_match_exact_names_case_insensitively():
     filters = SearchFilters(companies=[" Celonis ", "", "Celonis"], excluded_companies=["Randstad"])
     assert filters.companies == ["Celonis"]
-    sql = " ".join(
-        str(item.compile(compile_kwargs={"literal_binds": True}))
-        for item in conditions(MagicMock(), filters)
-    )
-    assert "lower(jobs.company_name) IN ('celonis')" in sql
-    assert "(lower(jobs.company_name) NOT IN ('randstad'))" in sql
+    db, ix = an_index({"company": "CELONIS"}, {"company": "Celonis SE"}, {"company": "Randstad"})
+    assert passing(db, ix, companies=["celonis"]) == [0]
+    assert passing(db, ix, excluded_companies=["RANDSTAD", "Unbekannt"]) == [0, 1]
     with pytest.raises(ValueError):
         SearchFilters(companies=[f"c{i}" for i in range(21)])
 
 
 def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction():
-    compiled = (
-        select(Job.id)
-        .where(*conditions(MagicMock(), SearchFilters()))
-        .compile(dialect=postgresql.dialect())
+    db, ix = an_index(
+        {"countries": ["DE"]},
+        {"countries": ["US", "CH"]},
+        {"countries": ["EU"]},  # "Remote - Europe"
+        {"countries": []},  # no workplace at all
+        {"countries": ["US"]},
+        {"countries": [""]},  # only an unknown country
     )
-    assert "jobs.countries &&" in str(compiled)
-    assert "cardinality(jobs.countries) =" in str(compiled)
-    assert ["DE", "AT", "CH", "EU"] in compiled.params.values()
+    assert passing(db, ix) == [0, 1, 2, 3]
+    assert passing(db, ix, countries=["US"]) == [1, 3, 4]  # not European: no EU
+    assert passing(db, ix, countries=["ANY"]) == list(range(6))
     assert SearchFilters(countries=["nl", "NL", "de"]).countries == ["NL", "DE"]
     assert SearchFilters(countries=["any", "DE"]).countries == ["ANY"]
     with pytest.raises(ValueError):
         SearchFilters(countries=["Germany"])
 
 
-def test_keyword_only_search_runs_without_an_encoder_or_vector_query():
-    db = MagicMock()
-    job_id = uuid4()
-    db.scalars.side_effect = [[job_id], []]  # full-text ids, then the page's job rows
-    found = search_module.search(db, None, SearchFilters(q="Pflege"))
-    # No vector query; the only db.execute left is the publisher lookup for the cap.
-    assert all("job_embeddings" not in str(c.args[0]) for c in db.execute.call_args_list)
-    assert found["ids"] == [job_id]
+CODE = next(iter(TAXONOMY))
+
+
+def test_attribute_filters_need_the_status_and_no_contradiction():
+    db, ix = an_index(
+        {"attributes": [(CODE, "present")]},
+        {"attributes": [(CODE, "present"), (CODE, "conflicting")]},
+        {"attributes": [(CODE, "absent")]},
+        {},
+    )
+    assert passing(db, ix, attributes=[CODE]) == [0]
+    assert passing(db, ix, attributes_absent=[CODE]) == [2]
+
+
+def test_sort_orders_put_missing_values_last_and_break_ties_by_id(monkeypatch):
+    ids = sorted([uuid4() for _ in range(5)], key=str)
+    db, ix = an_index(
+        {"id": ids[3], "title": "b", "salary": 10.0, "currency": "EUR", "seen": NOW},
+        {"id": ids[1], "title": "a", "salary": None, "seen": NOW - timedelta(days=1)},
+        {"id": ids[0], "title": "", "salary": 30.0, "currency": "EUR", "seen": NOW},
+        {"id": ids[2], "title": "b", "salary": 20.0, "currency": "CHF", "remote": "hybrid"},
+        {"id": ids[4], "title": "c", "salary": 20.0, "currency": "EUR", "remote": "remote"},
+    )
+    # The database collates text keys; here: plain order.
+    monkeypatch.setattr(
+        index, "collated", lambda db, values: {v: float(i) for i, v in enumerate(sorted(values))}
+    )
+    order = lambda sort: ix.order(db, sort).tolist()  # noqa: E731
+    assert order("title_asc") == [1, 3, 0, 4, 2]  # equal titles by id; the empty one last
+    assert order("title_desc") == [4, 3, 0, 1, 2]
+    assert order("salary_desc") == [3, 2, 4, 0, 1]  # by currency, then amount; none last
+    assert order("salary_asc") == [3, 0, 4, 2, 1]
+    assert order("remote_asc")[:2] == [3, 4]  # hybrid, remote, then on site
+    assert order("last_seen")[-1] == 1
+
+
+def test_meaning_shortlist_holds_the_truly_nearest_jobs():
+    rng = np.random.default_rng(0)
+    count, config = 3 * index.SHORTLIST, search_module.settings()
+    db, ix = an_index(*[{}] * count)
+    drift = rng.normal(size=config.embedding_dimensions)  # what all job vectors share
+    vectors = rng.normal(size=(count, config.embedding_dimensions)) + 3 * drift
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    ix.mean = vectors.mean(axis=0).astype(np.float32)
+    ix.bits, ix.has_vector = index.pack(vectors - ix.mean), np.ones(count, bool)
+    ix.has_vector[7] = False
+    query = vectors[7] + 0.3 * rng.normal(size=config.embedding_dimensions)
+    nearest = np.argsort(-(vectors @ query))
+    nearest = nearest[nearest != 7][:20]
+    shortlist = ix.nearest(query.tolist(), np.arange(count))
+    assert len(shortlist) == index.SHORTLIST and 7 not in shortlist  # no vector, never listed
+    assert set(nearest.tolist()) <= set(shortlist.tolist())
+    # A filter that leaves few jobs: all of them are compared exactly.
+    assert ix.nearest(query.tolist(), np.arange(50)).tolist() == [*range(7), *range(8, 50)]
+
+
+def test_keyword_only_search_runs_without_an_encoder_or_vector_query(monkeypatch):
+    db, ix = an_index({}, {})
+    monkeypatch.setattr(search_module, "by_meaning", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1]))
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    ranking = search_module.rank(db, None, SearchFilters(q="Pflege"), ix=ix)
+    assert ranking.rows.tolist() == [1]
+    assert ranking.explanation(1)["text_rank"] == 1
 
 
 def test_publisher_cap_spreads_the_top_and_keeps_every_job():
@@ -512,34 +642,28 @@ def test_saved_search_query_becomes_filters_with_the_bars_extra_words():
 
 
 def test_combined_searches_are_or_merged_and_name_their_sources(monkeypatch):
-    from jobsearch.search import search_many
+    from jobsearch.search import Ranking, rank_many
 
-    lists = {"A": [(1, {}), (2, {})], "B": [(3, {}), (2, {})]}
-    monkeypatch.setattr(search_module, "rank", lambda db, enc, f: lists[f.q])
-    monkeypatch.setattr(search_module, "page_of", lambda db, ranked, page: ranked)
+    db, ix = an_index({}, {}, {})
+    lists = {"A": [0, 1], "B": [2, 1]}
+    monkeypatch.setattr(index, "current", lambda db: ix)
+    monkeypatch.setattr(search_module, "rank", lambda db, enc, f, ix: Ranking(ix, lists[f.q]))
     monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
-    ranked = search_many(None, None, [SearchFilters(q="A"), SearchFilters(q="B")], 1, "relevance")
-    order = [job_id for job_id, _ in ranked]
-    assert order[0] == 2  # found by both searches
-    assert sorted(order) == [1, 2, 3]  # OR: everything either search found, once
-    sources = {job_id: row["sources"] for job_id, row in ranked}
-    assert sources == {1: [0], 2: [0, 1], 3: [1]}
+    merged = rank_many(db, None, [SearchFilters(q="A"), SearchFilters(q="B")], "relevance")
+    order = merged.rows.tolist()
+    assert order[0] == 1  # found by both searches
+    assert sorted(order) == [0, 1, 2]  # OR: everything either search found, once
+    assert {row: merged.explanation(row)["sources"] for row in order} == {0: [0], 1: [0, 1], 2: [1]}
 
 
-def test_only_unnarrowed_semantic_searches_take_the_capped_index_path():
-    from jobsearch.search import narrowed
+def test_a_kind_of_offer_a_search_rules_out_does_not_attract_matches():
+    from jobsearch.search import wanted
 
-    assert not narrowed(SearchFilters(q="Pflege"))
-    for filters in [
-        SearchFilters(location="Stuttgart"),
-        SearchFilters(latitude=48.7, longitude=9.2),
-        SearchFilters(regions=["DE-BW"]),
-        SearchFilters(companies=["Bosch"]),
-    ]:
-        assert narrowed(filters)  # few jobs left: exact comparison, nothing capped away
-    # A 500 km radius or many states leave most jobs: the capped index path, not a full scan.
-    assert not narrowed(SearchFilters(location="Stuttgart", radius_km=500))
-    assert not narrowed(
-        SearchFilters(location="Stuttgart", locations=["Berlin"], location_radii=[300])
-    )
-    assert not narrowed(SearchFilters(regions=["DE-BW", "DE-BY", "DE-HE", "DE-NW"]))
+    assert wanted("Computer reparieren ohne Studium") == "Computer reparieren"
+    assert wanted("IT-Support, kein Informatikstudium") == "IT-Support,"
+    assert wanted("Handwerk keine Praktika, kein Praktikum") == "Handwerk"
+    assert wanted("Lagerhelfer OHNE Ausbildung Hamburg") == "Lagerhelfer Hamburg"
+    # What postings say themselves stays, and so does a search with nothing else in it.
+    assert wanted("Ohne Erfahrung in der Produktion") == "Ohne Erfahrung in der Produktion"
+    assert wanted("ohne Studium") == "ohne Studium"
+    assert wanted("Studium ohne NC") == "Studium ohne NC"

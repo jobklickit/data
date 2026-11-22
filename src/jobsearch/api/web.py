@@ -105,10 +105,13 @@ class SearchView(BaseModel):
     has_more: bool
     candidate_count: int
     result_count: int
-    map_points: list[MapPoint]
     map_areas: list[MapArea]
     map_origin: MapOrigin | None
     error: str | None
+
+
+class MapView(BaseModel):
+    points: list[MapPoint]
 
 
 class JobDetailView(BaseModel):

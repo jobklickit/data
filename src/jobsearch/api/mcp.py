@@ -124,7 +124,8 @@ def build_mcp(
 
         Pass an object under 'filters'; {} browses current jobs. Combine regions
         ['DE-BW'] with include_remote_anywhere=true for BW OR fully remote jobs.
-        Required/excluded text rules are literal, case-insensitive substrings.
+        Required/excluded text rules ignore case: literal substrings in titles, whole
+        words in their stemmed form in descriptions.
         Result ranks are retrieval ranks, not probabilities. Pages hold 100 jobs;
         candidate_count is the total number of matching jobs.
         """

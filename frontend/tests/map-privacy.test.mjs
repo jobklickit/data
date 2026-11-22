@@ -52,7 +52,7 @@ test("map import and initial render load neither local Leaflet assets nor extern
       JSON.stringify(moduleURL("export default function InfoTip() {}")),
     );
   const component = await import(moduleURL(compiled));
-  const html = render(component.default, { props: { points: [], areas: [] } }).body;
+  const html = render(component.default, { props: { query: "", areas: [] } }).body;
   assert.match(html, /Karte öffnen/);
   assert.match(html, /OpenStreetMap/);
   assert.ok(!html.includes("tile.openstreetmap.org"));
