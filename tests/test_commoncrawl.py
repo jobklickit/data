@@ -67,6 +67,8 @@ def test_crawl_imports_each_discovery_file_once(tmp_path, monkeypatch):
 
     (tmp_path / "commoncrawl").mkdir()
     (tmp_path / "commoncrawl/CC-MAIN-2026-43.cdx").write_text("")
+    (tmp_path / "join").mkdir()
+    (tmp_path / "join/2026-11-20.cdx").write_text("")
     (tmp_path / "wdc/2024-12").mkdir(parents=True)
     (tmp_path / "wdc/2024-12/part_0.gz").write_bytes(b"")
     (tmp_path / "wdc/empty").mkdir()
@@ -75,7 +77,7 @@ def test_crawl_imports_each_discovery_file_once(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "retype", dict)
     cli.discover_pending(tmp_path)
     cli.discover_pending(tmp_path)
-    assert calls == ["commoncrawl:CC-MAIN-2026-43", "wdc:2024-12"]
+    assert calls == ["commoncrawl:CC-MAIN-2026-43", "join:2026-11-20", "wdc:2024-12"]
 
 
 def test_boards_without_possibly_european_jobs_are_rechecked_weekly_only():

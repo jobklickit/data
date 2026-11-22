@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl prepare model-server query-model enrich stats key evaluate \
+	crawl discover-join prepare model-server query-model enrich stats key evaluate \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | model-server | query-model | prepare | enrich | stats | key | evaluate"
+	@echo "Pipeline: crawl | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -37,6 +37,19 @@ frontend-build:
 	cd frontend && bun run build
 
 # --- pipeline
+# JOIN's own sitemap of company pages (its robots.txt names it): today's list, where a
+# Common Crawl release is weeks old. Runs before every crawl, which registers the new
+# companies from data/join/*.cdx; a failed download only skips the refresh.
+crawl: discover-join
+discover-join:
+	@mkdir -p data/join; \
+	curl -sSf --compressed --max-time 60 https://join.com/companies/sitemap.xml \
+		| grep -o '<loc>https://join\.com/companies/[a-z0-9-]*' \
+		| sed 's|.*/companies/|com,join)/companies/|' > data/join/.download; \
+	if test -s data/join/.download; then \
+		cp data/join/.download data/join/$$(date +%F).cdx; \
+		echo "JOIN sitemap: $$(wc -l < data/join/.download) companies"; \
+	else echo "JOIN sitemap not refreshed"; fi
 crawl:
 	docker compose run --build --rm --no-deps -v ./data:/app/data app jobdata crawl
 # Re-derive stored jobs (geocoding) without crawling, e.g. after a geocoder change.

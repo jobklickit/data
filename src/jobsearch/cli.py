@@ -242,10 +242,11 @@ def retype() -> dict:
 def discover_pending(root: Path = Path("data")) -> None:
     """Register boards from discovery files not imported yet (see docs/sources.md).
 
-    Each Common Crawl CDX file and WDC release is read once; a `.imported` marker next
-    to it records that, since a WDC release takes minutes to parse.
+    Each CDX file (`data/commoncrawl/`, `data/join/` from `make discover-join`) and WDC
+    release is read once; a `.imported` marker next to it records that, since a WDC
+    release takes minutes to parse. The folder names the source: `join:2026-11-20`.
     """
-    inputs = [(cdx, [cdx], "commoncrawl:" + cdx.stem) for cdx in root.glob("commoncrawl/*.cdx")]
+    inputs = [(cdx, [cdx], f"{cdx.parent.name}:{cdx.stem}") for cdx in root.glob("*/*.cdx")]
     inputs += [
         (release, sorted(release.glob("part_*.gz")), "wdc:" + release.name)
         for release in root.glob("wdc/*")

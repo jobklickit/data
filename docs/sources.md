@@ -33,6 +33,7 @@ current robots policy again; a historical successful probe does not authorize ac
 | Workable | `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Public widget JSON of published jobs with descriptions and country codes; `apply.workable.com` robots allowed all paths in the 28 October 2026 probe. Hidden locations are skipped. |
 | Lever | `https://api.lever.co/v0/postings/{slug}?mode=json`; EU tenants `api.eu.lever.co` | Public JSON of every published posting with description sections, locations and country; `api.lever.co` robots allowed all paths with a one-second crawl delay in the 31 October 2026 probe. The feed carries no employer name, so the board keeps its slug. Live check: 120 postings for `sonarsource`, equal to the feed. |
 | Ashby | Board page `https://jobs.ashbyhq.com/{slug}` (`window.__appData`), then `/{slug}/{id}` | The board page embeds the job list (title, location names, workplace type); each job page carries JSON-LD JobPosting. `jobs.ashbyhq.com` robots disallows `/api/`, `/b/` and `/meeting/`; the API host answered 401, so it is not used. All tenants share one host. Postings whose listed places all name a non-DACH country are not fetched, and at most 200 job pages are read per board. Live check (31 October 2026): 38 of 41 voize postings, the other three listed abroad. |
+| JOIN | Company page `https://join.com/companies/{slug}` (`__NEXT_DATA__`), then its job pages; companies from `https://join.com/companies/sitemap.xml` | The company page embeds the job list; each job page carries JSON-LD JobPosting. robots.txt names the company sitemap and disallowed only `/*/lp/` in the 20 November 2026 probe; the job sitemaps answer with a Cloudflare challenge and are not used. All companies share one host. Live check (20 November 2026): 11 postings for `hurra`, equal to its list pages. |
 | BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
 | rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
 
@@ -190,9 +191,21 @@ URL keys, so the first feed crawl closes the board's earlier jobs and stores eac
 a new job once. DNS lookups are not HTTP requests; the feed
 request itself goes through the usual robots and rate rules.
 
-JOIN company pages (`join.com/companies/{slug}`) are discovered from the same index:
-their embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON-LD.
-All JOIN companies share one host and its two-second interval.
+JOIN company pages (`join.com/companies/{slug}`) come from JOIN's own company sitemap
+(`https://join.com/companies/sitemap.xml`, named in its robots.txt, which only disallows
+`/*/lp/`). The Common Crawl index files downloaded for CC-MAIN-2026-43 held no JOIN
+company URL, and the development database had no JOIN board on 20 November 2026.
+`make discover-join` writes the day's list to the
+gitignored `data/join/<date>.cdx`; it runs before `make crawl`, which
+registers companies not known yet, so the list is as old as the last crawl rather than the
+last Common Crawl release. A failed download only skips the refresh. Checked on
+20 November 2026: 17 of 18 sampled companies listed open jobs, all but two in Germany or
+Switzerland, and the adapter read 11 postings for `hurra`, equal to its three list pages.
+The sitemap's `lastmod` says nothing about open jobs. The job sitemaps
+(`sitemap-jobs-index.xml`) still answer with a Cloudflare challenge and are not used.
+The embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON-LD.
+All JOIN companies share one host and its two-second interval, and every job page is
+read again on each crawl, so the JOIN lane takes most of a day.
 
 A discovered generic board whose crawl names more than five employers is a job board,
 not an employer site. It is disabled with status `aggregator` before anything is
