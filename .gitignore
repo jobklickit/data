@@ -13,9 +13,9 @@ evaluation/report.json
 *.dump
 *.backup
 data/geonames/
-data/commoncrawl/
-data/join/
-data/wdc/
+# Raw inputs of the registry; only the links kept by hand are versioned.
+sources/*
+!sources/links.txt
 .env.*
 !.env.example
 query-model/

@@ -19,7 +19,7 @@ DACH_TLD = (".de", ".at", ".ch")
 LITERAL = re.compile(r'^"(.*)"(?:@[a-zA-Z-]+)?$')
 JOB_TYPE = re.compile(r"<https?://schema\.org/JobPosting>")
 # Hosts our dedicated adapters already read through the vendor feed.
-ATS_HOSTS = re.compile(r"\.(?:jobs\.personio\.de|career\.softgarden\.de|concludis\.de)$")
+ATS_HOSTS = re.compile(r"\.(?:jobs\.personio\.(?:de|com)|career\.softgarden\.de|concludis\.de)$")
 
 
 @dataclass(frozen=True)

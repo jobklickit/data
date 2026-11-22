@@ -8,13 +8,33 @@ does not establish unrestricted rights to republish its descriptions.
 
 ## Implemented job sources
 
-The versioned [`data/companies.yaml`](../data/companies.yaml) contains **25 registered
-boards, 24 enabled in the seed**: the original 20 Personio/Greenhouse boards, generic
-Christophsbad, Breuninger and BITE boards, a one-posting SAP SuccessFactors pilot, and a
-disabled Vector entry. Every crawl refreshes registry names/type/discovery metadata and adds new seed
-rows, preserving existing enabled states and crawl history. This is a starting sample,
-not complete coverage of German employers or entry-level sectors. A board may close, move, or return
-no suitable German positions after verification.
+The registry is one generated, versioned file, [`data/sources.yaml`](../data/sources.yaml).
+`make sources` (`jobdata extract`) writes it from the raw inputs in `sources/`, and
+`jobdata seed` loads it into the database:
+
+| Input in `sources/` | Boards it adds | `discovery_source` |
+| --- | --- | --- |
+| [`links.txt`](../sources/links.txt) and other `*.txt`: career pages kept by hand (versioned) | the board behind each link | `txt:<file>` |
+| `commoncrawl/*.cdx`, `join/*.cdx` (also `.cdx.gz`, `.cdx.zip`) | ATS boards and career hosts | `commoncrawl:<file>`, `join:<date>` |
+| `wdc/<release>/part_*.gz` | career hosts with JobPosting data | `wdc:<release>` |
+| `*.pdf`: directories of companies | the career hosts beside each website | `pdf:<file>` |
+| `*.csv`: a database export | boards the database knows and no file gives | as exported |
+
+Everything in `sources/` except `links.txt` is gitignored and is not copied into the image
+or to the server. The list only grows: an input is read once (its `discovery_source` then
+has rows; text and CSV files every time) and adds the boards not listed yet, so the rows
+outlive their raw files. Text files are read first, so a link kept by hand wins over what
+discovery makes of the same host. Seeding only adds boards: one a crawl disabled stays
+disabled, and its name and type stay what the crawl made of them. Boards and sites to keep
+out are listed in [`data/exclusions.txt`](../data/exclusions.txt), see
+[below](#aggregators-and-exclusions). The boards first in the list, whose
+`discovery_source` is a web address, were checked by hand in October 2026; they are a
+starting sample, not complete coverage of German employers or entry-level sectors. A board
+may close, move, or return no suitable German positions after verification.
+
+To include existing boards, save a CSV with the columns `name`, `ats_type`,
+`board_url` and `discovery_source` as `sources/database.csv`. Run `make sources`
+to add missing boards to the registry.
 
 Small endpoint probes were performed on 23–24 October 2026. Every real crawl checks the
 current robots policy again; a historical successful probe does not authorize access.
@@ -35,6 +55,7 @@ current robots policy again; a historical successful probe does not authorize ac
 | Ashby | Board page `https://jobs.ashbyhq.com/{slug}` (`window.__appData`), then `/{slug}/{id}` | The board page embeds the job list (title, location names, workplace type); each job page carries JSON-LD JobPosting. `jobs.ashbyhq.com` robots disallows `/api/`, `/b/` and `/meeting/`; the API host answered 401, so it is not used. All tenants share one host. Postings whose listed places all name a non-DACH country are not fetched, and at most 200 job pages are read per board. Live check (31 October 2026): 38 of 41 voize postings, the other three listed abroad. |
 | JOIN | Company page `https://join.com/companies/{slug}` (`__NEXT_DATA__`), then its job pages; companies from `https://join.com/companies/sitemap.xml` | The company page embeds the job list; each job page carries JSON-LD JobPosting. robots.txt names the company sitemap and disallowed only `/*/lp/` in the 20 November 2026 probe; the job sitemaps answer with a Cloudflare challenge and are not used. All companies share one host. Live check (20 November 2026): 11 postings for `hurra`, equal to its list pages. |
 | BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
+| Workday | Tenant host `https://{tenant}.wd{n}.myworkdayjobs.com/`; its robots.txt names `/{site}/siteMap.xml` for each career site | Robots allows the career sites and names their sitemaps (probed 22 November 2026 on Agilent and Roche; the 401 of 28 October no longer applies). A sitemap lists every open posting (Roche: 1,197 URLs, equal to the board's own total) and each job page carries JSON-LD JobPosting, so the generic adapter reads the tenant from its bare host (partial): 84 of Agilent's 100 postings in one run. Workday answers 429 after about a hundred requests and then for more than ten minutes, robots.txt included, so a large board fills over several crawls, at most `GENERIC_MAX_JOB_PAGES` pages each. WDC 2024-12 lists about 95 tenants; others are added by link (`make add`). There is no Workday adapter and no Common Crawl pattern. |
 | rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
 
 Primary interface references: [Personio XML feeds](https://developer.personio.de/docs/retrieving-open-job-positions),
@@ -92,17 +113,17 @@ per Common Crawl release (about 15 MB), as with GeoNames:
 
 ```sh
 curl -sSfO https://data.commoncrawl.org/cc-index/collections/CC-MAIN-2026-43/indexes/cluster.idx
-uv run jobdata cc-ranges cluster.idx --crawl CC-MAIN-2026-43 | sh > cdx.txt
-uv run jobdata discover cdx.txt --source commoncrawl:CC-MAIN-2026-43
+uv run jobdata cc-ranges cluster.idx --crawl CC-MAIN-2026-43 | sh > sources/commoncrawl/CC-MAIN-2026-43.cdx
+make sources
 ```
 
 `cc-ranges` prints `curl` commands for only the index blocks covering
-`*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor, Workable, Lever and Ashby. `discover` registers each
+`*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor, Workable, Lever and Ashby. `extract` lists each
 distinct board (Personio prefers the `.de` host) with that `discovery_source`; existing
 registry rows, including disabled ones, are never changed. CC-MAIN-2026-43 yielded 2,272
 Personio, 3,839 Greenhouse, 71 softgarden-feed and 274 softgarden.io boards. Teamtailor and
 Workable were added later (CC-MAIN-2026-43: 675 and 3,819 tenants). Workday
-(robots 401) and `*.successfactors.eu` (robots `Disallow: /`) tenants are not usable;
+(robots 401 then; readable since, see the table above) and `*.successfactors.eu` (robots `Disallow: /`) tenants are not usable;
 neither are SmartRecruiters (`api.smartrecruiters.com` disallows all but LinkedInBot),
 the Ashby API (robots 401; its public board pages are read instead) or JOIN (job sitemap
 behind a Cloudflare challenge), as probed on 28 October 2026. CC-MAIN-2026-43 lists 267
@@ -136,20 +157,20 @@ all robots in the 28 October 2026 probe; the operator still downloads the files 
 per release (2024-12: 14 files, 4.9 GB) and the application only reads them:
 
 ```sh
-curl -sSf --create-dirs -o 'data/wdc/2024-12/part_#1.gz' 'https://data.dws.informatik.uni-mannheim.de/structureddata/2024-12/quads/classspecific/JobPosting/part_[0-13].gz'
-uv run jobdata discover data/wdc/2024-12/part_*.gz --source wdc:2024-12
+curl -sSf --create-dirs -o 'sources/wdc/2024-12/part_#1.gz' 'https://data.dws.informatik.uni-mannheim.de/structureddata/2024-12/quads/classspecific/JobPosting/part_[0-13].gz'
+make sources
 ```
 
 Every `.de`/`.at`/`.ch` host, and every other host for its pages whose own `addressCountry`
 names Germany, Austria or Switzerland (`jobs.ikea.com`, `karriere.marbach.com`; one of the 14
 2024-12 files alone added 387 such hosts to 596 DACH-domain ones), with at least
 `--min-postings` (default 1) JobPosting pages
-and at most `--max-employers` (5) distinct `hiringOrganization` names becomes a generic
+and at most `--max-employers` (5; both are options of `jobdata extract`) distinct `hiringOrganization` names becomes a generic
 board at its bare origin (2024-12: 9,725 hosts). The employer limit keeps job boards,
 newspapers and staffing portals out: they name many employers and are not original
 postings. Hosts already registered
 and hosts of supported ATS vendors are skipped. Releases imported before 31 October 2026
-only covered DACH domains; rerun `discover` on them to add the others.
+only covered DACH domains; `data/sources.yaml` was built with the others included.
 
 A generic board registered at a bare origin starts from the `Sitemap:` records in
 the site's robots.txt, else `/sitemap.xml`, then its home page, so a JavaScript job
@@ -157,20 +178,49 @@ list with a sitemap of JSON-LD pages (e.g. Universitätsklinikum Tübingen) is s
 read. The release is about two years old: moved or closed sites fail or are disabled
 as `gone` like any other board.
 
-`make crawl` registers boards from every discovery file not imported yet before it
-crawls, so the manual `discover` calls above are optional. Downloaded discovery inputs
-live in the gitignored `data/commoncrawl/` (cluster index and `*.cdx` lines, reduced to
-one line per host and first path segment) and `data/wdc/<release>/`; a `.imported`
-marker records each one. Neither folder is copied into the image.
+`make crawl` runs `make sources` first, so a new file in `sources/`
+is in the registry of the next crawl. The Common Crawl folder holds the cluster index and
+the `*.cdx` lines, reduced to one line per host and first path segment.
+
+### Documents (PDF, text)
+
+Two kinds of documents go into `sources/` as they are.
+
+**A list of links kept by hand** (`*.txt`, read on every run; text after a `#` is a comment).
+`make add` appends a link to `sources/links.txt` (run it, paste the link, Enter), lists its
+board in the registry and says what became of it: added and read as which ATS or as a
+website, already listed and from which source, excluded, or a job portal. A board added
+this way is never judged as a job portal, whatever it names (the BITE sitemap). The
+adapter comes from the link: one to a supported ATS (`sipgate.jobs.personio.de`,
+`boards.greenhouse.io/acme`, Lever, Ashby, Workable, JOIN, Recruitee, …) becomes that vendor's
+feed, as in Common Crawl discovery. A Workday link becomes the tenant's host. Any other link becomes a generic board that starts at the
+page named, without its query string; a bare host starts from its sitemap. The crawl then
+switches a career host that points at a supported ATS to the vendor feed (`jobs.bbraun.com`
+is SuccessFactors). A second link on a host already listed is skipped, and so is a job
+portal (`BLOCKED_DOMAINS`).
+
+**A directory of companies** (`*.pdf`, read once with poppler's `pdftotext`, on the machine
+that runs the extraction, not in the image). A directory names company homepages, and those
+carry no postings. So each website is replaced by the career hosts that exist beside it
+(`www.agilent.com`: `careers.agilent.com`; `karriere.`, `careers.`, `career.`, `jobs.`,
+`job.`, `stellen.`, `bewerbung.`), asked from DNS alone, which is not an HTTP request. Hosts
+with the same answer are one site and listed once; a zone that answers for every name is
+skipped. A website without such a host is dropped; links to a job host, a career page or an ATS stay.
+An address broken across two lines and e-mail domains are not read. Each host found is only
+a candidate, like every discovered board.
+
+| Document | Probe | Result |
+| --- | --- | --- |
+| BIOPRO Baden-Württemberg, Branchenübersicht (PDF, 1,046 pages) | 22 November 2026, 968 websites. Homepages: 20 sampled with the generic adapter. Career hosts: 25 sampled the same way | No posting from any of the 20 homepages (12 read without structured job data, 4 redirect from `www.` to the bare domain, 3 failed TLS, 1 redirects its robots.txt); the same run read 55 postings from 4 of 10 career hosts from Common Crawl. By DNS 76 companies have a career host; of 25 hosts sampled, 3 gave 30 postings as generic sites, 5 point at a supported ATS (SuccessFactors, d.vinci, Recruitee) and are read through its feed, 12 failed (redirect to the main site, TLS, robots). `careers.agilent.com` has no structured job data. **67 career hosts are registered** (aliases of one site once, hosts already in the registry and catch-all zones left out), the homepages are not. |
 
 WDC releases are yearly. Career sites newer than the release come from the current
 Common Crawl URL index: `cc-ranges --career-sites` prints the commands for its whole
-DACH part (CC-MAIN-2026-43: 13.6 GB) and `discover` registers every career subdomain
+DACH part (CC-MAIN-2026-43: 13.6 GB) and `extract` lists every career subdomain
 (`karriere.`, `jobs.`, `stellen.`, `bewerbung.` and similar) as a generic board, plus
 career paths on main sites (`pulvermueller.de/karriere/stellenangebote`) when a host has
 at least two indexed URLs under `/karriere`, `/jobs`, `/stellenangebote`, `/stellen` or
 `/career(s)`; the board starts at the deepest list path seen. Stream it instead of
-storing it: `cc-ranges … --career-sites | sh | jobdata discover - --source …`. The
+storing it: `cc-ranges … --career-sites | sh | jobdata extract - --source commoncrawl:…`. The
 URL index has no page content, so such a host is only a candidate; a site without
 structured job data yields nothing.
 
@@ -196,8 +246,8 @@ JOIN company pages (`join.com/companies/{slug}`) come from JOIN's own company si
 `/*/lp/`). The Common Crawl index files downloaded for CC-MAIN-2026-43 held no JOIN
 company URL, and the development database had no JOIN board on 20 November 2026.
 `make discover-join` writes the day's list to the
-gitignored `data/join/<date>.cdx`; it runs before `make crawl`, which
-registers companies not known yet, so the list is as old as the last crawl rather than the
+gitignored `sources/join/<date>.cdx`; it runs before `make sources` and so before
+`make crawl`, which register companies not known yet, so the list is as old as the last crawl rather than the
 last Common Crawl release. A failed download only skips the refresh. Checked on
 20 November 2026: 17 of 18 sampled companies listed open jobs, all but two in Germany or
 Switzerland, and the adapter read 11 postings for `hurra`, equal to its three list pages.
@@ -207,12 +257,15 @@ The embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON
 All JOIN companies share one host and its two-second interval, and every job page is
 read again on each crawl, so the JOIN lane takes most of a day.
 
+### Aggregators and exclusions
+
 A discovered generic board whose crawl names more than five employers is a job board,
 not an employer site. It is disabled with status `aggregator` before anything is
 stored, whichever discovery found it. A hosted ATS tenant (Lever, Greenhouse, …) reports
 one name for all its postings, so this check can't see an aggregator there; such boards
-are listed with `enabled: false` in `data/companies.yaml`, which also keeps discovery from
-re-adding them. Jobgether (Lever, found in CC-MAIN-2026-43, excluded November 2026) reposts
+are listed in `data/exclusions.txt`, one link per line: seeding disables them and extraction
+leaves them out of `data/sources.yaml`, so discovery cannot re-add them. A link to a supported
+ATS keeps that one board out; any other link keeps its whole host out, with the hosts below it. Jobgether (Lever, found in CC-MAIN-2026-43, excluded November 2026) reposts
 other companies' jobs "on behalf of a partner company". Svetness Personal Training
 (Greenhouse, CC-MAIN-2026-39, excluded November 2026) is no aggregator but published about
 5,000 near-identical "Personal Trainer" postings, none in Germany, Austria or Switzerland.
@@ -246,8 +299,8 @@ URL is the sitemap. Caritasverband Hamm (checked 2026-11-05) is registered that 
 Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
 `/entfernen`. Both pages open a prefilled email to the contact address; nothing is
 stored. Vet suggestions against these rules. Act on a removal only when the sender's
-address is on the employer's own domain: set `enabled: false` in `data/companies.yaml`
-for curated boards (seed re-enables them otherwise) or `UPDATE companies SET enabled = false`.
+address is on the employer's own domain: add a link to the board to `data/exclusions.txt`
+(and take it out of `sources/links.txt`), then run `make sources` and seed.
 The next crawl closes the open jobs of every disabled board.
 
 ## Shared HTTP behavior
@@ -296,6 +349,8 @@ more specific input. Unsupported localities can still reduce ingestion coverage.
 | Source | Documented public interface | Verification caveat |
 | --- | --- | --- |
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings`, then `/{postingId}` | API-host robots disallowed crawling. A documented endpoint alone does not satisfy this project's access policy. [Vendor documentation](https://developers.smartrecruiters.com/docs/endpoints). |
+
+| Following links from a company page to its job board | Fetch a homepage, its career page, and read the outbound links for a supported ATS | Measured on the BIOPRO directory, 22 November 2026: of 40 homepages without a career host, 31 could be read, 20 had a career page and 1 led to a supported ATS (Personio); the others list jobs as plain HTML. From 25 career hosts, no link led to a board not already found by its CNAME; `careers.agilent.com` links to Workday (`myworkdayjobs.com`), which is read through the sitemaps its robots.txt names. A lower bound: only `<a>` and iframe links of the homepage and two career pages were read. At extraction that is about 2,000 requests for some 25 boards; inside the generic adapter it would cost none, since those pages are fetched anyway. Measured, not built. |
 
 Scheduled source polling and nationwide completeness
 remain future work.

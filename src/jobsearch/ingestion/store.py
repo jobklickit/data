@@ -28,7 +28,7 @@ def _snapshot_expiry(snapshot: dict) -> datetime | None:
 def expire_stored_sources(db: Session, *, now: datetime | None = None) -> int:
     """Apply explicit stored deadlines even when their source is disabled or unavailable,
     and close what disabled boards still list: they are never crawled again, so nothing
-    else would (a board disabled in companies.yaml or by hand)."""
+    else would (a board in data/exclusions.txt, or disabled by hand)."""
     now = now or datetime.now(UTC)
     closed = list(
         db.execute(

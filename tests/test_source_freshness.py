@@ -266,23 +266,40 @@ def test_sweep_closes_open_sources_of_disabled_boards(monkeypatch):
     assert refreshed == [job_id]
 
 
-def test_excluded_boards_stay_disabled_in_the_registry():
+def test_excluded_boards_and_sites_leave_the_registry_and_are_disabled(monkeypatch, tmp_path):
     """Jobgether reposts other employers' jobs; Svetness floods with near-identical postings.
-    Discovery found both; the registry entries keep them out."""
+    Discovery found both; data/exclusions.txt keeps them out, and whole sites by their host."""
     from pathlib import Path
+    from unittest.mock import MagicMock
 
     import yaml
+    from sqlalchemy.dialects import postgresql
 
-    from jobsearch.sources.urls import safe_url
+    from jobsearch import cli
 
-    registry = Path(__file__).parents[1] / "data" / "companies.yaml"
-    rows = yaml.safe_load(registry.read_text())["companies"]
-    for url in (
+    data = Path(__file__).parents[1] / "data"
+    boards, sites = cli.exclusions(data / "exclusions.txt")
+    assert {
         "https://api.lever.co/v0/postings/jobgether?mode=json",
         "https://boards-api.greenhouse.io/v1/boards/svetness/jobs?content=true",
-    ):
-        (row,) = [row for row in rows if safe_url(row["board_url"]) == url]
-        assert row["enabled"] is False
+    } <= boards
+    assert {"derjobmarkt.de", "flagma.ch"} <= set(sites)
+    assert cli.excluded("https://jobs.derjobmarkt.de/x", boards, sites)
+    assert not cli.excluded("https://notderjobmarkt.de/", boards, sites)
+    registry = yaml.load((data / "sources.yaml").read_text(), Loader=yaml.CSafeLoader)["boards"]
+    assert not [row for row in registry if cli.excluded(row["board_url"], boards, sites)]
+
+    db = MagicMock()
+    db.scalars.return_value = []
+    monkeypatch.setattr(cli, "session", lambda: MagicMock(__enter__=lambda _: db))
+    sample = tmp_path / "sources.yaml"
+    sample.write_text(yaml.safe_dump({"boards": []}))
+    cli.seed(sample, data / "exclusions.txt")
+    disable = db.execute.call_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    assert str(disable).startswith("UPDATE companies SET enabled=false WHERE companies.enabled")
+    assert "postings/jobgether" in str(disable) and "flagma\\.ch" in str(disable)
 
 
 def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):

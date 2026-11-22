@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl discover-join prepare model-server query-model enrich stats key evaluate \
+	crawl sources add discover-join prepare model-server query-model enrich stats key evaluate \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
+	@echo "Pipeline: crawl | sources | add [URL=…] | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -37,18 +37,28 @@ frontend-build:
 	cd frontend && bun run build
 
 # --- pipeline
+# The registry a crawl loads: data/sources.yaml, written from the raw inputs in sources/
+# (links.txt, Common Crawl and JOIN CDX files, WDC releases, PDF directories, a database
+# export). Runs before every crawl; needs poppler's pdftotext for PDFs. See docs/sources.md.
+crawl: sources
+sources: discover-join
+	uv run jobdata extract
+# A career page found by hand: `make add`, paste the link, Enter (or make add URL='https://…').
+# It joins sources/links.txt and the registry, and says what became of it.
+add:
+	@url='$(URL)'; test -n "$$url" || { printf 'Career page link: '; read -r url; }; \
+	test -n "$$url" || { echo 'No link given'; exit 1; }; \
+	uv run jobdata add "$$url"
 # JOIN's own sitemap of company pages (its robots.txt names it): today's list, where a
-# Common Crawl release is weeks old. Runs before every crawl, which registers the new
-# companies from data/join/*.cdx; a failed download only skips the refresh.
-crawl: discover-join
+# Common Crawl release is weeks old. A failed download only skips the refresh.
 discover-join:
-	@mkdir -p data/join; \
+	@mkdir -p sources/join; \
 	curl -sSf --compressed --max-time 60 https://join.com/companies/sitemap.xml \
 		| grep -o '<loc>https://join\.com/companies/[a-z0-9-]*' \
-		| sed 's|.*/companies/|com,join)/companies/|' > data/join/.download; \
-	if test -s data/join/.download; then \
-		cp data/join/.download data/join/$$(date +%F).cdx; \
-		echo "JOIN sitemap: $$(wc -l < data/join/.download) companies"; \
+		| sed 's|.*/companies/|com,join)/companies/|' > sources/join/.download; \
+	if test -s sources/join/.download; then \
+		cp sources/join/.download sources/join/$$(date +%F).cdx; \
+		echo "JOIN sitemap: $$(wc -l < sources/join/.download) companies"; \
 	else echo "JOIN sitemap not refreshed"; fi
 crawl:
 	docker compose run --build --rm --no-deps -v ./data:/app/data app jobdata crawl

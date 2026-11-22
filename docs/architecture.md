@@ -80,8 +80,8 @@ crawl processes from racing source reconciliation. It applies current migrations
 refreshes the YAML registry and bundled place snapshot, crawls enabled boards, embeds
 changed jobs, merges conservative near-duplicates, refreshes affected embeddings,
 and optionally enriches
-attributes. The seed registers 23 boards, 22 enabled by default; updates preserve an
-existing board's enabled state. There is no automatic crawl scheduler in this milestone.
+attributes. The seed loads the registry (`data/sources.yaml`, see [sources](sources.md)): it only
+adds boards and disables those in `data/exclusions.txt`. There is no automatic crawl scheduler in this milestone.
 
 The adapter contract returns observations **and completeness**. A complete enumeration
 may close source identities missing from the same board. A partial, capped or failed

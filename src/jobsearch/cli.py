@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import re
+import socket
 import sys
 import threading
 import time
@@ -25,30 +26,78 @@ from jobsearch.sources.urls import safe_url
 logger = logging.getLogger(__name__)
 
 
-def seed(path: Path) -> int:
-    rows = yaml.safe_load(path.read_text())["companies"]
+def links(path: Path) -> str:
+    """A text file of links, one per line, without its `#` comments."""
+    return re.sub(r"(?m)(^|\s)#.*$", "", path.read_text()) if path.exists() else ""
+
+
+def exclusions(path: Path) -> tuple[set[str], tuple[str, ...]]:
+    """What data/exclusions.txt keeps out: boards (a link to a supported ATS names one) and
+    sites (any other link names its host, with the hosts below it)."""
+    from urllib.parse import urlsplit
+
+    found = document_boards(links(path))
+    sites = {urlsplit(item.board_url).hostname for item in found if item.ats_type == "generic"}
+    return (
+        {item.board_url for item in found if item.ats_type != "generic"},
+        tuple(sorted(host.removeprefix("www.") for host in sites if host)),
+    )
+
+
+def excluded(url: str, boards: set[str], sites: tuple[str, ...]) -> bool:
+    from urllib.parse import urlsplit
+
+    host = urlsplit(url).hostname or ""
+    return url in boards or any(host == site or host.endswith("." + site) for site in sites)
+
+
+def seed(
+    path: Path = Path("data/sources.yaml"), exclusions_file: Path = Path("data/exclusions.txt")
+) -> dict:
+    """Load the registry (`make sources` writes it) into the database.
+
+    Boards are only added: one a crawl disabled stays disabled, and its name and type stay
+    what the crawl made of them. Boards and sites in data/exclusions.txt are disabled; the
+    next crawl closes their open jobs (see docs/sources.md).
+    """
+    from urllib.parse import urlsplit
+
+    from sqlalchemy import or_, update
+
+    from jobsearch.sources.urls import blocked_host
+
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    registry = yaml.load(path.read_text(), Loader=loader)["boards"]
+    boards, sites = exclusions(exclusions_file)
     with session() as db:
-        for row in rows:
-            statement = insert(Company).values(
-                name=row["name"],
-                ats_type=row["ats_type"],
-                board_url=safe_url(row["board_url"]),
-                discovery_source=row["discovery_source"],
-                enabled=row.get("enabled", True),
+        # A career host already registered under another URL (its sitemap, or the vendor
+        # feed `retype` switched it to) is not registered again as a generic site.
+        known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
+        rows = [
+            {key: row[key] for key in ("name", "ats_type", "board_url", "discovery_source")}
+            for row in registry
+            if not excluded(row["board_url"], boards, sites)
+            and not blocked_host(urlsplit(row["board_url"]).hostname or "")
+            and (row["ats_type"] != "generic" or urlsplit(row["board_url"]).hostname not in known)
+        ]
+        added = 0
+        for start in range(0, len(rows), 1000):
+            added += len(
+                db.execute(
+                    insert(Company)
+                    .values(rows[start : start + 1000])
+                    .on_conflict_do_nothing(index_elements=[Company.board_url])
+                    .returning(Company.id)
+                ).all()
             )
-            db.execute(
-                statement.on_conflict_do_update(
-                    index_elements=[Company.board_url],
-                    set_={
-                        "name": row["name"],
-                        "ats_type": row["ats_type"],
-                        "discovery_source": row["discovery_source"],
-                        # The registry is authoritative: re-enables a board a crawl disabled.
-                        "enabled": row.get("enabled", True),
-                    },
-                )
-            )
-    return len(rows)
+        keep_out = [Company.board_url.in_(boards)]
+        if sites:
+            hosts = "|".join(re.escape(site) for site in sites)
+            keep_out.append(Company.board_url.op("~")(rf"^https://([^/]*\.)?({hosts})(/|$)"))
+        disabled = db.execute(
+            update(Company).where(Company.enabled, or_(*keep_out)).values(enabled=False)
+        ).rowcount
+    return {"boards": len(registry), "added": added, "disabled": disabled}
 
 
 def geonames_row(row: list[str]) -> dict | None:
@@ -137,76 +186,330 @@ def import_cities(path: Path) -> int:
     return len(best)
 
 
-def discover(paths: list[Path], source: str, min_postings: int = 1, max_employers: int = 5) -> dict:
-    """Register discovered boards; existing registry rows are left untouched.
+def read_lines(paths: list[Path]):
+    """Lines of plain, .gz or .zip files; `-` is stdin."""
+    count = 0
+    for path in paths:
+        if str(path) == "-":
+            # Stream `cc-ranges … | sh | jobdata extract - --source …` without storing ~14 GB.
+            handles = [sys.stdin]
+        elif path.suffix == ".zip":
+            archive = zipfile.ZipFile(path)
+            handles = [
+                io.TextIOWrapper(archive.open(name), "utf-8", "replace")
+                for name in archive.namelist()
+                if not name.endswith("/")
+            ]
+        else:
+            opener = gzip.open if path.suffix == ".gz" else open
+            handles = [opener(path, "rt", encoding="utf-8", errors="replace")]
+        for handle in handles:
+            with handle:
+                for line in handle:
+                    count += 1
+                    if count % 1_000_000 == 0:
+                        print(f"extract: {count:,} lines read", file=sys.stderr, flush=True)
+                    yield line
 
-    `wdc:*` sources read Web Data Commons JobPosting quads and register each employer
-    career host as a generic board; anything else reads Common Crawl CDX lines.
+
+# A web address in running text: with a scheme, or starting with www. Not the domain of
+# "info(at)example.de". The path without query and fragment.
+WEB_URL = re.compile(
+    r"(?:https?://|\b(?=www\.))((?:[a-z0-9-]+\.)+[a-z]{2,})(/[^\s?#<>\"']*)?", re.I
+)
+
+
+def document_boards(text: str) -> list:
+    """The boards behind the links a document names (a member directory as PDF, a list of
+    links kept by hand).
+
+    A link to a supported ATS (sipgate.jobs.personio.de, boards.greenhouse.io/acme) is that
+    vendor's board, as in Common Crawl discovery. Any other link is a generic board that
+    starts at the page named: a bare host from its sitemap, like a WDC host.
+
+    ponytail: an address broken across lines is cut short; `retype` still finds career
+    hosts that point at a supported ATS.
     """
+    from jobsearch.sources.commoncrawl import Board, boards
+
+    found = {}
+    for host, path in WEB_URL.findall(text):
+        host, path = host.lower(), path.rstrip(".,;:)") or "/"
+        if host.endswith(".myworkdayjobs.com"):
+            # Workday: robots.txt names a sitemap of JobPosting pages for each career site of
+            # the tenant, where a board on the bare host starts (as WDC lists these tenants).
+            path = "/"
+        # The line a Common Crawl index would hold for this link.
+        surt = ",".join(reversed(host.removeprefix("www.").split("."))) + ")" + path.lower()
+        # Not the bare origin discovery gives a job host: the page named is where to start
+        # (jobs.caritas-hamm.de/sitemap.xml; its root redirects to a login).
+        vendor = [item for item in boards([surt]) if item.board_url != f"https://{host}/"]
+        try:
+            item = (vendor or [Board("generic", host, safe_url(f"https://{host}{path}"))])[0]
+        except ValueError:  # a job board or private host
+            continue
+        found.setdefault(item.board_url.replace("://www.", "://"), item)
+    return list(found.values())
+
+
+# The hosts generic.JOB_HOST reads as job hosts.
+CAREER_LABELS = ("karriere", "careers", "career", "jobs", "job", "stellen", "bewerbung")
+
+
+def career_hosts(found: list) -> list:
+    """A directory lists company homepages, which carry no postings (BIOPRO, Nov 2026: none
+    from 20). Each bare homepage is replaced by the career hosts that exist beside it
+    (www.agilent.com: careers.agilent.com), asked from DNS alone, as `retype` does. Links
+    to a job host, a career page or an ATS stay as they are; a website without a career
+    host is dropped.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import urlsplit
+
+    from jobsearch.sources.commoncrawl import Board
+    from jobsearch.sources.generic import JOB_PATH
+
+    def addresses(host: str) -> list[str] | None:
+        try:
+            return sorted(socket.gethostbyname_ex(host)[2])
+        except OSError:
+            return None
+
+    def beside(item) -> list:
+        url = urlsplit(item.board_url)
+        domain = (url.hostname or "").removeprefix("www.")
+        career = domain.split(".")[0] in CAREER_LABELS or JOB_PATH.search(url.path)
+        if item.ats_type != "generic" or career:
+            return [item]
+        # ponytail: a zone that answers for every name is skipped whole, its answers may
+        # rotate; a career host with its own record there is missed.
+        if addresses("zz-no-such-host." + domain):
+            return []
+        # karriere. and careers. with one answer are one site: the first label stands for it.
+        sites = {}
+        for label in CAREER_LABELS:
+            if answer := addresses(f"{label}.{domain}"):
+                sites.setdefault(tuple(answer), f"{label}.{domain}")
+        return [Board("generic", host, f"https://{host}/") for host in sites.values()]
+
+    # ponytail: one resolver call per name on 32 threads, about a minute per 1,000 companies.
+    with ThreadPoolExecutor(32) as pool:
+        return [item for items in pool.map(beside, found) for item in items]
+
+
+def registry(out: Path, exclusions_file: Path):
+    """The boards listed so far, without the excluded ones: rows, by URL, by host."""
+    from urllib.parse import urlsplit
+
+    rows = []
+    if out.exists():
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        rows = yaml.load(out.read_text(), Loader=loader).get("boards") or []
+    keep_out = exclusions(exclusions_file)
+    read = {row["discovery_source"] for row in rows}  # before a newly excluded row goes
+    rows = [row for row in rows if not excluded(row["board_url"], *keep_out)]
+    listed = {row["board_url"]: row for row in rows}
+    hosts = {urlsplit(url).hostname: row for url, row in listed.items()}
+    return rows, listed, hosts, keep_out, read
+
+
+def why_not(row: dict, listed: dict, hosts: dict, keep_out: tuple) -> str:
+    """Why a board that was found does not join the registry; empty when it does."""
+    from urllib.parse import urlsplit
+
+    from jobsearch.sources.urls import blocked_host
+
+    host = urlsplit(row["board_url"]).hostname or ""
+    if excluded(row["board_url"], *keep_out):
+        return "excluded in data/exclusions.txt"
+    if blocked_host(host):
+        return "a job portal on the blocklist"
+    if known := listed.get(row["board_url"]):
+        return f"already listed (from {known['discovery_source']})"
+    # A career host already listed under another URL (e.g. its sitemap) is not listed twice.
+    if row["ats_type"] == "generic" and (known := hosts.get(host)):
+        return f"on a host already read as {known['board_url']} (from {known['discovery_source']})"
+    return ""
+
+
+def extract(
+    root: Path = Path("sources"),
+    out: Path = Path("data/sources.yaml"),
+    exclusions_file: Path = Path("data/exclusions.txt"),
+    files: list[Path] | None = None,
+    source: str | None = None,
+    min_postings: int = 1,
+    max_employers: int = 5,
+) -> dict:
+    """Write the registry `seed` loads: every board the raw inputs in `root` name.
+
+    The list only grows: an input adds the boards not listed yet and is read once; text and
+    CSV files are read every time. The input names its discovery_source:
+    `commoncrawl/CC-MAIN-2026-43.cdx` is `commoncrawl:CC-MAIN-2026-43`, a WDC release
+    folder `wdc:2024-12`, a document `pdf:<name>` or `txt:<name>`; the rows of a CSV file
+    (a database export: name, ats_type, board_url, discovery_source) keep their own. Text
+    files come first, so a link kept by hand wins over what discovery makes of its host.
+    `files` with `source` reads those instead (a stream that is not stored). Boards and
+    sites in data/exclusions.txt leave the list. No database is involved.
+
+    ponytail: "read" means its source has a row, so an input without any new board is
+    read again each time; keep a list of read inputs if that gets slow.
+    """
+    import subprocess
     from urllib.parse import urlsplit
 
     from jobsearch.sources.commoncrawl import Board, boards
     from jobsearch.sources.wdc import sites
 
-    def lines():
-        count = 0
-        for line in raw_lines():
-            count += 1
-            if count % 1_000_000 == 0:
-                print(f"discover: {count:,} index lines read", file=sys.stderr, flush=True)
-            yield line
-
-    def raw_lines():
-        for path in paths:
-            if str(path) == "-":
-                # Stream `cc-ranges … | sh | jobdata discover -` without storing ~14 GB.
-                yield from sys.stdin
-                continue
-            opener = gzip.open if path.suffix == ".gz" else open
-            with opener(path, "rt", encoding="utf-8", errors="replace") as handle:
-                yield from handle
-
-    from jobsearch.sources.urls import blocked_host
-
-    with session() as db:
-        known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
-    if source.startswith("wdc"):
-        # ponytail: few distinct hiringOrganization names = one employer; job boards and
-        # staffing portals name many. Hosts without names pass; the crawl filters further.
-        found = [
-            Board("generic", site.host, f"https://{site.host}/")
-            for site in sites(lines())
-            if site.postings >= min_postings
-            and site.employers <= max_employers
-            and site.host not in known
-            and not blocked_host(site.host)
-        ]
+    rows, listed, hosts, keep_out, read = registry(out, exclusions_file)
+    if files:
+        if not source:
+            raise SystemExit("extract FILES needs --source, e.g. commoncrawl:CC-MAIN-2026-43")
+        inputs = [(source, files)]
+        read = set()  # asked for by name: read it, even into a source that has rows
     else:
-        # A career host already registered under another URL (e.g. its sitemap) is skipped.
-        found = [
-            item
-            for item in boards(lines())
-            if (item.ats_type != "generic" or urlsplit(item.board_url).hostname not in known)
-            and not blocked_host(urlsplit(item.board_url).hostname or "")
+        inputs = [
+            (f"{path.parent.name}:{path.name.split('.cdx')[0]}", [path])
+            for path in root.glob("*/*")
+            if path.name.endswith((".cdx", ".cdx.gz", ".cdx.zip"))
         ]
-    with session() as db:
-        added = 0
-        for item in found:
-            added += (
-                db.execute(
-                    insert(Company)
-                    .values(
-                        name=item.slug,
-                        ats_type=item.ats_type,
-                        board_url=item.board_url,
-                        discovery_source=source,
+        inputs += [
+            ("wdc:" + release.name, sorted(release.glob("part_*.gz")))
+            for release in root.glob("wdc/*")
+            if release.is_dir()
+        ]
+        inputs += [
+            (f"{path.suffix[1:]}:{path.stem}", [path])
+            for suffix in ("pdf", "txt", "csv")
+            for path in root.rglob("*." + suffix)
+        ]
+        unread = {path for path in root.rglob("*") if path.is_file()}
+        unread -= {path for _, paths in inputs for path in paths}
+        if unread := sorted(p for p in unread if not p.name.startswith(".") and p.suffix != ".idx"):
+            logger.warning("Not an input (see docs/sources.md): %s", ", ".join(map(str, unread)))
+    added = {}
+    superseded = set()
+    for tag, paths in sorted(inputs, key=lambda item: (not item[0].startswith("txt:"), item[0])):
+        if (tag in read and not tag.startswith(("txt:", "csv:"))) or not paths:
+            continue
+        logger.info("Reading %s", tag)
+        if tag.startswith("csv:"):
+            found = []
+            for path in paths:
+                with path.open(newline="") as handle:
+                    found += [
+                        {
+                            key: row[key]
+                            for key in ("name", "ats_type", "board_url", "discovery_source")
+                        }
+                        for row in csv.DictReader(handle)
+                    ]
+        else:
+            if tag.startswith("wdc"):
+                # ponytail: few distinct hiringOrganization names = one employer; job boards
+                # and staffing portals name many. Hosts without names pass; the crawl
+                # filters further.
+                items = [
+                    Board("generic", site.host, f"https://{site.host}/")
+                    for site in sites(read_lines(paths))
+                    if site.postings >= min_postings and site.employers <= max_employers
+                ]
+            elif tag.startswith("pdf:"):
+                # poppler's pdftotext: required for PDF extraction, not in the image.
+                items = career_hosts(
+                    document_boards(
+                        "\n".join(
+                            subprocess.run(
+                                ["pdftotext", str(path), "-"],
+                                check=True,
+                                capture_output=True,
+                                text=True,
+                            ).stdout
+                            for path in paths
+                        )
                     )
-                    .on_conflict_do_nothing(index_elements=[Company.board_url])
-                    .returning(Company.id)
-                ).first()
-                is not None
-            )
-    return {"found": len(found), "added": added}
+                )
+            elif tag.startswith("txt:"):
+                items = document_boards("\n".join(links(path) for path in paths))
+            else:
+                items = boards(read_lines(paths))
+            found = [
+                dict(
+                    name=item.slug,
+                    ats_type=item.ats_type,
+                    board_url=item.board_url,
+                    discovery_source=tag,
+                )
+                for item in items
+            ]
+        added[tag] = 0
+        for row in found:
+            host = urlsplit(row["board_url"]).hostname
+            generic = hosts.get(host)
+            if (
+                tag.startswith("csv:")
+                and row["ats_type"] != "generic"
+                and generic
+                and generic["ats_type"] == "generic"
+                and row["board_url"] not in listed
+            ):
+                # The database read this career host through its vendor feed since (`retype`):
+                # the feed stands for the host.
+                superseded.add(id(listed.pop(generic["board_url"])))
+            elif why_not(row, listed, hosts, keep_out):
+                continue
+            listed[row["board_url"]] = hosts[host] = row
+            rows.append(row)
+            added[tag] += 1
+    rows = [row for row in rows if id(row) not in superseded]
+    text = (
+        "# Generated by `make sources` from sources/; do not edit. One row per board.\n"
+        "# Add a board with `make add`, keep one out in data/exclusions.txt. See docs/sources.md.\n"
+        + yaml.safe_dump(
+            {"boards": rows},
+            default_flow_style=None,
+            width=10**6,
+            allow_unicode=True,
+            sort_keys=False,
+        )
+    )
+    # Written whole or not at all: listed boards outlive their raw inputs.
+    temporary = out.with_name(out.name + ".tmp")
+    temporary.write_text(text)
+    temporary.replace(out)
+    return {"boards": len(rows), "added": added}
+
+
+def add(
+    link: str,
+    root: Path = Path("sources"),
+    out: Path = Path("data/sources.yaml"),
+    exclusions_file: Path = Path("data/exclusions.txt"),
+) -> str:
+    """`make add`: a career page link joins sources/links.txt and the registry. Says what
+    became of it."""
+    found = document_boards(link)
+    if not found:
+        return "Not added: not a link to a public https site, or a job portal on the blocklist."
+    _, listed, hosts, keep_out, _ = registry(out, exclusions_file)
+    report, new = [], []
+    for item in found:
+        row = dict(ats_type=item.ats_type, board_url=item.board_url)
+        if reason := why_not(row, listed, hosts, keep_out):
+            report.append(f"Not added: {item.board_url} is {reason}.")
+        else:
+            new.append(item)
+    if new:
+        root.mkdir(parents=True, exist_ok=True)
+        with (root / "links.txt").open("a") as handle:
+            handle.write(link.strip() + "\n")
+        extract(root, out, exclusions_file)
+        kinds = {"generic": "website"}
+        report += [
+            f"Added: {item.board_url} (read as {kinds.get(item.ats_type, item.ats_type)})."
+            for item in new
+        ]
+    return "\n".join(report)
 
 
 def retype() -> dict:
@@ -241,40 +544,14 @@ def retype() -> dict:
     return {"generic": len(rows), "retyped": changed}
 
 
-def discover_pending(root: Path = Path("data")) -> None:
-    """Register boards from discovery files not imported yet (see docs/sources.md).
-
-    Each CDX file (`data/commoncrawl/`, `data/join/` from `make discover-join`) and WDC
-    release is read once; a `.imported` marker next to it records that, since a WDC
-    release takes minutes to parse. The folder names the source: `join:2026-11-20`.
-    """
-    inputs = [(cdx, [cdx], f"{cdx.parent.name}:{cdx.stem}") for cdx in root.glob("*/*.cdx")]
-    inputs += [
-        (release, sorted(release.glob("part_*.gz")), "wdc:" + release.name)
-        for release in root.glob("wdc/*")
-        if release.is_dir()
-    ]
-    for path, files, source in sorted(inputs):
-        marker = path.with_name(path.name + ".imported")
-        if not files or marker.exists():
-            continue
-        logger.info("Discovering boards from %s", path)
-        logger.info("%s: %s", source, discover(files, source))
-        logger.info("CNAME vendor feeds: %s", retype())
-        try:
-            marker.touch()
-        except OSError:
-            logger.warning("Cannot mark %s as imported; it is read again next crawl", path)
-
-
 def main():
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("jobsearch").setLevel(logging.INFO)
     parser = argparse.ArgumentParser(description="Offene Jobsuche administration")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("migrate", help="Apply generated Alembic revisions")
-    p = sub.add_parser("seed")
-    p.add_argument("--file", type=Path, default=Path("data/companies.yaml"))
+    p = sub.add_parser("seed", help="Load data/sources.yaml; disable data/exclusions.txt")
+    p.add_argument("--file", type=Path, default=Path("data/sources.yaml"))
     p = sub.add_parser("import-cities", help="Load GeoNames cities15000 for city → country")
     p.add_argument("file", type=Path)
     p = sub.add_parser("import-places")
@@ -285,9 +562,11 @@ def main():
     p.add_argument(
         "--career-sites", action="store_true", help="All DACH hosts, for career subdomains"
     )
-    p = sub.add_parser("discover", help="Register job boards from Common Crawl or WDC files")
-    p.add_argument("files", type=Path, nargs="+")
-    p.add_argument("--source", default="commoncrawl", help="Recorded discovery_source")
+    p = sub.add_parser("add", help="Add a career page link to sources/links.txt and the registry")
+    p.add_argument("link")
+    p = sub.add_parser("extract", help="Write data/sources.yaml from the raw inputs in sources/")
+    p.add_argument("files", type=Path, nargs="*", help="Read these instead (- is stdin)")
+    p.add_argument("--source", help="discovery_source of FILES, e.g. commoncrawl:CC-MAIN-2026-43")
     p.add_argument("--min-postings", type=int, default=1, help="WDC: postings per host")
     p.add_argument("--max-employers", type=int, default=5, help="WDC: distinct employers")
     sub.add_parser("retype", help="Read generic boards hosted on a supported ATS via its feed")
@@ -307,7 +586,7 @@ def main():
     if args.command == "migrate":
         command.upgrade(Config("alembic.ini"), "head")
     elif args.command == "seed":
-        print(json.dumps({"companies": seed(args.file)}))
+        print(json.dumps(seed(args.file)))
     elif args.command == "stats":
         from jobsearch.stats import database_stats
 
@@ -317,8 +596,16 @@ def main():
 
         prefixes = CAREER_PREFIXES if args.career_sites else PREFIXES
         print("\n".join(range_commands(args.cluster_idx, args.crawl, prefixes)))
-    elif args.command == "discover":
-        print(json.dumps(discover(args.files, args.source, args.min_postings, args.max_employers)))
+    elif args.command == "add":
+        print(add(args.link))
+    elif args.command == "extract":
+        result = extract(
+            files=args.files,
+            source=args.source,
+            min_postings=args.min_postings,
+            max_employers=args.max_employers,
+        )
+        print(json.dumps(result))
     elif args.command == "retype":
         print(json.dumps(retype()))
     elif args.command == "import-cities":
@@ -407,8 +694,9 @@ def main():
                 logger.info("Applying database migrations")
                 command.upgrade(Config("alembic.ini"), "head")
                 logger.info("Loading company registry")
-                seed(Path("data/companies.yaml"))
-                discover_pending()
+                logger.info("Registry: %s", seed())
+                # Not in seed: the init container runs that on every deploy.
+                logger.info("CNAME vendor feeds: %s", retype())
                 threading.Thread(target=hourly, daemon=True).start()
                 print(json.dumps(crawl(), ensure_ascii=False, indent=2))
                 logger.info("Loading the local CPU embedding model")

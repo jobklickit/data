@@ -38,5 +38,5 @@ per region, sector or law (lesson from wann: endless exceptions, no way to check
   caches without a measured problem.
 - Prefer deleting code to adding code. Don't add a new dependency for something a
   few lines can do.
-- Don't hard-code counts (boards, jobs) in docs; reference data/companies.yaml
+- Don't hard-code counts (boards, jobs) in docs; reference data/sources.yaml
   or the stats endpoint instead.

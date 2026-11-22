@@ -62,22 +62,198 @@ def test_crawl_order_interleaves_source_types():
     assert [row.ats_type for row in interleave(rows)] == list("gpgpg")
 
 
-def test_crawl_imports_each_discovery_file_once(tmp_path, monkeypatch):
+def test_extract_reads_each_input_once_into_one_registry(tmp_path, monkeypatch):
+    import gzip
+    import zipfile
+
+    import yaml
+
+    from jobsearch import cli
+    from jobsearch.sources import commoncrawl, urls
+
+    root, out, exclusions = tmp_path / "sources", tmp_path / "sources.yaml", tmp_path / "ex.txt"
+    (root / "commoncrawl").mkdir(parents=True)
+    (root / "join").mkdir()
+    (root / "wdc/2024-12").mkdir(parents=True)
+    (root / "wdc/empty").mkdir()
+    (root / "links.txt").write_text(
+        "# kept by hand; see https://www.ignored.de/ in a comment\n"
+        "https://karriere.example.de/sitemap.xml  # Example\n"
+    )
+    exclusions.write_text("# reposts others' jobs\nhttps://jobs.lever.co/jobgether\n")
+    (root / "commoncrawl/CC-MAIN-2026-43.cdx").write_text(
+        "co,lever,jobs)/jobgether/1 2026 {}\n"  # excluded
+        "co,lever,jobs)/acme/1 2026 {}\n"
+        "de,example,karriere)/ 2026 {}\n"  # its host is a link kept by hand
+        "de,other,karriere)/ 2026 {}\n"
+    )
+    with zipfile.ZipFile(root / "join/2026-11-20.cdx.zip", "w") as archive:
+        archive.writestr("2026-11-20.cdx", "com,join)/companies/bring\n")
+    with gzip.open(root / "wdc/2024-12/part_0.gz", "wt") as handle:
+        handle.write("")
+
+    reads = []
+    boards = commoncrawl.boards
+
+    def counted(lines):  # a document asks per link, with a list; a CDX file is a stream
+        reads.extend([1] * (not isinstance(lines, list)))
+        return boards(lines)
+
+    monkeypatch.setattr(commoncrawl, "boards", counted)
+    first = cli.extract(root, out, exclusions)
+    assert first["added"] == {
+        "txt:links": 1,
+        "commoncrawl:CC-MAIN-2026-43": 2,
+        "join:2026-11-20": 1,
+        "wdc:2024-12": 0,
+    }
+    registry = yaml.safe_load(out.read_text())
+
+    def listed():
+        return [
+            (row["discovery_source"], row["board_url"])
+            for row in yaml.safe_load(out.read_text())["boards"]
+        ]
+
+    assert listed() == [
+        ("txt:links", "https://karriere.example.de/sitemap.xml"),
+        ("commoncrawl:CC-MAIN-2026-43", "https://karriere.other.de/"),
+        ("commoncrawl:CC-MAIN-2026-43", "https://api.lever.co/v0/postings/acme?mode=json"),
+        ("join:2026-11-20", "https://join.com/companies/bring"),
+    ]
+    assert out.read_text().count("\n- {") == 4  # one line per board
+    again = cli.extract(root, out, exclusions)
+    assert len(reads) == 2 and again["boards"] == 4  # each CDX file was read once
+    assert yaml.safe_load(out.read_text()) == registry
+
+    # A board excluded later leaves the registry and is not found again; a host blocked
+    # later stays listed (seed skips it) without stopping the run. A link added later joins.
+    exclusions.write_text("https://jobs.lever.co/jobgether\nhttps://join.com/companies/bring\n")
+    monkeypatch.setattr(urls, "BLOCKED_DOMAINS", urls.BLOCKED_DOMAINS | {"other.de"})
+    with (root / "links.txt").open("a") as handle:
+        handle.write("https://jobs.example.org/search/?q=&locationsearch=\n")
+    later = cli.extract(root, out, exclusions)
+    # The empty WDC release has no row to show it was read, so it is read again.
+    assert later == {"boards": 4, "added": {"txt:links": 1, "wdc:2024-12": 0}}
+    assert "companies/bring" not in out.read_text() and "karriere.other.de" in out.read_text()
+    assert "board_url: 'https://jobs.example.org/search/'" in out.read_text()
+    # Files named on the command line are read even into a source that has rows.
+    stream = tmp_path / "more.cdx"
+    stream.write_text("co,lever,jobs)/zeta/1 2026 {}\n")
+    named = cli.extract(root, out, exclusions, [stream], "commoncrawl:CC-MAIN-2026-43")
+    assert named["added"] == {"commoncrawl:CC-MAIN-2026-43": 1}
+
+    # A database export: its rows keep their source, a site excluded by host stays out, and
+    # a career host the database reads through its vendor feed is listed as that feed.
+    exclusions.write_text("https://flagma.ch\n")
+    (root / "database.csv").write_text(
+        "name,ats_type,board_url,discovery_source\n"
+        "Zeta,lever,https://api.lever.co/v0/postings/zeta?mode=json,commoncrawl:CC-MAIN-2026-43\n"
+        '"Old, Inc",greenhouse,https://boards-api.greenhouse.io/v1/boards/old/jobs?content=true,'
+        "commoncrawl:CC-MAIN-2026-39\n"
+        "Flagma,generic,https://jobs.flagma.ch/,wdc:2024-12\n"
+        "Example,recruitee,https://jobs.example.org/api/offers/,txt:links\n"
+    )
+    assert cli.extract(root, out, exclusions)["added"]["csv:database"] == 2
+    assert ("commoncrawl:CC-MAIN-2026-39", "Old, Inc") in [
+        (row["discovery_source"], row["name"]) for row in yaml.safe_load(out.read_text())["boards"]
+    ]
+    assert [url for _, url in listed() if "example.org" in url] == [
+        "https://jobs.example.org/api/offers/"
+    ]
+    assert cli.extract(root, out, exclusions)["added"]["csv:database"] == 0
+
+
+def test_add_says_what_became_of_the_link(tmp_path):
     from jobsearch import cli
 
-    (tmp_path / "commoncrawl").mkdir()
-    (tmp_path / "commoncrawl/CC-MAIN-2026-43.cdx").write_text("")
-    (tmp_path / "join").mkdir()
-    (tmp_path / "join/2026-11-20.cdx").write_text("")
-    (tmp_path / "wdc/2024-12").mkdir(parents=True)
-    (tmp_path / "wdc/2024-12/part_0.gz").write_bytes(b"")
-    (tmp_path / "wdc/empty").mkdir()
-    calls = []
-    monkeypatch.setattr(cli, "discover", lambda files, source: calls.append(source) or {})
-    monkeypatch.setattr(cli, "retype", dict)
-    cli.discover_pending(tmp_path)
-    cli.discover_pending(tmp_path)
-    assert calls == ["commoncrawl:CC-MAIN-2026-43", "join:2026-11-20", "wdc:2024-12"]
+    root, out, exclusions = tmp_path / "sources", tmp_path / "sources.yaml", tmp_path / "ex.txt"
+    exclusions.write_text("https://flagma.ch\n")
+
+    def add(link):
+        return cli.add(link, root, out, exclusions)
+
+    assert add("https://sipgate.jobs.personio.de/job/1") == (
+        "Added: https://sipgate.jobs.personio.de/xml?language=de (read as personio)."
+    )
+    assert add("https://karriere.example.de/stellen") == (
+        "Added: https://karriere.example.de/stellen (read as website)."
+    )
+    assert add("https://sipgate.jobs.personio.de/") == (
+        "Not added: https://sipgate.jobs.personio.de/xml?language=de is already listed "
+        "(from txt:links)."
+    )
+    assert add("https://karriere.example.de/") == (
+        "Not added: https://karriere.example.de/ is on a host already read as "
+        "https://karriere.example.de/stellen (from txt:links)."
+    )
+    assert add("https://jobs.flagma.ch/x") == (
+        "Not added: https://jobs.flagma.ch/x is excluded in data/exclusions.txt."
+    )
+    assert add("https://www.stepstone.de/jobs").startswith("Not added: not a link")
+    assert (root / "links.txt").read_text().splitlines() == [
+        "https://sipgate.jobs.personio.de/job/1",
+        "https://karriere.example.de/stellen",
+    ]
+
+
+def test_document_boards_are_the_links_a_text_names():
+    from jobsearch.cli import document_boards
+
+    text = (
+        "A. Handte GmbH  info(at)ahandte.de  www.ahandte.de\n"
+        "Again: http://ahandte.de. www.stepstone.de www. localhost www.x\n"
+        "https://Pulvermueller.de/karriere/stellenangebote?page=2#top\n"
+        "https://sipgate.jobs.personio.de/job/123?language=de\n"
+        "https://job-boards.greenhouse.io/hellofresh/jobs/1\n"
+        "https://jobs.bbraun.com/search/?q=&locationsearch=\n"
+        "https://jobs.caritas-hamm.de/sitemap.xml https://karriere.example.de\n"
+        "https://agilent.wd5.myworkdayjobs.com/en-US/Agilent_Careers/job/DE-Waldbronn/X_1\n"
+        "https://agilent.wd5.myworkdayjobs.com/Agilent_Careers\n"
+    )
+    assert [(board.ats_type, board.board_url) for board in document_boards(text)] == [
+        ("generic", "https://www.ahandte.de/"),
+        ("generic", "https://pulvermueller.de/karriere/stellenangebote"),
+        ("personio", "https://sipgate.jobs.personio.de/xml?language=de"),
+        ("greenhouse", "https://boards-api.greenhouse.io/v1/boards/hellofresh/jobs?content=true"),
+        ("generic", "https://jobs.bbraun.com/search/"),
+        ("generic", "https://jobs.caritas-hamm.de/sitemap.xml"),
+        ("generic", "https://karriere.example.de/"),
+        ("generic", "https://agilent.wd5.myworkdayjobs.com/"),
+    ]
+
+
+def test_a_directory_homepage_becomes_the_career_hosts_beside_it(monkeypatch):
+    from jobsearch import cli
+    from jobsearch.cli import career_hosts, document_boards
+
+    dns = {
+        "careers.agilent.com": "1.1.1.1",
+        "karriere.acme.de": "2.2.2.2",
+        "careers.acme.de": "2.2.2.2",  # an alias of karriere.
+        "jobs.acme.de": "2.2.2.3",
+    }
+
+    def resolve(host):
+        if host.endswith(".wild.de"):  # a zone that answers for every name
+            return host, [], ["9.9.9.9"]
+        if host not in dns:
+            raise OSError
+        return host, [], [dns[host]]
+
+    monkeypatch.setattr(cli.socket, "gethostbyname_ex", resolve)
+    found = document_boards(
+        "www.agilent.com www.acme.de/de/ www.nothing.de www.wild.de www.other.de/kontakt "
+        "https://jobs.bbraun.com/ https://firma.de/karriere https://acme.jobs.personio.de/"
+    )
+    assert [board.board_url for board in career_hosts(found)] == [
+        "https://careers.agilent.com/",
+        "https://karriere.acme.de/",
+        "https://jobs.acme.de/",
+        "https://jobs.bbraun.com/",  # a job host, a page and an ATS board stay as named
+        "https://firma.de/karriere",
+        "https://acme.jobs.personio.de/xml?language=de",
+    ]
 
 
 def test_boards_without_possibly_european_jobs_are_rechecked_weekly_only():

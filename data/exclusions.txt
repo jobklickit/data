@@ -1,0 +1,21 @@
+# Boards and sites we do not read, one link per line; text after a # is a comment.
+# A link to a supported ATS (Lever, Greenhouse, Personio, …) keeps that one board out.
+# Any other link keeps its whole host out, with the hosts below it (derjobmarkt.de also
+# covers jobs.derjobmarkt.de). `make sources` takes them out of data/sources.yaml and
+# `jobdata seed` disables them; the next crawl closes their open jobs. For removal
+# requests too; see docs/sources.md. Job portals we never read at all are BLOCKED_DOMAINS
+# in src/jobsearch/sources/urls.py.
+
+# Aggregators on a hosted ATS: every posting reports the board's name, so the crawl's
+# employer count can't flag them.
+# Jobgether reposts other companies' jobs ("listed on behalf of a partner company").
+https://jobs.lever.co/jobgether
+# derjobmarkt: regional job portal reposting other employers' ads; detail pages 404 to the
+# crawler (Nov 2026). jobs.badische-zeitung.de redirects to it.
+https://derjobmarkt.de/
+https://jobs.badische-zeitung.de/
+# Svetness: about 5,000 near-identical "Personal Trainer" postings, none in DACH (Nov 2026).
+https://boards.greenhouse.io/svetness
+# Vector: public pages contain JavaScript shells; no permitted description feed verified.
+https://join.vector.com/
+https://flagma.ch

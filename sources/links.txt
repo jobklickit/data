@@ -1,0 +1,48 @@
+# Career pages kept by hand, one link per line; `make add` appends to it and says what
+# became of the link. `make sources` lists each board in data/sources.yaml. A link to a
+# supported ATS is read through its feed, any other link from the page named. Boards here
+# are never judged as job portals. Text after a # is a comment. See docs/sources.md.
+#
+# Public feed endpoints checked on 2026-10-23. Recheck robots on every crawl.
+# A reachable feed does not establish blanket republication rights.
+https://sipgate.jobs.personio.de/xml?language=de  # sipgate
+https://1komma5grad.jobs.personio.de/xml?language=de  # 1KOMMA5°
+https://edri.jobs.personio.com/xml?language=de  # European Digital Rights
+https://boards-api.greenhouse.io/v1/boards/hellofresh/jobs?content=true  # HelloFresh
+https://boards-api.greenhouse.io/v1/boards/doctolib/jobs?content=true  # Doctolib
+https://boards-api.greenhouse.io/v1/boards/contentful/jobs?content=true  # Contentful
+https://boards-api.greenhouse.io/v1/boards/celonis/jobs?content=true  # Celonis
+https://boards-api.greenhouse.io/v1/boards/datadog/jobs?content=true  # Datadog
+https://boards-api.greenhouse.io/v1/boards/traderepublic/jobs?content=true  # Trade Republic
+https://boards-api.greenhouse.io/v1/boards/getyourguide/jobs?content=true  # GetYourGuide
+https://boards-api.greenhouse.io/v1/boards/sumup/jobs?content=true  # SumUp
+https://boards-api.greenhouse.io/v1/boards/n26/jobs?content=true  # N26
+https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true  # Cloudflare
+https://boards-api.greenhouse.io/v1/boards/stripe/jobs?content=true  # Stripe
+https://boards-api.greenhouse.io/v1/boards/raisin/jobs?content=true  # Raisin
+https://boards-api.greenhouse.io/v1/boards/mongodb/jobs?content=true  # MongoDB
+https://boards-api.greenhouse.io/v1/boards/elastic/jobs?content=true  # Elastic
+https://boards-api.greenhouse.io/v1/boards/gitlab/jobs?content=true  # GitLab
+https://boards-api.greenhouse.io/v1/boards/scandit/jobs?content=true  # Scandit
+https://boards-api.greenhouse.io/v1/boards/canonical/jobs?content=true  # Canonical
+# Public JobPosting JSON-LD, verified 2026-10-24. Bounded, partial sitemap discovery.
+https://jobs.christophsbad-klinikgruppe.de/sitemap.xml.gz  # Christophsbad Klinikgruppe
+# BITE's shared job sitemap (432 JobPosting JSON-LD pages, many employers), verified
+# 2026-10-28. Partial: the generic page budget covers part of it per crawl.
+# JavaScript job list, but a sitemap of 144 JSON-LD job pages, verified 2026-10-28.
+https://jobs.medizin.uni-tuebingen.de/sitemap.xml  # Universitätsklinikum Tübingen
+https://jobs.b-ite.com/sitemap.xml.gz  # BITE Stellenbörse
+# A verified individual posting, not SAP's complete employer inventory.
+https://careers.sap.com/job/Walldorf-Working-Student-%28fmd%29-Audit-Support%2C-Product-Onboarding-and-Automation-in-IT-Security-69190/1445663233/  # SAP (SuccessFactors-Einzelanzeigenpilot)
+# MHM HR job site without JobPosting markup; its sitemap.xml lists only the job pages
+# (and the start page), read as text (checked 2026-11-05). The site root redirects to a
+# login that robots.txt disallows.
+https://jobs.caritas-hamm.de/sitemap.xml  # Caritasverband Hamm e.V.
+# JSON index of detail links; each detail page carries JSON-LD JobPosting (checked 2026-10-27).
+https://www.e-breuninger.de/de/joboffers.json  # Breuninger
+# Own Drupal career site: server-rendered list, JSON-LD detail pages (checked 2026-10-29).
+# More complete than its JOIN page (5 vs 2 postings).
+https://pulvermueller.de/karriere/stellenangebote  # Pulvermüller Bad Heizung
+# Added with `make add`, November 2026.
+https://jobs.bbraun.com/search/?q=&locationsearch=
+https://agilent.wd5.myworkdayjobs.com/Agilent_Careers

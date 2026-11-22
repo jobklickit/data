@@ -36,6 +36,11 @@ logger = logging.getLogger(__name__)
 # A discovered generic site naming more employers than this is a job board or staffing
 # portal, not an employer's own postings.
 MAX_EMPLOYERS = 5
+# discovery_source of boards nobody looked at (Common Crawl, WDC, a PDF directory): judged
+# as possible job boards. A link kept by hand (`make add`, txt:) is not; like them it is
+# named by its host until the postings name the employer.
+JUDGED = ("commoncrawl", "wdc", "pdf:")
+DISCOVERED = (*JUDGED, "txt:")
 
 
 class Aggregator(Exception):
@@ -180,7 +185,7 @@ def store(company, run_id: int, result, pending) -> dict:
             raise RuntimeError("Crawl registry entry disappeared")
         if (
             board.ats_type == "generic"
-            and board.discovery_source.startswith(("commoncrawl", "wdc"))
+            and board.discovery_source.startswith(JUDGED)
             and (
                 len({job.company_name.casefold() for job in result.jobs}) > MAX_EMPLOYERS
                 # Page text names no employer, so a job market's own index of them counts.
@@ -189,7 +194,7 @@ def store(company, run_id: int, result, pending) -> dict:
         ):
             raise Aggregator
         summary = persist(db, board, run, result)
-        if board.discovery_source.startswith(("commoncrawl", "wdc")) and result.jobs:
+        if board.discovery_source.startswith(DISCOVERED) and result.jobs:
             # Discovered boards are registered under their URL slug; adopt the
             # employer name the feed itself reports.
             names = Counter(job.company_name for job in result.jobs)
@@ -295,7 +300,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
             # A skipped board keeps its last crawl time, so the stalest-first order
             # tries it early next crawl.
             # One 404 can be a single page or a blip; only a second "gone" in a row
-            # disables the board. seed() re-enables curated boards.
+            # disables the board.
             disable = status == "aggregator" or (
                 status == "gone" and board.last_crawl_status == "gone"
             )

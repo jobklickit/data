@@ -41,8 +41,8 @@ docker compose up --build
 ```
 
 Open <http://localhost:8001>; API documentation is at <http://localhost:8001/docs>.
-The first startup applies generated Alembic revisions, seeds 23 registered boards
-(22 enabled in the versioned seed; Vector remains disabled) and downloads the pinned
+The first startup applies generated Alembic revisions, seeds the registry
+([`data/sources.yaml`](data/sources.yaml), see [sources](docs/sources.md)) and downloads the pinned
 E5 model. Import GeoNames postal data as described under [Offline locations](#offline-locations)
 before crawling. Search loads cached model files only. An empty index is expected before the first crawl:
 
