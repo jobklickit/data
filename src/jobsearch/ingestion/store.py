@@ -1,6 +1,8 @@
+from collections import defaultdict
 from dataclasses import asdict, astuple
 from datetime import UTC, datetime
 from decimal import Decimal
+from itertools import batched
 from uuid import uuid4
 
 from sqlalchemy import delete, func, or_, select, update
@@ -11,7 +13,7 @@ from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import EUROPE, job_locations
 from jobsearch.ingestion.normalize import NormalizedJob, normalize
-from jobsearch.sources.base import CrawlResult, Location
+from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
 
 def _snapshot_expiry(snapshot: dict) -> datetime | None:
@@ -63,69 +65,82 @@ def expire_stored_sources(db: Session, *, now: datetime | None = None) -> int:
                 db.flush()
     if affected:
         db.flush()
-        for job_id in affected:
-            refresh_canonical(db, job_id)
+        refresh_canonical(db, affected)
     return expired
 
 
-def refresh_canonical(db: Session, job_id) -> None:
-    sources = list(
-        db.execute(
-            select(JobSource, Company.ats_type)
-            .join(Company)
-            .where(JobSource.job_id == job_id, JobSource.closed_at.is_(None))
-            .order_by(JobSource.first_seen_at, JobSource.company_id, JobSource.source_job_id)
-        )
-    )
-    job = db.get(Job, job_id)
-    if not job:
-        return
+def refresh_canonical(db: Session, job_ids) -> None:
+    """Re-derive jobs from their open sources. A handful of queries per 1000 jobs: asked
+    per job it was ~7 round trips each, most of a board's save over a remote connection."""
+    for batch in batched(sorted(set(job_ids), key=str), 1000):
+        _refresh(db, list(batch))
+
+
+def _refresh(db: Session, job_ids: list) -> None:
+    jobs = {job.id: job for job in db.scalars(select(Job).where(Job.id.in_(job_ids)))}
+    open_sources = defaultdict(list)
+    for source, ats_type in db.execute(
+        select(JobSource, Company.ats_type)
+        .join(Company)
+        .where(JobSource.job_id.in_(job_ids), JobSource.closed_at.is_(None))
+        .order_by(JobSource.first_seen_at, JobSource.company_id, JobSource.source_job_id)
+    ):
+        open_sources[source.job_id].append((source, ats_type))
     now = datetime.now(UTC)
-    active = []
-    for source, ats_type in sources:
-        expires = _snapshot_expiry(source.snapshot)
-        if expires is not None and expires <= now:
-            source.closed_at = now
+    live = {}  # Job id -> the snapshot it shows now; jobs without an open source close.
+    changed = set()
+    for job_id, job in jobs.items():
+        sources = []
+        for source, ats_type in open_sources[job_id]:
+            expires = _snapshot_expiry(source.snapshot)
+            if expires is not None and expires <= now:
+                source.closed_at = now
+            else:
+                sources.append((source, ats_type))
+        if not sources:
+            if job.closed_at is None:
+                job.closed_at = now
             continue
-        active.append((source, ats_type))
-    sources = active
-    if not sources:
-        if job.closed_at is None:
-            job.closed_at = now
+        chosen, _ = min(sources, key=lambda row: row[1] == "ba")
+        snapshot = live[job_id] = chosen.snapshot
+        if job.content_hash != snapshot["fields"]["content_hash"]:
+            changed.add(job_id)
+        for key, value in snapshot["fields"].items():
+            if key == "posted_at" and value:
+                value = datetime.fromisoformat(value)
+            if key in {"salary_min", "salary_max"} and value is not None:
+                value = Decimal(str(value))
+            setattr(job, key, value)
+        job.closed_at = None
+        job.last_seen_at = max(row[0].last_seen_at for row in sources)
+        job.countries = sorted({loc.get("country") or "" for loc in snapshot["locations"]})
+    if not live:
         return
-    chosen, _ = min(sources, key=lambda row: row[1] == "ba")
-    snapshot = chosen.snapshot
-    changed = job.content_hash != snapshot["fields"]["content_hash"]
-    for key, value in snapshot["fields"].items():
-        if key == "posted_at" and value:
-            value = datetime.fromisoformat(value)
-        if key in {"salary_min", "salary_max"} and value is not None:
-            value = Decimal(str(value))
-        setattr(job, key, value)
-    job.closed_at = None
-    job.last_seen_at = max(row[0].last_seen_at for row in sources)
-    db.execute(delete(JobLocation).where(JobLocation.job_id == job_id))
-    for loc in snapshot["locations"]:
-        # Preserve extra workplace fields in source JSON until their query model is needed.
-        fields = {key: value for key, value in loc.items() if key in JobLocation.__table__.columns}
-        db.add(JobLocation(job_id=job_id, **fields))
-    job.countries = sorted({loc.get("country") or "" for loc in snapshot["locations"]})
+    db.execute(delete(JobLocation).where(JobLocation.job_id.in_(list(live))))
+    for job_id, snapshot in live.items():
+        for loc in snapshot["locations"]:
+            # Preserve extra workplace fields in source JSON until their query model is needed.
+            fields = {k: v for k, v in loc.items() if k in JobLocation.__table__.columns}
+            db.add(JobLocation(job_id=job_id, **fields))
     if changed:
-        db.execute(delete(JobAttribute).where(JobAttribute.job_id == job_id))
-    has_rules = db.scalar(
-        select(JobAttribute.code)
-        .where(
-            JobAttribute.job_id == job_id,
-            JobAttribute.method == "rule",
-            JobAttribute.version == RULE_VERSION,
+        db.execute(delete(JobAttribute).where(JobAttribute.job_id.in_(changed)))
+    ruled = set(
+        db.scalars(
+            select(JobAttribute.job_id).where(
+                JobAttribute.job_id.in_(list(live)),
+                JobAttribute.method == "rule",
+                JobAttribute.version == RULE_VERSION,
+            )
         )
-        .limit(1)
     )
-    if changed or not has_rules:
-        db.execute(
-            delete(JobAttribute).where(JobAttribute.job_id == job_id, JobAttribute.method == "rule")
-        )
-        for item in extract_attributes(job.title, job.description_text):
+    stale = [job_id for job_id in live if job_id in changed or job_id not in ruled]
+    if not stale:
+        return
+    db.execute(
+        delete(JobAttribute).where(JobAttribute.job_id.in_(stale), JobAttribute.method == "rule")
+    )
+    for job_id in stale:
+        for item in extract_attributes(jobs[job_id].title, jobs[job_id].description_text):
             db.add(
                 JobAttribute(
                     job_id=job_id,
@@ -166,6 +181,7 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
             .values(last_seen_at=now, last_run_id=run.id)
         )
     else:
+        fresh: list[tuple[SourceJob, NormalizedJob]] = []
         for raw in result.jobs:
             expires = raw.valid_through
             if expires is not None:
@@ -186,41 +202,60 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 closed_ids.add(raw.source_job_id)  # Also on partial crawls: it moved abroad.
                 continue
             observed_ids.add(raw.source_job_id)
-            existing = db.get(JobSource, (company.id, raw.source_job_id))
-            accepted += 1
-            normalized: NormalizedJob = normalize(raw, company.ats_type, locations)
-            if existing:
-                source = existing
-            else:
-                # Only match across sources; different requisitions on one board stay distinct.
-                job_id = db.scalar(
-                    select(Job.id)
-                    .where(
-                        Job.exact_hash == normalized.fields["exact_hash"],
-                        Job.offer_type == normalized.fields["offer_type"],
-                        ~select(JobSource.job_id)
-                        .where(JobSource.job_id == Job.id, JobSource.company_id == company.id)
-                        .exists(),
-                    )
-                    .order_by(Job.first_seen_at)
-                    .limit(1)
+            fresh.append((raw, normalize(raw, company.ats_type, locations)))
+        accepted = len(fresh)
+        # The board's stored sources and its cross-source matches in one query each, not
+        # two per job (round trips, see refresh_canonical).
+        # ponytail: plain IN lists; chunk them if a board ever lists over 65k jobs (bind limit).
+        sources = {
+            source.source_job_id: source
+            for source in db.scalars(
+                select(JobSource).where(
+                    JobSource.company_id == company.id,
+                    JobSource.source_job_id.in_(sorted(observed_ids)),
                 )
-                if job_id is None:
+            )
+        }
+        hashes = {n.fields["exact_hash"] for raw, n in fresh if raw.source_job_id not in sources}
+        matches = defaultdict(list)  # (exact_hash, offer_type) -> other boards' jobs, oldest first
+        if hashes:
+            for job_id, exact_hash, offer_type in db.execute(
+                select(Job.id, Job.exact_hash, Job.offer_type)
+                .where(
+                    Job.exact_hash.in_(sorted(hashes)),
+                    ~select(JobSource.job_id)
+                    .where(JobSource.job_id == Job.id, JobSource.company_id == company.id)
+                    .exists(),
+                )
+                .order_by(Job.first_seen_at)
+            ):
+                matches[exact_hash, offer_type].append(job_id)
+        created = []
+        for raw, normalized in fresh:
+            source = sources.get(raw.source_job_id)
+            if source is None:
+                # Only match across sources; different requisitions on one board stay
+                # distinct, so each matched job is taken once.
+                match = matches[normalized.fields["exact_hash"], normalized.fields["offer_type"]]
+                if match:
+                    job_id = match.pop(0)
+                else:
                     job_id = uuid4()
                     db.add(Job(id=job_id, **normalized.fields))
-                    db.flush()
-                source = JobSource(
+                source = sources[raw.source_job_id] = JobSource(
                     company_id=company.id, source_job_id=raw.source_job_id, job_id=job_id
                 )
-                db.add(source)
+                created.append(source)
             snapshot = normalized.snapshot()
-            if not (existing and existing.closed_at is None and existing.snapshot == snapshot):
+            if not (source.closed_at is None and source.snapshot == snapshot):
                 touched.add(source.job_id)
             source.canonical_url = normalized.fields["canonical_url"]
             source.snapshot = snapshot
             source.last_seen_at = now
             source.closed_at = None
             source.last_run_id = run.id
+        db.flush()  # New jobs first: no relationship() orders them before their sources.
+        db.add_all(created)
         db.flush()
         if result.complete:
             touched.update(
@@ -275,8 +310,7 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
             )
         )
     )
-    for job_id in sorted(touched, key=str):
-        refresh_canonical(db, job_id)
+    refresh_canonical(db, touched)
     run.complete, run.finished_at = result.complete, now
     run.status = "success" if result.complete else "partial"
     run.error_code = sorted(set(result.warnings))[0] if result.warnings else None

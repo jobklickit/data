@@ -512,6 +512,32 @@ def add(
     return "\n".join(report)
 
 
+def exclude(
+    link: str,
+    reason: str,
+    root: Path = Path("sources"),
+    out: Path = Path("data/sources.yaml"),
+    exclusions_file: Path = Path("data/exclusions.txt"),
+) -> str:
+    """`make exclude`: a board or site joins data/exclusions.txt with why and when, and leaves
+    the registry. `jobdata seed` disables it in the database; the next crawl closes its jobs."""
+    import datetime
+
+    found = document_boards(link)
+    if not found:
+        return "Not excluded: not a link to a public https site, or a job portal on the blocklist."
+    if all(excluded(item.board_url, *exclusions(exclusions_file)) for item in found):
+        return f"Already excluded in {exclusions_file}."
+    rows = registry(out, exclusions_file)[0]
+    month = datetime.date.today().strftime("%b %Y")
+    with exclusions_file.open("a") as handle:
+        handle.write(f"# {reason.strip()} ({month})\n{link.strip()}\n")
+    keep_out = exclusions(exclusions_file)
+    gone = sum(excluded(row["board_url"], *keep_out) for row in rows)
+    extract(root, out, exclusions_file)
+    return f"Excluded: {', '.join(item.board_url for item in found)}; {gone} left the registry."
+
+
 def retype() -> dict:
     """Switch generic boards whose host CNAMEs to a supported ATS to that vendor's feed.
 
@@ -564,6 +590,9 @@ def main():
     )
     p = sub.add_parser("add", help="Add a career page link to sources/links.txt and the registry")
     p.add_argument("link")
+    p = sub.add_parser("exclude", help="Keep a board or site out (data/exclusions.txt)")
+    p.add_argument("link")
+    p.add_argument("reason")
     p = sub.add_parser("extract", help="Write data/sources.yaml from the raw inputs in sources/")
     p.add_argument("files", type=Path, nargs="*", help="Read these instead (- is stdin)")
     p.add_argument("--source", help="discovery_source of FILES, e.g. commoncrawl:CC-MAIN-2026-43")
@@ -598,6 +627,8 @@ def main():
         print("\n".join(range_commands(args.cluster_idx, args.crawl, prefixes)))
     elif args.command == "add":
         print(add(args.link))
+    elif args.command == "exclude":
+        print(exclude(args.link, args.reason))
     elif args.command == "extract":
         result = extract(
             files=args.files,

@@ -70,13 +70,13 @@ def test_surviving_source_keeps_job_open_and_restores_money_from_json_snapshot()
         closed_at=None,
     )
     db = Mock(spec=Session)
-    db.get.return_value = job
-    db.scalar.return_value = True  # Rule observations already match this content version.
+    # The job, then the jobs whose rule observations already match this content version.
+    db.scalars.side_effect = [[job], [job.id]]
     db.execute.side_effect = lambda statement: (
         [(surviving, "generic")] if isinstance(statement, Select) else Mock()
     )
 
-    refresh_canonical(db, job.id)
+    refresh_canonical(db, [job.id])
 
     assert job.closed_at is None
     assert job.canonical_url == surviving.canonical_url
@@ -129,10 +129,10 @@ def test_already_closed_job_retains_its_original_closure_time():
     original = datetime(2026, 10, 1, tzinfo=UTC)
     job = Job(id=uuid4(), closed_at=original)
     db = Mock(spec=Session)
-    db.get.return_value = job
+    db.scalars.return_value = [job]
     db.execute.return_value = []
 
-    refresh_canonical(db, job.id)
+    refresh_canonical(db, [job.id])
 
     assert job.closed_at == original
 
@@ -164,17 +164,15 @@ def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonic
         source(10, shared_id, "unparseable legacy date"),
     ]
     db = Mock(spec=Session)
-    db.scalars.return_value = sources
-    db.get.side_effect = lambda model, key: jobs[key]
-    db.scalar.return_value = True
+    # Stored deadlines, then the affected jobs, then those with current rule observations.
+    db.scalars.side_effect = [sources, jobs.values(), jobs]
 
     def execute(statement):
         if isinstance(statement, Update):  # Disabled boards: none here.
             return Mock(**{"scalars.return_value.all.return_value": []})
         if not isinstance(statement, Select):
             return Mock()
-        job_id = next(value for value in statement.compile().params.values() if value in jobs)
-        return [(s, "generic") for s in sources if s.job_id == job_id and s.closed_at is None]
+        return [(s, "generic") for s in sources if s.closed_at is None]
 
     db.execute.side_effect = execute
     assert expire_stored_sources(db) == 2
@@ -258,7 +256,7 @@ def test_sweep_closes_open_sources_of_disabled_boards(monkeypatch):
     db.execute.return_value.scalars.return_value.all.return_value = [job_id]
     db.scalars.return_value = []  # No stored deadlines.
     refreshed = []
-    monkeypatch.setattr(store, "refresh_canonical", lambda db, job: refreshed.append(job))
+    monkeypatch.setattr(store, "refresh_canonical", lambda db, jobs: refreshed.extend(jobs))
     assert store.expire_stored_sources(db) == 1
     sweep = str(db.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
     assert sweep.startswith("UPDATE job_sources SET closed_at")

@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl sources add discover-join prepare model-server query-model enrich stats key evaluate \
+	crawl sources add exclude discover-join prepare model-server query-model enrich stats key evaluate \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | sources | add [URL=…] | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
+	@echo "Pipeline: crawl | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -49,6 +49,14 @@ add:
 	@url='$(URL)'; test -n "$$url" || { printf 'Career page link: '; read -r url; }; \
 	test -n "$$url" || { echo 'No link given'; exit 1; }; \
 	uv run jobdata add "$$url"
+# The other way round: `make exclude` asks for the link and why (or URL='…' WHY='…'). It joins
+# data/exclusions.txt and leaves the registry; `jobdata seed` disables it in the database.
+exclude:
+	@url='$(URL)'; test -n "$$url" || { printf 'Board or site link: '; read -r url; }; \
+	test -n "$$url" || { echo 'No link given'; exit 1; }; \
+	why='$(WHY)'; test -n "$$why" || { printf 'Why: '; read -r why; }; \
+	test -n "$$why" || { echo 'No reason given'; exit 1; }; \
+	uv run jobdata exclude "$$url" "$$why"
 # JOIN's own sitemap of company pages (its robots.txt names it): today's list, where a
 # Common Crawl release is weeks old. A failed download only skips the refresh.
 discover-join:

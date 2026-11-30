@@ -63,8 +63,7 @@ def merge_near_duplicates(db: Session) -> int:
             keep, drop = sorted((job, candidate), key=lambda j: (j.first_seen_at, str(j.id)))
             db.execute(update(JobSource).where(JobSource.job_id == drop.id).values(job_id=keep.id))
             db.flush()
-            refresh_canonical(db, keep.id)
-            refresh_canonical(db, drop.id)
+            refresh_canonical(db, [keep.id, drop.id])
             merged += 1
             break
     return merged

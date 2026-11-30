@@ -1,4 +1,5 @@
 # Boards and sites we do not read, one link per line; text after a # is a comment.
+# `make exclude` adds one with its reason and date.
 # A link to a supported ATS (Lever, Greenhouse, Personio, …) keeps that one board out.
 # Any other link keeps its whole host out, with the hosts below it (derjobmarkt.de also
 # covers jobs.derjobmarkt.de). `make sources` takes them out of data/sources.yaml and
@@ -19,3 +20,5 @@ https://boards.greenhouse.io/svetness
 # Vector: public pages contain JavaScript shells; no permitted description feed verified.
 https://join.vector.com/
 https://flagma.ch
+# It's a jobboard (Nov 2026)
+https://www.select-gmbh.de

@@ -46,3 +46,4 @@ https://pulvermueller.de/karriere/stellenangebote  # Pulvermüller Bad Heizung
 # Added with `make add`, November 2026.
 https://jobs.bbraun.com/search/?q=&locationsearch=
 https://agilent.wd5.myworkdayjobs.com/Agilent_Careers
+https://www.hela.eu/jobs/stellenangebote/

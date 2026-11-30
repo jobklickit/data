@@ -53,13 +53,53 @@ def test_range_commands_include_block_before_prefix(tmp_path):
     assert all("CC-MAIN-2026-43/indexes/cdx-00001.gz" in command for command in commands)
 
 
-def test_crawl_order_interleaves_source_types():
+def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch):
+    """More boards wait for one API host than there are workers; every board with a host
+    of its own still finishes while the shared host answers nothing."""
+    import asyncio
+    from contextlib import asynccontextmanager, contextmanager
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
-    from jobsearch.ingestion.crawl import interleave
+    from jobsearch.ingestion import crawl as module
 
-    rows = [SimpleNamespace(ats_type=t, id=i) for i, t in enumerate("gggpp")]
-    assert [row.ats_type for row in interleave(rows)] == list("gpgpg")
+    def board(n, url):
+        return SimpleNamespace(id=n, name=url, ats_type="x", board_url=url)
+
+    shared = [board(n, f"https://api.vendor.example/boards/{n}") for n in range(40)]
+    tenants = [board(100 + n, f"https://t{n}.softgarden.io/") for n in range(40)]
+    own = [board(200 + n, f"https://jobs.employer{n}.example/") for n in range(40)]
+    queues = module.lanes(shared + tenants + own)
+    assert [list(queue) for queue in queues] == [own, shared, tenants]
+
+    done, vendor_answers = [], asyncio.Event()
+
+    async def crawl_board(client, config, position, total, company):
+        if company in own:
+            done.append(company)
+            if len(done) == len(own):
+                vendor_answers.set()
+        else:
+            await vendor_answers.wait()
+        return {}
+
+    @contextmanager
+    def database():
+        yield Mock(**{"execute.return_value": shared + tenants + own})
+
+    @asynccontextmanager
+    async def client(*args, **kwargs):
+        yield None
+
+    config = SimpleNamespace(crawl_db_concurrency=1, crawl_global_concurrency=1)
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "settings", lambda: config)
+    monkeypatch.setattr(module, "expire_stored_sources", lambda db: 0)
+    monkeypatch.setattr(module, "Validators", lambda: None)
+    monkeypatch.setattr(module, "PoliteClient", client)
+    monkeypatch.setattr(module, "crawl_board", crawl_board)
+    report = asyncio.run(asyncio.wait_for(module.crawl_all(), timeout=5))
+    assert len(report) == 120 and len(done) == len(own)
 
 
 def test_extract_reads_each_input_once_into_one_registry(tmp_path, monkeypatch):
@@ -195,6 +235,29 @@ def test_add_says_what_became_of_the_link(tmp_path):
         "https://sipgate.jobs.personio.de/job/1",
         "https://karriere.example.de/stellen",
     ]
+
+
+def test_exclude_keeps_a_board_out_and_says_so(tmp_path):
+    from jobsearch import cli
+
+    root, out, exclusions = tmp_path / "sources", tmp_path / "sources.yaml", tmp_path / "ex.txt"
+    exclusions.write_text("")
+    cli.add("https://karriere.example.de/stellen", root, out, exclusions)
+    cli.add("https://sipgate.jobs.personio.de/", root, out, exclusions)
+
+    assert cli.exclude("https://example.de/", "Reposts", root, out, exclusions) == (
+        "Excluded: https://example.de/; 1 left the registry."
+    )
+    assert "# Reposts (" in exclusions.read_text()
+    assert [row["board_url"] for row in cli.registry(out, exclusions)[0]] == [
+        "https://sipgate.jobs.personio.de/xml?language=de"
+    ]
+    assert cli.exclude("https://jobs.example.de/x", "again", root, out, exclusions) == (
+        f"Already excluded in {exclusions}."
+    )
+    assert cli.exclude("https://www.stepstone.de/jobs", "x", root, out, exclusions).startswith(
+        "Not excluded"
+    )
 
 
 def test_document_boards_are_the_links_a_text_names():

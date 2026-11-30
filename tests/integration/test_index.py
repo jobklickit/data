@@ -252,7 +252,7 @@ def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypa
     monkeypatch.setattr(
         store,
         "refresh_canonical",
-        lambda db, job_id: refreshed.append(job_id) or original(db, job_id),
+        lambda db, job_ids: refreshed.extend(job_ids) or original(db, job_ids),
     )
     db.expire_all()  # Compare against the snapshot as Postgres returns it (JSONB round trip).
     run(db, company, [source_job()])
@@ -744,3 +744,32 @@ def test_a_bare_town_name_means_the_clearly_larger_town_or_asks(db):
     assert point("Frankfurt", country="DE", region="Brandenburg") == ("DE", 52.34, 14.55)
     assert point("Mülheim", country="DE", region="DE-RP") == ("DE", 49.91, 7.02)
     assert point("Rottenburg", country="DE") == ("DE", None, None)  # 42,700: under 10 × 15,000
+
+
+def test_board_save_stores_and_replaces_page_validators(db, monkeypatch):
+    from contextlib import contextmanager
+
+    from jobsearch.db.models import HttpResource
+    from jobsearch.ingestion import crawl
+
+    @contextmanager
+    def session():
+        yield db
+
+    monkeypatch.setattr(crawl, "session", session)
+    company = make_company(db)
+
+    def save(pending):
+        run = CrawlRun(company_id=company.id, scope=company.board_url)
+        db.add(run)
+        db.flush()
+        crawl.store(company, run.id, CrawlResult([source_job()], complete=True), pending)
+        db.expire_all()
+        return {row.url: (row.etag, row.last_modified) for row in db.scalars(select(HttpResource))}
+
+    a, b = "https://example.org/a", "https://example.org/b"
+    first = {a: {"etag": '"1"', "last_modified": None}, b: {"etag": None, "last_modified": "Mon"}}
+    assert save(first) == {a: ('"1"', None), b: (None, "Mon")}
+    # A validator the page no longer sends is dropped, not kept from the last crawl.
+    assert save({a: {"etag": None, "last_modified": "Tue"}}) == {a: (None, "Tue"), b: (None, "Mon")}
+    assert save({}) == {a: (None, "Tue"), b: (None, "Mon")}

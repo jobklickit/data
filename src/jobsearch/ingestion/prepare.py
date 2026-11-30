@@ -148,8 +148,7 @@ def prepare() -> dict:
                     report[name] = changed
                 else:
                     db.flush()
-                    for job_id in sorted(changed, key=str):
-                        refresh_canonical(db, job_id)
+                    refresh_canonical(db, changed)
                     report[name] = len(changed)
         logger.info("Prepare %s: %d committed", name, report[name])
     return report

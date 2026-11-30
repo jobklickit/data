@@ -144,9 +144,12 @@ crawled anyway. `crawl_runs.error_code` records the reason, so either set can be
 UPDATE companies SET enabled = true, last_crawl_status = NULL
 WHERE last_crawl_status = 'gone' AND id IN (
   SELECT company_id FROM crawl_runs WHERE error_code = 'TenantGone');  -- or 'HTTPStatusError'
-``` Boards crawl concurrently (`CRAWL_GLOBAL_CONCURRENCY × 4` workers,
-interleaved by source type); HTTP stays capped by the global limit and per-origin
-intervals, so the shared Greenhouse API host is still requested at most every two seconds.
+``` Boards crawl concurrently: `CRAWL_GLOBAL_CONCURRENCY × 4` workers for boards with a
+host of their own, and four more per shared host (the Greenhouse, Workable, Ashby and Lever
+APIs, join.com, softgarden.io), so a shared host's backlog never holds up the others. HTTP
+stays capped by the global limit and per-origin intervals: a shared host is still requested
+at most every two seconds, which makes its board count × requests per board × 2 s the
+shortest a full crawl can take.
 
 ### Employer career sites (Web Data Commons)
 
@@ -263,7 +266,8 @@ A discovered generic board whose crawl names more than five employers is a job b
 not an employer site. It is disabled with status `aggregator` before anything is
 stored, whichever discovery found it. A hosted ATS tenant (Lever, Greenhouse, …) reports
 one name for all its postings, so this check can't see an aggregator there; such boards
-are listed in `data/exclusions.txt`, one link per line: seeding disables them and extraction
+are listed in `data/exclusions.txt`, one link per line (`make exclude` adds one with its
+reason and date): seeding disables them and extraction
 leaves them out of `data/sources.yaml`, so discovery cannot re-add them. A link to a supported
 ATS keeps that one board out; any other link keeps its whole host out, with the hosts below it. Jobgether (Lever, found in CC-MAIN-2026-43, excluded November 2026) reposts
 other companies' jobs "on behalf of a partner company". Svetness Personal Training

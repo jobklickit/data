@@ -226,10 +226,10 @@ def test_unresolved_location_is_kept_as_possibly_european(monkeypatch):
     )
     run = CrawlRun(id=2, company_id=1, scope=company.board_url)
     db = Mock(spec=Session)
-    db.get.return_value = source
-    db.scalars.return_value = []
+    # The board's stored sources; nothing else closes or lacks rules.
+    db.scalars.side_effect = [[source], [], []]
     monkeypatch.setattr("jobsearch.ingestion.store.job_locations", lambda db, locations: [])
-    monkeypatch.setattr("jobsearch.ingestion.store.refresh_canonical", lambda db, job_id: None)
+    monkeypatch.setattr("jobsearch.ingestion.store.refresh_canonical", lambda db, job_ids: None)
     raw = SourceJob(
         "live-job",
         "Junior IT",

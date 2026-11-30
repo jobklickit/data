@@ -1,13 +1,14 @@
 import asyncio
 import itertools
 import logging
-from collections import Counter
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
 from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from jobsearch.config import settings
 from jobsearch.db import session
@@ -19,7 +20,13 @@ from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import EMPLOYER_INDEX_WARNING, Generic
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import PlatformBlocked, PoliteClient, TenantGone, describe
+from jobsearch.sources.http import (
+    PlatformBlocked,
+    PoliteClient,
+    TenantGone,
+    describe,
+    politeness_slot,
+)
 from jobsearch.sources.join import Join
 from jobsearch.sources.lever import Lever
 from jobsearch.sources.personio import Personio
@@ -96,14 +103,24 @@ async def in_db_thread(fn, *args):
         return await asyncio.to_thread(fn, *args)
 
 
-def interleave(companies: list) -> list:
-    """Round-robin across source types: boards on one shared API host (Greenhouse) queue
-    behind its per-origin interval, so they must not occupy every worker at once."""
-    groups: dict[str, list] = {}
+# Boards in flight per shared host. Its requests go one per interval however many wait;
+# a few overlap so that one board's save does not idle the host.
+LANE = 4
+
+
+def lanes(companies: list) -> list[deque]:
+    """The crawl order split by the host a board's requests queue on: first the boards with
+    a host of their own, then one queue per shared host (the Greenhouse API, join.com,
+    softgarden.io). Each queue gets its own workers: in one queue, round-robin by type,
+    boards waiting for five shared hosts held over half of the 256 workers and paced every
+    other board (Nov 2026)."""
+    slots: dict[str, deque] = {}
     for company in companies:
-        groups.setdefault(company.ats_type, []).append(company)
-    rounds = itertools.zip_longest(*groups.values())
-    return [company for batch in rounds for company in batch if company is not None]
+        slot = politeness_slot(f"https://{urlsplit(company.board_url).netloc}")
+        slots.setdefault(slot, deque()).append(company)
+    shared = [boards for boards in slots.values() if len(boards) > LANE]
+    own = deque(c for boards in slots.values() if len(boards) <= LANE for c in boards)
+    return [own, *shared]
 
 
 # ponytail: a board that crawled fine but holds no open job that may be in Europe is
@@ -145,14 +162,12 @@ async def crawl_all() -> list[dict]:
     DB_SLOTS = asyncio.Semaphore(config.crawl_db_concurrency)
     with session() as db:
         expired = expire_stored_sources(db)
-        companies = interleave(
-            list(
-                db.execute(
-                    select(Company.id, Company.name, Company.ats_type, Company.board_url)
-                    .where(crawlable())
-                    # Never-crawled first, then stalest: an interrupted crawl still advances.
-                    .order_by(Company.last_crawled_at.asc().nulls_first(), Company.id)
-                )
+        companies = list(
+            db.execute(
+                select(Company.id, Company.name, Company.ats_type, Company.board_url)
+                .where(crawlable())
+                # Never-crawled first, then stalest: an interrupted crawl still advances.
+                .order_by(Company.last_crawled_at.asc().nulls_first(), Company.id)
             )
         )
     report = []
@@ -163,16 +178,22 @@ async def crawl_all() -> list[dict]:
         # executor; its stock size (cpu + 4) would cap requests in flight below the global limit.
         threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
-        queue = list(enumerate(companies, start=1))
+        position = itertools.count(1)
 
-        async def worker():
+        async def worker(queue: deque):
             while queue:
-                position, company = queue.pop(0)
-                report.append(await crawl_board(client, config, position, len(companies), company))
+                company = queue.popleft()
+                report.append(
+                    await crawl_board(client, config, next(position), len(companies), company)
+                )
 
         # ponytail: whole-board workers on top of the client's request limits; HTTP stays
         # capped by crawl_global_concurrency and per-origin intervals.
-        await asyncio.gather(*(worker() for _ in range(config.crawl_global_concurrency * 4)))
+        own, *shared = lanes(companies)
+        await asyncio.gather(
+            *(worker(own) for _ in range(config.crawl_global_concurrency * 4)),
+            *(worker(queue) for queue in shared for _ in range(LANE)),
+        )
     return report
 
 
@@ -200,9 +221,16 @@ def store(company, run_id: int, result, pending) -> dict:
             names = Counter(job.company_name for job in result.jobs)
             board.name = names.most_common(1)[0][0][:300]
         # Save validators atomically with membership, never before parsing/ingestion.
-        if result.complete:
-            for url, values in pending.items():
-                db.merge(HttpResource(url=url, **values))
+        if result.complete and pending:
+            # One statement: merge() asked for every URL first, a round trip per page.
+            upsert = insert(HttpResource)
+            db.execute(
+                upsert.on_conflict_do_update(
+                    index_elements=["url"],
+                    set_={name: upsert.excluded[name] for name in ("etag", "last_modified")},
+                ),
+                [{"url": url, **values} for url, values in pending.items()],
+            )
     return summary
 
 
@@ -320,8 +348,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
                     )
                 )
                 db.flush()
-                for job_id in job_ids:
-                    refresh_canonical(db, job_id)
+                refresh_canonical(db, job_ids)
 
 
 def crawl():
