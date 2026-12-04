@@ -25,7 +25,7 @@
   const jobklickSearch = $derived.by(() => {
     const params = serializeFilters(view.filters);
     params.delete("page");
-    return `${jobklickOrigin}/jobs/new?suche=${encodeURIComponent(params.toString())}`;
+    return `${jobklickOrigin}/entdecken?suche=${encodeURIComponent(params.toString())}`;
   });
   let sortValue = $state("relevance");
   $effect(() => {
