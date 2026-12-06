@@ -647,3 +647,26 @@ def test_an_offer_path_is_a_job_page_only_on_a_job_host():
     assert not generic._candidate(host + "/transfusionsmedizin", host + "/sitemap.xml", host + "/")
     shop = "https://www.example.org"
     assert not generic._candidate(shop + "/offer/sofa/0f6c", shop + "/sitemap.xml", shop + "/")
+
+
+def test_job_pages_behind_an_allowed_start_page_say_when_robots_or_a_platform_stops_them(
+    monkeypatch,
+):
+    """awo-ulm.de/karriere is allowed and /karriere/jobangebote is not (crawl of 30 Nov 2026):
+    the board ends partial, and only the warning says that asking could change it. A page
+    the platform's earlier 403 keeps us from requesting ends the board instead."""
+    import pytest
+
+    from jobsearch.sources.http import PlatformBlocked, RobotsDisallowed
+
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=50, generic_max_depth=2)
+    )
+    start = b'<a href="/karriere/jobs/42">Job</a><a href="/karriere/jobs/43">Job</a>'
+    pages = {SEED: start, SEED + "/jobs/42": job_body()}
+    denied = {**pages, SEED + "/jobs/43": RobotsDisallowed("robots.txt disallows it")}
+    result = asyncio.run(Generic().crawl(RecordedFetcher(denied), SEED, "Example"))
+    assert len(result.jobs) == 1 and "robots_disallowed" in result.warnings
+    blocked = {**pages, SEED + "/jobs/43": PlatformBlocked("answered 403 earlier")}
+    with pytest.raises(PlatformBlocked):
+        asyncio.run(Generic().crawl(RecordedFetcher(blocked), SEED, "Example"))

@@ -608,6 +608,7 @@ def main():
     sub.add_parser("crawl")
     sub.add_parser("prepare", help="Re-derive stored jobs (geocoding) without crawling")
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
+    sub.add_parser("dashboard", help="Write data/dashboard.html: lost boards, access requests")
     sub.add_parser("enrich", help="Run optional crawl-time attribute extraction")
     p = sub.add_parser("evaluate")
     p.add_argument("--file", type=Path, default=Path("evaluation/queries.yaml"))
@@ -620,6 +621,10 @@ def main():
         from jobsearch.stats import database_stats
 
         print(json.dumps(database_stats(), ensure_ascii=False, indent=2))
+    elif args.command == "dashboard":
+        from jobsearch.dashboard import write
+
+        print(f"Open {write().resolve()}")
     elif args.command == "cc-ranges":
         from jobsearch.sources.commoncrawl import CAREER_PREFIXES, PREFIXES, range_commands
 

@@ -1,0 +1,9 @@
+# Employers we ask (or want to ask) for access, one per line, kept by hand:
+#   link  state  date  # what blocks it
+# state: ask (not written yet), asked, granted, refused. `make dashboard` lists them with a
+# mail draft for each `ask` and what the index holds of them now.
+# granted changes nothing by itself: the site allows `User-agent: OffeneJobsuche` in its
+# robots.txt (we never read past a disallow) or names a feed, which goes to `make add`.
+# refused also goes to `make exclude`.
+# No names or addresses of people here; the mail thread is the record.
+https://join.vector.com/  ask  2026-11-30  # robots.txt allows the job pages, but they are empty JavaScript shells and /services/ behind them is disallowed: ask for a feed (XML/JSON) or JobPosting markup

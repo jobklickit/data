@@ -1,8 +1,9 @@
 """JOIN (join.com) company pages.
 
-`https://join.com/companies/{slug}` embeds its job list in Next.js `__NEXT_DATA__`
-(5 per page, `?page=N`); each job page carries JSON-LD JobPosting. robots.txt only
-disallows `/*/lp/`. The job sitemaps answered 403 (Cloudflare) and are not used.
+`https://join.com/companies/{slug}` embeds its job list in Next.js `__NEXT_DATA__`, or in
+`island-page-data` on the pages JOIN renders the newer way (5 per page, `?page=N`); each
+job page carries JSON-LD JobPosting. robots.txt only disallows `/*/lp/`. The job sitemaps
+answered 403 (Cloudflare) and are not used.
 """
 
 import json
@@ -16,18 +17,22 @@ from jobsearch.sources.http import bare_url
 from jobsearch.sources.schemaorg import parse_job_postings
 
 logger = logging.getLogger(__name__)
-NEXT_DATA = re.compile(rb'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.S)
+PAGE_DATA = re.compile(
+    rb'<script[^>]*\bid="(?:__NEXT_DATA__|island-page-data)"[^>]*>(.*?)</script>', re.S
+)
 MAX_PAGES = 20
 MAX_JOBS = 100
 
 
 def listing(content: bytes) -> tuple[list[dict], int]:
     """Jobs of one company page and the page count; the state sits under `initialState`
-    or `pageData` depending on how the page was rendered."""
-    match = NEXT_DATA.search(content)
+    or `pageData` depending on how the page was rendered. `island-page-data` holds
+    `pageData` at its top (about one company page in four, 30 Nov 2026: DaVita's 55 jobs)."""
+    match = PAGE_DATA.search(content)
     if not match:
         raise FeedError("JOIN page without __NEXT_DATA__")
-    props = json.loads(match[1])["props"]["pageProps"]
+    data = json.loads(match[1])
+    props = data.get("props", {}).get("pageProps") or data
     state = props.get("initialState") or props.get("pageData") or {}
     jobs = state.get("jobs")
     if not isinstance(jobs, dict) or not isinstance(jobs.get("items"), list):

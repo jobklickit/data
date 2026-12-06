@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl sources add exclude discover-join prepare model-server query-model enrich stats key evaluate \
+	crawl sources add exclude discover-join prepare model-server query-model enrich stats dashboard key evaluate \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | key | evaluate"
+	@echo "Pipeline: crawl | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | dashboard | key | evaluate"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -87,6 +87,8 @@ enrich:
 	docker compose run --build --rm --no-deps app jobdata enrich
 stats:
 	docker compose run --build --rm --no-deps app jobdata stats
+dashboard:
+	uv run jobdata dashboard
 key:
 	docker compose run --rm --no-deps app jobdata create-key
 evaluate:

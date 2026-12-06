@@ -9,7 +9,7 @@ import pytest
 
 from jobsearch.config import Settings
 from jobsearch.sources.greenhouse import Greenhouse
-from jobsearch.sources.http import CrawlDenied, PoliteClient, TenantGone
+from jobsearch.sources.http import CrawlDenied, PoliteClient, RobotsDisallowed, TenantGone
 from jobsearch.sources.robots import RobotsPolicy
 
 
@@ -547,3 +547,48 @@ def test_only_a_permanent_redirect_to_another_origin_counts_as_moved_away(no_net
     with pytest.raises(CrawlDenied) as denied:
         asyncio.run(run("/away"))
     assert not isinstance(denied.value, MovedAway)
+
+
+def test_same_origin_discovery_follows_the_www_twin_under_its_own_robots(no_network):
+    # A third of the registry is listed without www; 22 of 25 sampled "MovedAway" boards
+    # only redirected to www.<same host> (Nov 2026).
+    requests = []
+
+    def handle(request):
+        requests.append(str(request.url))
+        if request.url.path == "/robots.txt":
+            www = request.url.host.startswith("www.")
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private" if www else "")
+        if request.url.host == "example.org":
+            target = f"https://www.example.org{request.url.path}"
+            return httpx.Response(301, headers={"Location": target})
+        return httpx.Response(200, text="jobs")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            response = await client.get_unconditional("https://example.org/jobs", same_origin=True)
+            assert str(response.url) == "https://www.example.org/jobs"
+            with pytest.raises(RobotsDisallowed):
+                await client.get_unconditional("https://example.org/private", same_origin=True)
+
+    asyncio.run(run())
+    assert "https://www.example.org/private" not in requests
+
+
+def test_every_403_is_filed_as_forbidden(no_network):
+    from jobsearch.sources.http import failure_code
+
+    def handle(request):
+        return httpx.Response(403 if request.url.host == "robots.example.org" else 200)
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            with pytest.raises(CrawlDenied) as denied:
+                await client.get("https://robots.example.org/jobs")
+            return denied.value
+
+    request = httpx.Request("GET", "https://example.org/jobs")
+    page = httpx.HTTPStatusError("", request=request, response=httpx.Response(403))
+    gone = httpx.HTTPStatusError("", request=request, response=httpx.Response(404))
+    codes = [failure_code(exc) for exc in (asyncio.run(run()), page, gone)]
+    assert codes == ["Forbidden", "Forbidden", "HTTPStatusError"]

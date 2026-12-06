@@ -25,6 +25,7 @@ from jobsearch.sources.http import (
     PoliteClient,
     TenantGone,
     describe,
+    failure_code,
     politeness_slot,
 )
 from jobsearch.sources.join import Join
@@ -312,7 +313,7 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
         return {
             "company": company.name,
             "status": status,
-            "error": type(exc).__name__,
+            "error": failure_code(exc),
         }
 
 
@@ -322,7 +323,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
         run = db.get(CrawlRun, run_id)
         board = db.get(Company, company.id)
         if run is not None:
-            run.status, run.error_code = "failed", type(exc).__name__
+            run.status, run.error_code = "failed", failure_code(exc)
             run.finished_at = now
         if board is not None and not isinstance(exc, PlatformBlocked):
             # A skipped board keeps its last crawl time, so the stalest-first order
@@ -333,7 +334,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
                 status == "gone" and board.last_crawl_status == "gone"
             )
             board.last_crawl_status = (
-                "failed:" + type(exc).__name__ if status == "failed" else status
+                "failed:" + failure_code(exc) if status == "failed" else status
             )
             board.last_crawled_at = now
             if disable:

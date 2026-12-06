@@ -28,6 +28,10 @@ def test_listing_reads_both_next_state_locations():
     items = [{"id": 1, "idParam": "1-a"}]
     assert listing(page(items, 3)) == (items, 3)
     assert listing(page(items, 1, key="pageData")) == (items, 1)
+    # The newer rendering, as served for join.com/companies/davita on 2026-11-30.
+    island = {"pageData": {"jobs": {"items": items, "pagination": {"pageCount": 11}}}}
+    html = f'<script type="application/json" id="island-page-data">{json.dumps(island)}</script>'
+    assert listing(html.encode()) == (items, 11)
     with pytest.raises(ValueError):
         listing(b"<html></html>")
 

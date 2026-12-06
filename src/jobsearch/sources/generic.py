@@ -22,7 +22,13 @@ from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
-from jobsearch.sources.http import CrawlDenied, MovedAway, describe
+from jobsearch.sources.http import (
+    CrawlDenied,
+    MovedAway,
+    PlatformBlocked,
+    RobotsDisallowed,
+    describe,
+)
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.pagetext import text_posting
 from jobsearch.sources.schemaorg import parse_document
@@ -54,8 +60,9 @@ ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)"
 
 
 def _origin(url: str) -> tuple:
+    # Without www: a board listed as example.de reads the www.example.de it redirects to.
     parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port or 443
+    return parts.scheme, (parts.hostname or "").removeprefix("www."), parts.port or 443
 
 
 def _candidate(href: str, current: str, seed: str, *, sitemap: bool = False) -> str | None:
@@ -437,8 +444,14 @@ class Generic:
                     continue  # Only a conventional guess; many portals simply have none.
                 if current == seed and not jobs and not queue:
                     raise
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403:
+                if isinstance(exc, PlatformBlocked) or (
+                    isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403
+                ):
                     raise  # The site refused us; don't keep asking for its other pages.
+                if isinstance(exc, RobotsDisallowed):
+                    # The start page is allowed, the pages behind it are not: the board ends
+                    # partial, and only this warning says that asking could change it.
+                    warnings.add("robots_disallowed")
                 # The bare-origin home page is only the last fallback: once postings came
                 # from its sitemap, its 404 or off-origin redirect is no missing coverage.
                 fallback = current == seed and bool(jobs)

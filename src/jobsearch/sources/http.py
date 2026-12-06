@@ -23,6 +23,23 @@ class CrawlDenied(Exception):
     """Access could not be established; never try a workaround."""
 
 
+class RobotsDisallowed(CrawlDenied):
+    """robots.txt says no: the one denial a permission request can change."""
+
+
+class Forbidden(CrawlDenied):
+    """The site answered 403 (here: for its robots.txt): only its owner can let us in.
+    `failure_code` files a 403 for any other page under the same name."""
+
+
+class RobotsUnavailable(CrawlDenied):
+    """robots.txt answered neither a policy nor 404/410 (429, 5xx, an HTML page)."""
+
+
+class Throttled(CrawlDenied):
+    """The source asked for a pause longer than a crawl waits."""
+
+
 class MovedAway(CrawlDenied):
     """A same-origin page answered with a permanent redirect (301/308) to another origin."""
 
@@ -68,10 +85,24 @@ def politeness_slot(origin: str) -> str:
     )
 
 
+def site(url: str) -> str:
+    """The host a same-origin rule compares: example.de and www.example.de are one site
+    (a third of the registry is listed without www, and many of those sites redirect there)."""
+    parts = urlsplit(url)
+    return f"{(parts.hostname or '').removeprefix('www.')}:{parts.port or 443}"
+
+
 def bare_url(url) -> str:
     """URL for logs: no query string or fragment, which may carry tokens or contact data."""
     parts = urlsplit(str(url))
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def failure_code(exc: Exception) -> str:
+    """What crawl_runs.error_code and companies.last_crawl_status keep of a failure: the
+    exception class, and Forbidden for every 403, which the dashboard lists to ask."""
+    forbidden = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403
+    return "Forbidden" if forbidden else type(exc).__name__
 
 
 def describe(exc: Exception) -> str:
@@ -198,7 +229,9 @@ class PoliteClient:
                     vendor = urlsplit(ended).hostname or ""
                     if (urlsplit(origin).hostname or "").endswith("." + vendor):
                         raise TenantGone(f"Tenant redirects to its vendor: {origin} -> {ended}")
-                    raise CrawlDenied(f"Robots unavailable ({kind}): {origin}/robots.txt{via}")
+                    raise (Forbidden if response.status_code == 403 else RobotsUnavailable)(
+                        f"Robots unavailable ({kind}): {origin}/robots.txt{via}"
+                    )
                 self.robots[origin] = parser
                 self.delays[origin] = max(
                     self.config.crawl_interval_seconds,
@@ -211,7 +244,7 @@ class PoliteClient:
                     self.next_request[slot], time.monotonic() + self.delays[origin]
                 )
         if not self.robots[origin].can_fetch(self.user_agent, url):
-            raise CrawlDenied(f"robots.txt disallows {bare_url(url)}")
+            raise RobotsDisallowed(f"robots.txt disallows {bare_url(url)}")
 
     async def _request_with_retries(self, url: str, headers: dict[str, str]) -> httpx.Response:
         for attempt in range(4):
@@ -227,7 +260,7 @@ class PoliteClient:
                 except (ValueError, TypeError):
                     wait = 2**attempt + random.random()
             if not 0 <= wait <= 60:
-                raise CrawlDenied("Invalid or long source cooldown; retry a later crawl")
+                raise Throttled("Invalid or long source cooldown; retry a later crawl")
             await asyncio.sleep(wait)
         raise AssertionError("Retry loop exhausted without a response")
 
@@ -247,7 +280,7 @@ class PoliteClient:
         self, url: str, *, headers: dict[str, str] | None, conditional: bool, same_origin: bool
     ) -> httpx.Response:
         url = safe_url(url)
-        origin = urlsplit(url).netloc
+        origin = site(url)
         for _ in range(5):
             await self._robots(url)
             request_headers = dict(headers or {})
@@ -256,7 +289,7 @@ class PoliteClient:
             response = await self._request_with_retries(url, request_headers)
             if response.status_code in (301, 302, 303, 307, 308):
                 target = safe_url(urljoin(url, response.headers["Location"]))
-                if same_origin and urlsplit(target).netloc != origin:
+                if same_origin and site(target) != origin:
                     await resolve(target)  # A dead target means a dead site, not a move.
                     permanent = response.status_code in (301, 308)
                     raise (MovedAway if permanent else CrawlDenied)(

@@ -9,6 +9,7 @@ __pycache__/
 dist/
 .DS_Store
 data/places.tsv
+data/dashboard.html
 evaluation/report.json
 *.dump
 *.backup
@@ -19,3 +20,4 @@ sources/*
 .env.*
 !.env.example
 query-model/
+.claude/

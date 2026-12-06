@@ -313,7 +313,12 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
     refresh_canonical(db, touched)
     run.complete, run.finished_at = result.complete, now
     run.status = "success" if result.complete else "partial"
-    run.error_code = sorted(set(result.warnings))[0] if result.warnings else None
+    # One warning fits the column: the one the dashboard acts on, else the first by name.
+    run.error_code = (
+        min(set(result.warnings), key=lambda name: (name != "robots_disallowed", name))
+        if result.warnings
+        else None
+    )
     run.seen_count = (
         len(result.jobs)
         if not result.unchanged
