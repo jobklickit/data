@@ -10,7 +10,7 @@
 
 <button
   type="button"
-  class="bookmark-toggle"
+  class="btn bookmark-toggle"
   aria-pressed={saved}
   disabled={!valid}
   aria-label={`${saved ? "Aus Merkliste entfernen" : "Stelle merken"}: ${job.title}`}
@@ -21,5 +21,5 @@
   }}
 >
   <Icon name="bookmark" />
-  <span class="bookmark-label">{saved ? "Gemerkt" : "Merken"}</span>
+  {saved ? "Gemerkt" : "Merken"}
 </button>

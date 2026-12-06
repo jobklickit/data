@@ -79,7 +79,7 @@
 <section class="stats-overview" aria-labelledby="stats-title" tabindex="0">
   <h1 id="stats-title">Datenbestand &amp; Quellenstatus</h1>
   <p class="hint">
-    Gesamter Bestand · Stand <time datetime={view.summary.captured_at}
+    Gesamter Bestand, Stand <time datetime={view.summary.captured_at}
       >{date(view.summary.captured_at)}</time
     > UTC.
   </p>
@@ -138,7 +138,7 @@
   bind:this={viewport}
 >
   <table>
-    <caption>Bestand und letzter Abruf · UTC</caption><thead
+    <caption>Bestand und letzter Abruf (UTC)</caption><thead
       ><tr
         >{#each headers as label, index}<th
             scope="col"
@@ -171,13 +171,15 @@
               >{/if}</td
           ><td
             ><time datetime={board.last_crawled_at || undefined}>{date(board.last_crawled_at)}</time
-            >{#if board.last_run_finished_at}<span class="hint">
-                · beendet {date(board.last_run_finished_at)}</span
+            >{#if board.last_run_finished_at}<br /><span class="hint">
+                beendet {date(board.last_run_finished_at)}</span
               >{/if}</td
           ><td
             >{board.last_run_seen ??
-              "—"}{#if board.last_run_seen !== null && board.last_run_status}<span class="hint">
-                · {board.last_run_complete ? "vollständig" : "nicht vollständig"}</span
+              "—"}{#if board.last_run_seen !== null && board.last_run_status}<br /><span
+                class="hint"
+              >
+                {board.last_run_complete ? "vollständig" : "nicht vollständig"}</span
               >{/if}</td
           ></tr
         >{:else}<tr><td colspan="7">Noch keine Quellen.</td></tr>{/each}</tbody
@@ -199,7 +201,7 @@
     ganz ohne Ortsangabe ({view.summary.default_country_jobs}). Stellen nur in anderen Ländern ({view
       .summary.other_country_jobs}) und solche, deren Ortsangabe kein Land erkennen lässt, etwa
     „Remote“ oder eine reine Straßenadresse ({view.summary.unknown_country_jobs}), erscheinen erst
-    mit „Auch Stellen in anderen Ländern oder ohne erkennbares Land“.
+    mit dem Suchparameter <code>countries=ANY</code>.
   </p>
   <p>
     Arbeitgeber zählen nach Namen offener Anzeigen. Eine Quelle kann mehrere Arbeitgeber enthalten;

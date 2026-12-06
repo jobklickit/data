@@ -39,3 +39,6 @@ function startup(): string | null {
 
 // Runs on import, before App reads window.location.
 export const jobklickOrigin = startup();
+
+// Where "Bewerbungen verwalten" and "Übernehmen" lead: the jobklick.it that sent us, else the app.
+export const jobklickApp = jobklickOrigin ?? "https://app.jobklick.it";

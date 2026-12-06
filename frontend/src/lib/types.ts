@@ -99,6 +99,7 @@ export interface JobView extends Bookmark {
     score: number;
     vector_rank: number | null;
     text_rank: number | null;
+    similarity?: number | null; // semantic search hits only, 0–1
     sources?: number[]; // combined searches: positions in filters.s that found this job
   } | null;
 }

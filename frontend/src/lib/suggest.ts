@@ -1,14 +1,13 @@
 import { getJSON } from "./api.ts";
 import { ICON_PATHS } from "./icons.ts";
-import { saved } from "./savedSearches.svelte.ts";
 
 export type Suggestion = {
   value: string;
   label: string | null;
   lat?: number;
   lon?: number;
-  // From the main search box: an employer filter or a saved search (@Name), not text.
-  kind?: "company" | "saved";
+  // From the main search box: an employer filter, not text.
+  kind?: "company";
 };
 let counter = 0;
 
@@ -16,9 +15,8 @@ let counter = 0;
 // Native <datalist> popups cannot be styled, so this renders its own listbox.
 // "query" (the main search box): employers matching the word being typed. Picking one sends a
 // cancelable "suggestpick"; the box handles it as a filter and keeps its text.
-// One icon per kind of suggestion, as elsewhere on the site (pin for places, bookmark for
-// saved searches); the search box's employers and @-searches carry their own kind.
-const KIND_ICONS = { place: "pin", company: "building", text: "tag", saved: "bookmark" };
+// One icon per kind of suggestion (pin for places); the search box's employers carry their own kind.
+const KIND_ICONS = { place: "pin", company: "building", text: "tag" };
 function icon(name: string): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   for (const [key, value] of Object.entries({
@@ -41,7 +39,7 @@ function icon(name: string): SVGSVGElement {
 }
 
 export function suggest(
-  node: HTMLElement & { value: string }, // <input>, or the main search box's <textarea>
+  node: HTMLElement & { value: string }, // <input>
   kind: "place" | "text" | "company" | "query",
 ) {
   const list = document.createElement("ul");
@@ -126,24 +124,6 @@ export function suggest(
     if (choosing) return;
     clearTimeout(timer);
     controller?.abort();
-    // "@Pfl" in the main search box: this browser's saved searches, no request. Names have
-    // spaces, so everything after the last @ is the prefix. Combinations aren't offered.
-    const at = kind === "query" ? node.value.match(/@([^@]*)$/) : null;
-    if (at) {
-      const prefix = at[1].trim().toLocaleLowerCase("de");
-      items = saved.items
-        .filter(
-          (item) =>
-            item.name.toLocaleLowerCase("de").includes(prefix) &&
-            !new URLSearchParams(item.query).has("s") &&
-            !(node.dataset.refs ?? "").split("\n").includes(item.name), // already a chip
-        )
-        .slice(0, 8)
-        .map((item) => ({ value: item.name, label: "Gespeicherte Suche", kind: "saved" as const }));
-      active = -1;
-      if (document.activeElement === node) render();
-      return;
-    }
     // The main search box suggests employers for the word being typed, not for its whole text.
     const value = kind === "query" ? (node.value.match(/\S+$/)?.[0] ?? "") : node.value.trim();
     // Coordinates from GPS or the map need no suggestions.
@@ -161,8 +141,8 @@ export function suggest(
         );
         if (kind === "query")
           for (const row of rows)
-            Object.assign(row, { kind: "company", label: `Unternehmen · ${row.label}` });
-        // An exact match still helps when its label adds something, e.g. "Singen · 78224".
+            Object.assign(row, { kind: "company", label: `Unternehmen, ${row.label}` });
+        // An exact match still helps when its label adds something, e.g. the PLZ of "Singen".
         items = rows.filter(
           (row) => row.label || row.value.toLocaleLowerCase("de") !== value.toLocaleLowerCase("de"),
         );

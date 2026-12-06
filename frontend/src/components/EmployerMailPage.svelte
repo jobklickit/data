@@ -66,9 +66,7 @@
     Der Knopf öffnet dein Mailprogramm mit einer fertigen Nachricht an
     <a href="mailto:{CONTACT}">{CONTACT}</a>.
   </p>
-  <button class="btn btn-primary" type="submit"
-    ><Icon name="external" />In Mailprogramm öffnen</button
-  >
+  <button class="btn" type="submit"><Icon name="external" />In Mailprogramm öffnen</button>
 </form>
 
 <style>

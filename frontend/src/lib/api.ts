@@ -46,23 +46,10 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
   return data as T;
 }
 export const getConfig = () => getJSON<Config>("/web/config");
-export function getSearch(
-  filters: Filters,
-  selected?: string | null,
-  signal?: AbortSignal,
-  combine: string[] = [], // the saved queries behind filters.s, in the same order
-) {
+export function getSearch(filters: Filters, selected?: string | null, signal?: AbortSignal) {
   const params = serializeFilters(filters);
   if (selected) params.set("selected", selected);
-  for (const query of combine) params.append("combine", query);
   return getJSON<SearchView>("/web/search?" + params, signal);
-}
-// The query of /web/map for a search: every page of it has the same map points.
-export function mapQuery(filters: Filters, combine: string[] = []) {
-  const params = serializeFilters(filters);
-  params.delete("page");
-  for (const query of combine) params.append("combine", query);
-  return params.toString();
 }
 export function getJob(id: string, filters?: Filters, signal?: AbortSignal) {
   return getJSON<JobDetailView>(

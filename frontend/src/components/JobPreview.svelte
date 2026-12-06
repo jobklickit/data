@@ -1,20 +1,60 @@
-<script lang="ts">
+<script lang="ts" module>
   import type { JobView } from "../lib/types";
+  const known = (label: string | null | undefined) => (label && label !== "k. A." ? label : "");
+  // "heute", "gestern", "vor 3 Tagen": since the ad was posted, else since we first saw it.
+  export function age(job: JobView, now = new Date()) {
+    const since = new Date(job.posted_at || job.first_seen_at);
+    if (!Number.isFinite(since.getTime())) return "";
+    const day = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
+    const days = Math.max(0, Math.round((day(now) - day(since)) / 86_400_000));
+    return days === 0 ? "heute" : days === 1 ? "gestern" : `vor ${days} Tagen`;
+  }
+  // Similarity of the semantic search, when the hit came from it; never a rank as a percent.
+  export function match(job: JobView) {
+    const value = job.ranking?.similarity;
+    return typeof value === "number" ? `${Math.round(value * 100)} %` : "";
+  }
+  export function tags(job: JobView) {
+    return [
+      job.degree_label === "Nicht erforderlich" ? "Ohne Studium" : "",
+      job.offer_type !== "job" ? job.offer_label : "",
+      known(job.employment_label),
+      known(job.remote_label),
+      known(job.salary_label),
+    ].filter(Boolean);
+  }
+</script>
+
+<script lang="ts">
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
-  import { jobklickOrigin } from "../lib/jobklick";
+  import { jobklickApp } from "../lib/jobklick";
   import { CONTACT } from "./EmployerMailPage.svelte";
   let { job, standalone = false }: { job: JobView; standalone?: boolean } = $props();
   function date(value: string) {
     const parsed = new Date(value);
     return Number.isFinite(parsed.getTime())
-      ? new Intl.DateTimeFormat("de-DE", {
-          day: "2-digit",
-          month: "2-digit",
-          year: "numeric",
-        }).format(parsed)
-      : "—";
+      ? new Intl.DateTimeFormat("de-DE", { day: "numeric", month: "long", year: "numeric" }).format(
+          parsed,
+        )
+      : "unbekannt";
   }
+  const facts = $derived(
+    [
+      ["Ähnlichkeit zur Suche", match(job)],
+      [job.posted_at ? "Veröffentlicht" : "Zuerst gesehen", age(job)],
+      ["Studium", known(job.degree_label) === "Keine Angabe" ? "" : job.degree_label],
+      ["Ort", job.location_label],
+      ["Arbeitsmodell", known(job.remote_label)],
+      [
+        "Anstellung",
+        [job.offer_type !== "job" ? job.offer_label : "", known(job.employment_label)]
+          .filter(Boolean)
+          .join(", "),
+      ],
+      ["Gehalt", known(job.salary_label)],
+    ].filter(([, value]) => value),
+  );
   // ponytail: a mailto like the employer pages; add a reports table only if mail volume hurts.
   const reportHref = $derived(
     `mailto:${CONTACT}?${new URLSearchParams({
@@ -26,70 +66,57 @@
   );
 </script>
 
-<article
-  class={standalone ? "job-detail" : "preview-body card"}
-  aria-labelledby={standalone ? "job-title" : undefined}
->
-  <div class="preview-heading">
-    {#if standalone}<h1 id="job-title">{job.title}</h1>{:else}<h3>
+<article class="card job-card" aria-labelledby={`title-${job.id}`}>
+  <div>
+    {#if standalone}<h1 id={`title-${job.id}`}>{job.title}</h1>{:else}<h3
+        class="job-card-title"
+        id={`title-${job.id}`}
+      >
         <a href={job.canonical_url} target="_blank" rel="noopener noreferrer">{job.title}</a>
       </h3>{/if}
-    <p class="company">{job.company_name} · {job.location_label}</p>
+    <p class="company"><strong>{job.company_name}</strong>, {job.location_label}</p>
   </div>
-  {#if job.location_names.length > 1 || standalone}
-    <details class="job-locations" open={standalone}>
-      <summary>Alle {job.location_names.length} Standorte</summary>
-      <ul>
-        {#each job.location_names as city}<li>{city}</li>{:else}<li>Nicht angegeben</li>{/each}
-      </ul>
-    </details>
-  {/if}
-  {#if !standalone && job.rank_label !== "—" && job.ranking_explanation.length}<section
-      class="ranking-reasons"
-      aria-labelledby={`why-${job.id}`}
-    >
-      <h4 id={`why-${job.id}`}>
-        Warum dieser Treffer?<span class="rank-badge">Passung {job.rank_label}</span>
-      </h4>
-      <ul>
-        {#each job.ranking_explanation as reason}<li>{reason}</li>{/each}
-      </ul>
-    </section>{/if}
-  <dl class="preview-facts">
-    <dt>Arbeitsmodell</dt>
-    <dd>{job.remote_label}</dd>
-    <dt>Anstellung</dt>
-    <dd>
-      {job.offer_label}{#if job.employment_label}{` · ${job.employment_label}`}{/if}
-    </dd>
-    <dt>Gehalt</dt>
-    <dd>{job.salary_label}</dd>
-    <dt>Studium</dt>
-    <dd>{job.degree_label}</dd>
-    <dt>Quelle</dt>
-    <dd>
-      {job.source} · Zuletzt gesehen am
-      <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time>
-    </dd>
-  </dl>
-  <p class="preview-snippet">{job.snippet}</p>
-  <div class="preview-actions">
-    <a class="btn btn-primary" href={job.canonical_url} target="_blank" rel="noopener noreferrer"
-      >Originalanzeige öffnen<span class="sr-only">: {job.title} (öffnet neuen Tab)</span><Icon
+  <div class="job-actions">
+    <BookmarkButton job={job.bookmark_data} /><a
+      class="btn btn-soft"
+      href={job.canonical_url}
+      target="_blank"
+      rel="noopener noreferrer"
+      >Originalanzeige<span class="sr-only">: {job.title} (öffnet neuen Tab)</span><Icon
         name="external"
       /></a
-    ><BookmarkButton job={job.bookmark_data} />{#if job.similar_url}<a
-        class="btn"
-        href={job.similar_url}><Icon name="layers" />Ähnliche Stellen</a
-      >{/if}
-    {#if jobklickOrigin}<a
-        class="btn"
-        href={`${jobklickOrigin}/jobs/new?url=${encodeURIComponent(job.canonical_url)}`}
-        ><Icon name="plus" />In jobklick.it speichern<span class="sr-only">: {job.title}</span></a
-      >{/if}
-    <a class="btn" href={reportHref}
-      ><Icon name="flag" />Stelle melden<span class="sr-only">: {job.title}</span></a
     >
   </div>
-  {#if standalone}<p class="hint">Die vollständige Anzeige findest du beim Arbeitgeber.</p>{/if}
+  <dl class="facts">
+    {#each facts as [label, value] (label)}<div>
+        <dt>{label}</dt>
+        <dd>{value}</dd>
+      </div>{/each}
+  </dl>
+  {#if job.snippet}<section class="job-text">
+      <h2>Aus der Anzeige</h2>
+      <p>{job.snippet}</p>
+    </section>{/if}
+  {#if standalone && job.location_names.length > 1}<details class="job-locations" open>
+      <summary>Alle {job.location_names.length} Standorte</summary>
+      <ul>
+        {#each job.location_names as city}<li>{city}</li>{/each}
+      </ul>
+    </details>{/if}
+  <div class="teaser">
+    <div>
+      <strong>Passt die Stelle zu dir?</strong>
+      <span>Mit einem Konto bei jobklick.it siehst du deine Passung.</span>
+    </div>
+    <a
+      class="btn btn-sm btn-marker"
+      href={`${jobklickApp}/jobs/new?url=${encodeURIComponent(job.canonical_url)}`}
+      >Übernehmen<span class="sr-only">: {job.title} in jobklick.it</span></a
+    >
+  </div>
+  <p class="small source">
+    Quelle: {job.source}, zuletzt gesehen
+    <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time>.
+    <a href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
+  </p>
 </article>

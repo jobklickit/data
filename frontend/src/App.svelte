@@ -8,7 +8,7 @@
     SearchView,
     StatsView,
   } from "./lib/types";
-  import { getConfig, getJob, getSearch, getStats, mapQuery, RequestError } from "./lib/api";
+  import { getConfig, getJob, getSearch, getStats, RequestError } from "./lib/api";
   import {
     cloneFilters,
     defaultFilters,
@@ -17,9 +17,9 @@
     serializeFilters,
   } from "./lib/filters";
   import { bookmarks, initializeBookmarks } from "./lib/bookmarks.svelte";
-  import { loadSaved, saved } from "./lib/savedSearches.svelte";
+  import { jobklickApp } from "./lib/jobklick";
   import { registerWebMCP, type WebMCPState } from "./lib/webmcp";
-  import Filters from "./components/Filters.svelte";
+  import FilterSheet from "./components/FilterSheet.svelte";
   import EmployerMailPage from "./components/EmployerMailPage.svelte";
   import QueryForm from "./components/QueryForm.svelte";
   import Results from "./components/Results.svelte";
@@ -32,19 +32,17 @@
 
   let config = $state<Config | null>(null);
   let view = $state<SearchView | null>(null);
-  let mapPoints = $state(""); // query of /web/map for the search in `view`
   let jobDetail = $state<JobDetailView | null>(null);
   let stats = $state<StatsView | null>(null);
   let summary = $state<IndexSummary | null>(null);
-  let combineNotice = $state("");
   let draft = $state<SearchFilters>(cloneFilters(defaultFilters));
   let currentURL = $state(new URL(window.location.href));
   let loading = $state(true);
   let error = $state("");
-  let expanded = $state(false);
-  let compact = $state(false);
+  let sheetOpen = $state(false);
   let small = $state(false);
-  let tableViewport = $state<HTMLElement>();
+  let loadingMore = $state(false);
+  let moreError = $state("");
   let controller: AbortController | undefined;
   let sequence = 0;
   let disposed = false;
@@ -57,6 +55,34 @@
   const path = $derived(currentURL.pathname);
   const infoSlug = $derived(path.startsWith("/info/") ? path.slice(6) : "");
   const infoPage = $derived(config?.info_pages[infoSlug]);
+  const number = (value: number) => value.toLocaleString("de-DE");
+  // Draft and applied search without text, page and sort: what the filter sheet changes.
+  const sheetKey = (filters: SearchFilters) => {
+    const params = serializeFilters({ ...filters, q: "", page: 1 });
+    params.delete("sort");
+    return params.toString();
+  };
+  const sheetApplied = $derived(view !== null && sheetKey(draft) === sheetKey(view.filters));
+  // "Bewerbungen verwalten" carries the current search into jobklick.it's Entdecken.
+  const ctaHref = $derived.by(() => {
+    if (path !== "/" || !view || (!view.filters.q && !view.active_filters.length))
+      return jobklickApp + "/";
+    const params = serializeFilters(view.filters);
+    params.delete("page");
+    return `${jobklickApp}/entdecken?suche=${encodeURIComponent(params.toString())}`;
+  });
+  // The server's chip labels separate with middots; the design doesn't.
+  const chipLabel = (label: string) =>
+    label.replace(/ · (\d+) km$/, " +$1 km").replaceAll(" · ", ", ");
+  const anyCountry = $derived(view?.filters.countries.includes("ANY") ?? false);
+  const countLine = $derived(
+    [
+      summary ? `von ${number(anyCountry ? summary.open_jobs : summary.default_country_jobs)}` : "",
+      anyCountry ? "" : "in Deutschland, Österreich und der Schweiz",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
   const title = $derived(
     path === "/statistik"
       ? "Statistik"
@@ -70,18 +96,18 @@
               ? "Arbeitgeber entfernen"
               : path.startsWith("/jobs/")
                 ? jobDetail?.job.title || "Stellenvorschau"
-                : infoPage?.title || "jobklick.it DB",
+                : infoPage?.title || "",
   );
   const mainClass = $derived(
     path === "/"
-      ? "search-page"
+      ? "pw search-page"
       : path === "/statistik"
-        ? "content-page stats-page"
+        ? "pw content-page stats-page"
         : path === "/merkliste"
-          ? "content-page bookmarks-page"
+          ? "pw content-page bookmarks-page"
           : path.startsWith("/jobs/")
-            ? "content-page job-detail-page"
-            : "content-page prose",
+            ? "pw content-page job-detail-page"
+            : "pw content-page prose",
   );
 
   function knownPath(value: string) {
@@ -104,10 +130,6 @@
       path === "/" &&
       view !== null &&
       serializeFilters(view.filters).toString() === serializeFilters(parsed).toString();
-    const savedScroll =
-      preserveSelection && tableViewport
-        ? { top: tableViewport.scrollTop, left: tableViewport.scrollLeft }
-        : null;
     controller?.abort();
     if (preserveSelection && view) {
       // Same search, different row: every result is already here, so no request is needed.
@@ -128,7 +150,8 @@
     const request = ++sequence;
     loading = true;
     error = "";
-    expanded = false;
+    moreError = "";
+    sheetOpen = false;
     if (push && url.href !== window.location.href)
       window.history.pushState(null, "", url.pathname + url.search + url.hash);
     currentURL = url;
@@ -139,25 +162,10 @@
     if (url.pathname !== "/statistik") stats = null;
     try {
       if (url.pathname === "/") {
-        if (!preserveSelection) view = null;
-        // @-references name saved searches of this browser; one that's gone is dropped visibly.
-        const known = parsed.s.filter((name) => saved.items.some((item) => item.name === name));
-        const missing = parsed.s.filter((name) => !known.includes(name));
-        combineNotice = missing.length
-          ? `Gespeicherte Suche nicht gefunden: ${missing.join(", ")}`
-          : "";
-        parsed.s = known;
-        const combine = known.map((name) => saved.items.find((item) => item.name === name)!.query);
-        const next = await getSearch(
-          parsed,
-          url.searchParams.get("selected"),
-          controller.signal,
-          combine,
-        );
+        view = null;
+        const next = await getSearch(parsed, url.searchParams.get("selected"), controller.signal);
         if (disposed || request !== sequence) return;
         view = next;
-        mapPoints = mapQuery(parsed, combine);
-        if (next.error && compact) expanded = true;
         if (next.index_summary) summary = next.index_summary;
         if (
           !preserveSelection &&
@@ -190,10 +198,6 @@
       loading = false;
       await tick();
       if (request !== sequence) return;
-      if (tableViewport && url.pathname === "/") {
-        tableViewport.scrollTop = savedScroll?.top || 0;
-        tableViewport.scrollLeft = savedScroll?.left || 0;
-      }
       if (push && !preserveSelection && !url.hash) window.scrollTo?.(0, 0);
       if (url.hash.startsWith("#job-"))
         document
@@ -204,15 +208,48 @@
       error = failure instanceof Error ? failure.message : "Die Seite konnte nicht geladen werden.";
       if (failure instanceof RequestError && failure.retryAfter)
         error += ` Bitte in ${failure.retryAfter} Sekunden erneut versuchen.`;
-      if (
-        failure instanceof RequestError &&
-        failure.status === 422 &&
-        url.pathname === "/" &&
-        compact
-      )
-        expanded = true;
       loading = false;
     }
+  }
+  // The next page of the same search, appended to the list; a newer search drops it.
+  async function loadMore() {
+    if (!view?.has_more || loadingMore) return;
+    const base = view;
+    const key = serializeFilters(base.filters).toString();
+    const current = () =>
+      view !== null && serializeFilters(view.filters).toString() === key && view.page === base.page;
+    loadingMore = true;
+    moreError = "";
+    try {
+      const next = await getSearch({ ...base.filters, page: base.page + 1 });
+      if (disposed || !current() || !view) return;
+      const seen = new Set(view.results.map((job) => job.id));
+      view = {
+        ...view,
+        results: [...view.results, ...next.results.filter((job) => !seen.has(job.id))],
+        page: next.page,
+        has_more: next.has_more,
+      };
+    } catch (failure) {
+      if (!disposed && current())
+        moreError =
+          failure instanceof Error
+            ? failure.message
+            : "Weitere Stellen konnten nicht geladen werden.";
+    } finally {
+      loadingMore = false;
+    }
+  }
+  async function closeSheet() {
+    // Unapplied sheet changes are dropped; typed search text stays.
+    if (view && !sheetApplied) {
+      const query = draft.q;
+      draft = cloneFilters(view.filters);
+      draft.q = query;
+    }
+    sheetOpen = false;
+    await tick();
+    document.getElementById("filters-open")?.focus();
   }
   function toggleTheme() {
     theme = theme === "dark" ? "light" : "dark";
@@ -263,6 +300,7 @@
   function apply() {
     const next = cloneFilters($state.snapshot(draft));
     next.page = 1;
+    sheetOpen = false; // an unchanged search keeps its results and wouldn't close the sheet
     navigate(searchURL(next));
   }
   function reset() {
@@ -270,16 +308,7 @@
       const query = draft.q;
       draft = cloneFilters(config.defaults);
       draft.q = query;
-      apply();
     }
-  }
-  async function closeFilters() {
-    expanded = false;
-    await tick();
-    const target = document.querySelector<HTMLElement>(
-      compact ? "#filter-controls > summary" : "#filters-expand",
-    );
-    target?.focus();
   }
   function rootClick(event: MouseEvent) {
     if (!(event.target instanceof Element)) return;
@@ -305,72 +334,152 @@
     event.preventDefault();
     navigate(url.href);
   }
-  function keyboard(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
-    if (expanded) {
-      void closeFilters();
-      event.preventDefault();
-    }
-  }
   onMount(() => {
     disposed = false;
     const cleanupBookmarks = initializeBookmarks();
-    loadSaved();
-    const compactMedia = window.matchMedia("(max-width: 1199px), (max-height: 480px)");
-    const smallMedia = window.matchMedia("(max-width: 650px), (max-height: 480px)");
+    // Below 900px the list has no detail pane: a row opens the job's own page.
+    const smallMedia = window.matchMedia("(max-width: 900px)");
     const resize = () => {
-      compact = compactMedia.matches;
       small = smallMedia.matches;
     };
     const pop = () => {
       void load(new URL(window.location.href), false);
     };
     resize();
-    compactMedia.addEventListener("change", resize);
     smallMedia.addEventListener("change", resize);
     window.addEventListener("click", rootClick);
     window.addEventListener("popstate", pop);
-    window.addEventListener("keydown", keyboard);
     void bootstrap();
     return () => {
       disposed = true;
       controller?.abort();
       cleanupBookmarks();
       cleanupBrowserTools();
-      compactMedia.removeEventListener("change", resize);
       smallMedia.removeEventListener("change", resize);
       window.removeEventListener("click", rootClick);
       window.removeEventListener("popstate", pop);
-      window.removeEventListener("keydown", keyboard);
     };
   });
 </script>
 
 <svelte:head
-  ><title>{title === "jobklick.it DB" ? title : `${title} · jobklick.it DB`}</title></svelte:head
+  ><title>{title ? `${title} – Offene Jobsuche` : "Offene Jobsuche – jobklick.it"}</title
+  ></svelte:head
 >
 <a class="skip" href="#inhalt">Zum Inhalt</a>
-<div class={`app-shell${expanded && path === "/" ? " filters-expanded" : ""}`}>
-  <header class="site-header">
-    <a class="brand" href="/">jobklick.it <span class="brand-db">DB</span></a>
+<div class="app-shell">
+  <header class="pw site-header">
+    <a class="brand" href="/">jobklick.it</a>
     <nav class="site-nav" aria-label="Hauptnavigation">
-      <a href="/" aria-current={path === "/" ? "page" : undefined}>Suche</a><a
+      <a
+        class="nav-secondary"
+        href="/info/ueber"
+        aria-current={path.startsWith("/info/") ? "page" : undefined}>Über das Projekt</a
+      ><a class="nav-secondary" href="/docs" aria-current={path === "/docs" ? "page" : undefined}
+        >API</a
+      ><a
+        class="nav-bookmarks"
         href="/merkliste"
         aria-current={path === "/merkliste" ? "page" : undefined}
-        >Merkliste{#if bookmarks.items.length}<span class="count" aria-label="Gemerkte Stellen"
+        ><Icon name="bookmark" /><span class="label">Merkliste</span
+        >{#if bookmarks.items.length}<span class="count" aria-label="Gemerkte Stellen"
             >{bookmarks.items.length}</span
           >{/if}</a
-      ><a href="/statistik" aria-current={path === "/statistik" ? "page" : undefined}>Statistik</a
-      ><a
-        href="/info/ueber"
-        data-secondary-tab
-        aria-current={path.startsWith("/info/") ? "page" : undefined}>Projekt</a
-      ><a href="/docs" data-secondary-tab aria-current={path === "/docs" ? "page" : undefined}
-        >API</a
-      >
+      ><a class="btn" href={ctaHref}>Bewerbungen verwalten</a>
     </nav>
+  </header>
+  <main id="inhalt" tabindex="-1" class={mainClass} aria-busy={loading}>
+    {#if error}<div class="route-error" role="alert">
+        <p>{error}</p>
+        <button
+          class="btn btn-sm"
+          type="button"
+          onclick={() => (config ? load(new URL(window.location.href), false) : bootstrap())}
+          >Erneut versuchen</button
+        >
+      </div>{/if}
+    {#if config}
+      {#if path === "/"}
+        <div class="search-intro">
+          <span class="eyebrow">Offene Jobsuche, ohne Konto</span>
+          <h1>Was möchtest du machen?</h1>
+        </div>
+        <QueryForm bind:query={draft.q} onSearch={apply} onCompany={addCompany} />
+        <ul class="filter-bar" aria-label="Aktive Filter">
+          {#each view?.active_filters ?? [] as active (active.label + active.url)}<li>
+              <a
+                class="chip"
+                href={active.url}
+                aria-label={`Filter ${chipLabel(active.label)} entfernen`}
+                >{chipLabel(active.label)}<Icon name="x" /></a
+              >
+            </li>{/each}
+          <li>
+            <button
+              id="filters-open"
+              class="chip chip-ink"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={sheetOpen}
+              onclick={() => (sheetOpen = true)}><Icon name="plus" />Filter</button
+            >
+          </li>
+          <li class="spacer" aria-hidden="true"></li>
+          {#if view}<li class="small result-count" role="status">
+              <strong>{number(view.candidate_count)} Stellen</strong>
+              {countLine}
+            </li>{/if}
+        </ul>
+        {#if view}<Results
+            {view}
+            onNavigate={navigate}
+            onMore={loadMore}
+            {loadingMore}
+            {moreError}
+            {small}
+          />{:else}<p class="placeholder" role="status">
+            {loading ? "Stellen werden gesucht …" : "Passe deine Suche an und versuche es erneut."}
+          </p>{/if}
+        <FilterSheet
+          bind:filters={draft}
+          {config}
+          open={sheetOpen}
+          applyLabel={sheetApplied && view
+            ? `${number(view.candidate_count)} Stellen anzeigen`
+            : "Stellen anzeigen"}
+          onApply={apply}
+          onClose={() => void closeSheet()}
+          onReset={reset}
+        />
+      {:else if path === "/statistik" && stats}<div class="card"><StatsPage view={stats} /></div>
+      {:else if path === "/merkliste"}<div class="card"><BookmarksPage /></div>
+      {:else if path === "/docs"}<div class="card"><DocsPage webMCPState={browserTools} /></div>
+      {:else if path === "/vorschlagen"}<div class="card"><EmployerMailPage /></div>
+      {:else if path === "/entfernen"}<div class="card"><EmployerMailPage remove /></div>
+      {:else if path.startsWith("/jobs/") && jobDetail}<p class="job-detail-back">
+          <a class="btn btn-quiet" id="back-to-search" href={jobDetail.back_url}
+            ><Icon name="arrow-left" />Zurück zur Suche</a
+          >
+        </p>
+        <JobPreview job={jobDetail.job} standalone />
+      {:else if infoPage}<div class="card"><InfoPage page={infoPage} /></div>
+      {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
+    {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
+  </main>
+  <footer class="pw site-footer">
+    <nav aria-label="Seitenübersicht">
+      <a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a
+        href="/statistik">Statistik</a
+      ><a href="/docs">API</a><a href="/vorschlagen">Arbeitgeber vorschlagen</a><a href="/entfernen"
+        >Arbeitgeber entfernen</a
+      ><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a>
+    </nav>
+    <p>
+      Orte und PLZ: <a href="https://www.geonames.org/" rel="noopener noreferrer">GeoNames</a> (CC BY
+      4.0)
+    </p>
     <button
-      class="btn btn-quiet theme-toggle"
+      class="btn btn-sm btn-quiet btn-icon theme-toggle"
       type="button"
       onclick={toggleTheme}
       aria-label="Dunkles Design an/aus"
@@ -381,87 +490,6 @@
         strokeWidth={2.25}
       /></button
     >
-  </header>
-  <main id="inhalt" tabindex="-1" class={mainClass} aria-busy={loading}>
-    {#if error}<div class="route-error" role="alert">
-        <p>{error}</p>
-        <button
-          class="btn"
-          type="button"
-          onclick={() => (config ? load(new URL(window.location.href), false) : bootstrap())}
-          >Erneut versuchen</button
-        >
-      </div>{/if}
-    {#if config}
-      {#if path === "/"}
-        <h1 class="sr-only">jobklick.it DB</h1>
-        <div class="workspace">
-          <Filters
-            bind:filters={draft}
-            {config}
-            areas={view?.map_areas ?? []}
-            {expanded}
-            {compact}
-            onApply={apply}
-            onOpen={() => (expanded = true)}
-            onClose={() => void closeFilters()}
-            onReset={reset}
-          />
-          <div class="workspace-main">
-            <QueryForm
-              bind:query={draft.q}
-              bind:refs={draft.s}
-              notice={combineNotice}
-              onSearch={apply}
-              onCompany={addCompany}
-            />{#if view}<Results
-                {view}
-                {mapPoints}
-                {config}
-                onNavigate={navigate}
-                {small}
-                bind:tableViewport
-              />{:else}<section id="ergebnisse" class="results-workspace">
-                <p class="placeholder" role="status">
-                  {loading
-                    ? "Stellen werden gesucht …"
-                    : "Passe deine Suche an und versuche es erneut."}
-                </p>
-              </section>{/if}
-          </div>
-        </div>
-      {:else if path === "/statistik" && stats}<StatsPage view={stats} />
-      {:else if path === "/merkliste"}<BookmarksPage />
-      {:else if path === "/docs"}<DocsPage webMCPState={browserTools} />
-      {:else if path === "/vorschlagen"}<EmployerMailPage />
-      {:else if path === "/entfernen"}<EmployerMailPage remove />
-      {:else if path.startsWith("/jobs/") && jobDetail}<p class="job-detail-back">
-          <a class="btn btn-quiet" id="back-to-search" href={jobDetail.back_url}
-            ><Icon name="arrow-left" />Zurück zur Suche</a
-          >
-        </p>
-        <JobPreview job={jobDetail.job} standalone />
-      {:else if infoPage}<InfoPage page={infoPage} />
-      {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
-    {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
-  </main>
-  <footer class="site-footer">
-    <p class="index-stats" aria-label="Aktueller Datenbestand">
-      {#if summary}{#if path === "/"}<span id="shown-count">{view?.result_count || 0}</span> angezeigt
-          ·
-        {/if}<strong>{summary.open_jobs}</strong> offene Stellen, davon
-        <strong>{summary.default_country_jobs}</strong>
-        in DE/AT/CH · <strong>{summary.employer_names}</strong> Arbeitgebernamen ·
-        <strong>{summary.enabled_boards}</strong>
-        Quellen · <a href="/statistik">Statistik</a>{:else}Originalanzeigen direkt von Arbeitgebern{/if}
-    </p>
-    <nav aria-label="Seitenübersicht">
-      <a href="/vorschlagen">Arbeitgeber vorschlagen</a><a href="/entfernen"
-        >Arbeitgeber entfernen</a
-      ><a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a
-        href="/docs">API</a
-      ><a href="/info/impressum">Impressum</a><a href="/info/datenschutz">Datenschutz</a>
-    </nav>
   </footer>
 </div>
 
