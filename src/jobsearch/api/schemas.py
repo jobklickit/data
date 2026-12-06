@@ -48,6 +48,12 @@ class SearchResponse(BaseModel):
     page: int
     has_more: bool
     candidate_count: int = Field(description="Total number of matching jobs across all pages")
+    hints: list[str] = Field(
+        default_factory=list,
+        description="Why the search may have found less than expected (German): an employer "
+        "name the index does not know, with similar names; text filters that match "
+        "whole words only. Empty when there is nothing to say.",
+    )
 
 
 class SourceLink(BaseModel):

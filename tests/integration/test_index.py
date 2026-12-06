@@ -521,6 +521,13 @@ def test_text_filters_match_titles_literally_and_descriptions_by_whole_words(db)
     assert hits("description", required_text=["erforderlich Ausbildung"]) == set()
     assert hits("description", required_text=["Ausbildung"]) == {description.id}
     assert hits("description", required_text=["der und"]) == set()  # only stop words
+    # A trailing * opens the last word: beginnings of longer words, in each scope.
+    assert hits("description", required_text=["Prax*"]) == {title.id, description.id}
+    assert hits("description", required_text=["Steuerbü*"]) == {title.id}
+    assert hits("both", required_text=["Support*"]) == {description.id}  # the title, literally
+    assert hits("description", required_text=["Support*"]) == set()
+    assert hits("description", excluded_text=["reis*"]) == {description.id}
+    assert hits("description", required_text=["der*"]) == set()  # a stop word: nothing, no error
 
 
 def test_the_keyword_table_follows_a_job_through_change_close_reopen_and_delete(db):

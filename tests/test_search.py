@@ -75,6 +75,9 @@ def an_index(*jobs, described=None):
         result.scalar.return_value = (
             (described or {}).get((parameters or {}).get("term"), [])
             if statement is search_module.DESCRIPTION or statement is search_module.ANYWHERE
+            # The prefix statements get the term without its star; `described` keeps it.
+            else (described or {}).get((parameters or {}).get("term", "") + "*", [])
+            if statement in (search_module.DESCRIPTION_PREFIX, search_module.ANYWHERE_PREFIX)
             else None
         )
         return result
@@ -455,6 +458,48 @@ def test_title_terms_are_literal_and_description_terms_come_from_the_full_text_i
     assert passing(db, ix, excluded_text=["Reisen"], text_scope="description") == [0, 2, 3]
     assert passing(db, ix, required_text=["100%_ / Python"], text_scope="description") == [2]
     assert passing(db, ix, required_text=["Reisen"]) == [1, 3]  # both: either field
+
+
+def test_a_trailing_star_asks_the_full_text_index_for_word_beginnings():
+    db, ix = an_index(
+        {"title": "Neuroradiologe"},
+        {"title": "Pflegefachkraft"},
+        {"title": "Fahrer"},
+        described={"neuro*": [1], "neuro": []},
+    )
+    assert passing(db, ix, required_text=["neuro"]) == [0]  # the title; no whole word elsewhere
+    assert passing(db, ix, required_text=["neuro*"]) == [0, 1]  # the title match ignores the star
+    assert passing(db, ix, required_text=["neuro*"], text_scope="description") == [1]
+    assert passing(db, ix, excluded_text=["neuro*"]) == [2]
+
+
+def test_hints_name_what_a_client_cannot_see_and_stay_silent_otherwise():
+    db, ix = an_index({"company": "Robert Bosch GmbH", "title": "Neuroradiologe"})
+
+    def said(found, **filters):
+        return search_module.hints(db, ix, SearchFilters.model_validate(filters), found)
+
+    assert said(1) == said(0) == []
+    assert said(1, companies=["robert bosch gmbh"], required_text=["x"]) == []
+    db.scalars.return_value = ["Robert Bosch GmbH"]
+    assert "Ähnlich: Robert Bosch GmbH" in said(0, companies=["Bosch"])[0]
+    db.scalars.return_value = []
+    (unknown,) = said(0, companies=["CeGaT"])
+    assert "CeGaT" in unknown and "deckt nicht alle Arbeitgeber ab" in unknown
+    # Nothing found with a text filter: say how it matches, and that q narrows it further.
+    assert len(said(0, q="Forschung", required_text=["Neuro"])) == 2
+    (whole_words,) = said(0, required_text=["Neuro"])
+    assert "neuro*" in whole_words
+    assert said(0, required_text=["neuro*"]) == []
+    assert said(0, required_text=["Neuro"], text_scope="title") == []
+    assert said(3, q="Forschung", required_text=["Neuro"]) == []
+
+
+def test_oder_between_keywords_means_either_like_or():
+    assert search_module.ODER.sub("or", "Demenz oder Alzheimer ODER Parkinson") == (
+        "Demenz or Alzheimer or Parkinson"
+    )
+    assert search_module.ODER.sub("or", "Moderator Koder") == "Moderator Koder"
 
 
 def test_plural_offer_and_hour_filters_trim_blanks_and_deduplicate_valid_choices():

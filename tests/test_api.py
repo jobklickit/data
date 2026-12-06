@@ -646,6 +646,12 @@ def test_openapi_keeps_key_security_and_metadata_response_models(web):
     assert not any(path.startswith("/web/") for path in schema["paths"])
     for name in ("JobDetail", "SearchHit"):
         assert "description_text" not in schema["components"]["schemas"][name]["properties"]
+    # An agent reads only this document: it has to say how the filters match.
+    parameters = schema["paths"]["/api/v1/search"]["get"]["parameters"]
+    described = {p["name"]: p.get("description", "") for p in parameters}
+    assert "neuro*" in described["required_text"] and "No partial match" in described["companies"]
+    assert "oder" in described["q"]
+    assert "hints" in schema["components"]["schemas"]["SearchResponse"]["properties"]
 
 
 def test_browser_response_allowlists_decoration_and_nested_bookmark_extras(web, monkeypatch):

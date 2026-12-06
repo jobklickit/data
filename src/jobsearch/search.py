@@ -67,11 +67,24 @@ SortOrder = Literal[
 
 
 class SearchFilters(BaseModel):
-    q: str = Field(default="", max_length=300)
-    location: str = Field(default="", max_length=100)
+    q: str = Field(
+        default="",
+        max_length=300,
+        description="Free text, matched by keywords and by meaning. A keyword match needs "
+        'every word; "or"/"oder" between words accepts either. Jobs close in meaning '
+        "(min_similarity) match too. Empty: filters alone, newest first.",
+    )
+    location: str = Field(
+        default="",
+        max_length=100,
+        description="Town or postal code, the centre of radius_km. A place that is unknown "
+        "or ambiguous is refused with 422, never ignored.",
+    )
     latitude: float | None = Field(None, ge=-90, le=90, allow_inf_nan=False)
     longitude: float | None = Field(None, ge=-180, le=180, allow_inf_nan=False)
-    radius_km: int = Field(25, ge=1, le=500)
+    radius_km: int = Field(
+        25, ge=1, le=500, description="Straight-line distance around location, in km."
+    )
     locations: list[LocationText] = Field(default_factory=list, max_length=5)
     location_radii: list[Radius] = Field(default_factory=list, max_length=5)
     excluded_locations: list[LocationText] = Field(default_factory=list, max_length=5)
@@ -81,16 +94,47 @@ class SearchFilters(BaseModel):
     include_remote_anywhere: bool = False
     exclude_location_mode: Literal["workplace", "job"] = "workplace"
     located_only: bool = False
-    required_text: list[LocationText] = Field(default_factory=list, max_length=10)
-    excluded_text: list[LocationText] = Field(default_factory=list, max_length=10)
-    text_scope: Literal["both", "title", "description"] = "both"
+    required_text: list[LocationText] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Phrases every job must contain (all of them), ignoring case. In titles "
+        "literally, also inside a longer word. In descriptions only as whole words in their "
+        'stemmed form: "Neuro" does not find "Neurologie" there. End a term with * to match '
+        'word beginnings everywhere: "neuro*". With q, a job must pass both.',
+    )
+    excluded_text: list[LocationText] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Phrases no job may contain; matched like required_text.",
+    )
+    text_scope: Literal["both", "title", "description"] = Field(
+        "both",
+        description="Where required_text and excluded_text look. both: the whole posting, "
+        "employer and place included.",
+    )
     # Workplace countries (ISO codes). Every crawled job is stored; this default keeps the
     # DACH focus, and "ANY" includes jobs elsewhere or with an unknown country.
     countries: list[str] = Field(default_factory=lambda: ["DE", "AT", "CH"], max_length=30)
-    companies: list[LocationText] = Field(default_factory=list, max_length=20)
-    excluded_companies: list[LocationText] = Field(default_factory=list, max_length=20)
+    companies: list[LocationText] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Employer names exactly as results give them (company_name), ignoring "
+        'case; any of them. No partial match: "Bosch" does not find "Robert Bosch GmbH". '
+        "A name the index does not know comes back in hints, with similar names.",
+    )
+    excluded_companies: list[LocationText] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Employers to leave out; exact names like companies.",
+    )
     # Cosine similarity a meaning-only match must reach; keyword matches always count.
-    min_similarity: float = Field(0.82, ge=MIN_SIMILARITY, le=1)
+    min_similarity: float = Field(
+        0.82,
+        ge=MIN_SIMILARITY,
+        le=1,
+        description="Cosine similarity a job found by meaning alone must reach for q; "
+        "keyword matches always count. Higher: fewer, closer results.",
+    )
     offer_type: Offer | None = None
     offer_types: list[Offer] = Field(default_factory=list, max_length=6)
     entry_level: bool = False
@@ -98,8 +142,12 @@ class SearchFilters(BaseModel):
     remote_modes: list[RemoteMode] = Field(default_factory=list, max_length=3)
     employment_type: EmploymentType | None = None
     employment_types: list[EmploymentType] = Field(default_factory=list, max_length=2)
-    posted_days: int | None = Field(None, ge=1, le=365)
-    seen_days: int | None = Field(None, ge=1, le=365)
+    posted_days: int | None = Field(
+        None, ge=1, le=365, description="Only jobs published within this many days."
+    )
+    seen_days: int | None = Field(
+        None, ge=1, le=365, description="Only jobs a crawl saw open within this many days."
+    )
     salary_known: bool = False
     sort: SortOrder = "relevance"
     exclude_staffing: bool = False
@@ -368,13 +416,20 @@ LEXEME = r"'((''|[^'])+)'"
 # The term's words anywhere in the posting. A job's own offer type does not count as a
 # mention ("Job" would match every job), so those six words skip the D weight.
 OFFER_WORDS = ", ".join(f"phraseto_tsquery('german', '{offer}')" for offer in get_args(Offer))
-ANYWHERE = text(
-    "SELECT array_agg(n) FROM job_search WHERE search_vector @@ "
-    f"CASE WHEN {TERM} IN ({OFFER_WORDS}) THEN {WEIGHTED} ELSE {TERM} END"
-).bindparams(lexeme=LEXEME, weighted=r"'\1':ABC")
-DESCRIPTION = text(
-    f"SELECT array_agg(n) FROM job_search WHERE search_vector @@ {WEIGHTED}"
-).bindparams(lexeme=LEXEME, weighted=r"'\1':C")
+MENTIONED = "SELECT array_agg(n) FROM job_search WHERE search_vector @@ "
+ANYWHERE_QUERY = f"CASE WHEN {TERM} IN ({OFFER_WORDS}) THEN {WEIGHTED} ELSE {TERM} END"
+# A term ending in "*" ("neuro*") also finds longer words: its last word becomes a prefix
+# ('neuro':* finds "Neurologie", "neurodegenerativ"). Nothing for a term of stop words only.
+PREFIX = "regexp_replace(nullif(({})::text, ''), :last, :open)::tsquery"
+LAST, OPEN = r"(:([A-D]+))?$", r":*\2"
+ANYWHERE = text(MENTIONED + ANYWHERE_QUERY).bindparams(lexeme=LEXEME, weighted=r"'\1':ABC")
+ANYWHERE_PREFIX = text(MENTIONED + PREFIX.format(ANYWHERE_QUERY)).bindparams(
+    lexeme=LEXEME, weighted=r"'\1':ABC", last=LAST, open=OPEN
+)
+DESCRIPTION = text(MENTIONED + WEIGHTED).bindparams(lexeme=LEXEME, weighted=r"'\1':C")
+DESCRIPTION_PREFIX = text(MENTIONED + PREFIX.format(WEIGHTED)).bindparams(
+    lexeme=LEXEME, weighted=r"'\1':C", last=LAST, open=OPEN
+)
 
 
 def coded(codes: dict, values) -> list:
@@ -398,16 +453,21 @@ def mentions(db: Session, ix: Index, term: str, scope: str) -> np.ndarray:
     too ("Steuerberater" for "berater"). Beyond the title as whole words in their stemmed
     form and the term's order ("Berater" finds "Beraterin", not "Steuerberater"): anywhere
     in the posting for scope "both" (employer and place included), in the description alone
-    for "description". A literal description match read every description from disk, over
+    for "description". A trailing "*" opens the last word there ("neuro*" finds
+    "Neurologie"). A literal description match read every description from disk, over
     60 s in benchmarks; the full-text index answers at once."""
+    word = term.rstrip("* ")
 
     def find():
         found = np.zeros(ix.count, bool)
         if scope != "description":
-            found |= ix.title_has(term)
+            found |= ix.title_has(word)
         if scope != "title":
-            words = DESCRIPTION if scope == "description" else ANYWHERE
-            rows = ix.rows_of_numbers(db.execute(words, {"term": term}).scalar() or [])
+            if term.endswith("*"):
+                words = DESCRIPTION_PREFIX if scope == "description" else ANYWHERE_PREFIX
+            else:
+                words = DESCRIPTION if scope == "description" else ANYWHERE
+            rows = ix.rows_of_numbers(db.execute(words, {"term": word}).scalar() or [])
             found[rows[rows >= 0]] = True
         return found
 
@@ -619,7 +679,59 @@ class Ranking:
 
 
 def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> dict:
-    return page_of(db, rank(db, encoder, filters, mode), filters.page)
+    ranking = rank(db, encoder, filters, mode)
+    return {
+        **page_of(db, ranking, filters.page),
+        "hints": hints(db, ranking.index, filters, len(ranking)),
+    }
+
+
+def hints(db: Session, ix: Index, filters: SearchFilters, found: int) -> list[str]:
+    """Why a search found less than its sender may expect, for API clients and agents: they
+    see neither the website's name suggestions nor its filter labels, and read "0 jobs" as
+    "no such jobs" (a Nov 2026 chat transcript: "CeGaT" and "Neuro" found nothing, so the
+    assistant reported an empty market). Only what the index itself shows."""
+    notes = []
+    unknown = [name for name in filters.companies if name.lower() not in ix.companies]
+    for name in unknown[:3]:  # a query each
+        similar = list(
+            db.scalars(
+                select(Job.company_name)
+                .where(
+                    Job.closed_at.is_(None),
+                    func.lower(Job.company_name).contains(name.lower(), autoescape=True),
+                )
+                .group_by(Job.company_name)
+                .order_by(func.count().desc(), Job.company_name)
+                .limit(5)
+            )
+        )
+        if similar:
+            notes.append(
+                f"Kein Arbeitgeber heißt im Index genau „{name}“; companies verlangt den "
+                f"vollen Namen. Ähnlich: {'; '.join(similar)}."
+            )
+        else:
+            notes.append(
+                f"Kein Arbeitgeber mit „{name}“ im Namen hat gerade eine offene Stelle im "
+                "Index. Der Index deckt nicht alle Arbeitgeber ab; ob dort Stellen offen "
+                "sind, sagt das nicht."
+            )
+    if not found and filters.required_text:
+        if wanted(filters.q.strip()):
+            notes.append(
+                "Suchtext und Pflichttext zusammen finden nichts: Eine Stelle muss jeden "
+                "Pflichttext enthalten und zusätzlich zum Suchtext passen. Eines von beiden "
+                "weglassen."
+            )
+        if filters.text_scope != "title" and not all(
+            term.endswith("*") for term in filters.required_text
+        ):
+            notes.append(
+                "Pflichttext trifft in der Beschreibung nur ganze Wörter. Für Wortanfänge "
+                "einen Stern anhängen, z. B. „neuro*“."
+            )
+    return notes
 
 
 def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float):
@@ -649,12 +761,18 @@ def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float
     return rows[nearest], similarity
 
 
+ODER = re.compile(r"\boder\b", re.I)
+
+
 def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndarray:
     """Passing jobs that match the keywords, best first. All matches are ordered by title,
     company and place (title_vector, short and in the row), then by freshness; only the
     first SPREAD_LIMIT, all a search shows, get the full rank, which reads each job's whole
     search_vector (~4 KB, out of line). Up to SPREAD_LIMIT matches the order is exactly the
     full rank's."""
+    # "Demenz oder Alzheimer": websearch syntax knows only "or"; "oder" is a German stop
+    # word, dropped, which left both words required.
+    query = ODER.sub("or", query)
     tsquery = func.websearch_to_tsquery("german", query)
 
     def match():
