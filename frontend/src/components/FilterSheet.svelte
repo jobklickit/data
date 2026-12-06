@@ -97,6 +97,30 @@
     flag("salary_known", "Nur mit Gehaltsangabe"),
     flag("exclude_staffing", "Ohne Personaldienstleister"),
   ]);
+  // "Alle Filter": rows the backend already takes; empty rows are dropped server-side.
+  type ListKey = "required_text" | "excluded_text" | "companies" | "excluded_companies";
+  type PlaceKey = "locations" | "excluded_locations";
+  const radiiKey = {
+    locations: "location_radii",
+    excluded_locations: "excluded_location_radii",
+  } as const;
+  // The two lists must stay the same length (the API refuses a mismatch); a place from a
+  // URL without its own radius uses radius_km, as the backend does.
+  const radiiOf = (key: PlaceKey) =>
+    filters[key].map((_, i) => filters[radiiKey[key]][i] ?? filters.radius_km);
+  const advancedCount = $derived(
+    filters.locations.length +
+      filters.excluded_locations.length +
+      filters.required_text.length +
+      filters.excluded_text.length +
+      filters.companies.length +
+      filters.excluded_companies.length +
+      (filters.posted_days ? 1 : 0),
+  );
+  let moreOpen = $state(false);
+  $effect(() => {
+    if (open && advancedCount) moreOpen = true;
+  });
   const place = $derived(
     filters.location ||
       (typeof filters.latitude === "number" && typeof filters.longitude === "number"
@@ -115,6 +139,99 @@
         >{#if item.on}<Icon name="check" />{/if}{item.label}</button
       >{/each}
   </div>
+{/snippet}
+
+{#snippet removeButton(label: string, remove: () => void)}<button
+    class="btn btn-sm btn-quiet btn-icon"
+    type="button"
+    aria-label={label}
+    title={label}
+    onclick={remove}><Icon name="x" /></button
+  >{/snippet}
+
+{#snippet addButton(label: string, disabled: boolean, add: () => void)}<button
+    class="btn btn-sm btn-quiet add-row"
+    type="button"
+    {disabled}
+    onclick={add}><Icon name="plus" />{label}</button
+  >{/snippet}
+
+{#snippet list(
+  key: ListKey,
+  legend: string,
+  kind: "text" | "company",
+  max: number,
+  placeholder: string,
+)}
+  <fieldset class="field">
+    <legend>{legend}</legend>
+    {#each filters[key] as value, i (i)}
+      <div class="filter-row">
+        <label class="sr-only" for={`${key}-${i}`}>{legend} {i + 1}</label>
+        <input
+          id={`${key}-${i}`}
+          maxlength="100"
+          autocomplete="off"
+          {placeholder}
+          {value}
+          use:suggest={kind}
+          oninput={(event) => (filters[key][i] = event.currentTarget.value)}
+        />
+        {@render removeButton(`${legend} ${i + 1} entfernen`, () => {
+          filters[key] = filters[key].filter((_, j) => j !== i);
+        })}
+      </div>
+    {/each}
+    {@render addButton("Hinzufügen", filters[key].length >= max, () => {
+      filters[key] = [...filters[key], ""];
+    })}
+  </fieldset>
+{/snippet}
+
+{#snippet places(key: PlaceKey, legend: string)}
+  <fieldset class="field">
+    <legend>{legend}</legend>
+    {#each filters[key] as value, i (i)}
+      {@const radius = radiiOf(key)[i]}
+      <div class="filter-row">
+        <label class="sr-only" for={`${key}-${i}`}>{legend} {i + 1}</label>
+        <input
+          id={`${key}-${i}`}
+          maxlength="100"
+          autocomplete="off"
+          placeholder="Ort oder PLZ"
+          {value}
+          use:suggest={"place"}
+          oninput={(event) => (filters[key][i] = event.currentTarget.value)}
+        />
+        <label class="sr-only" for={`${key}-radius-${i}`}>Umkreis {i + 1}</label>
+        <select
+          id={`${key}-radius-${i}`}
+          value={radius}
+          onchange={(event) => {
+            const next = radiiOf(key);
+            next[i] = Number(event.currentTarget.value);
+            filters[radiiKey[key]] = next;
+          }}
+        >
+          {#each radii as option (option.km)}<option value={option.km}>{option.label}</option
+            >{/each}
+          {#if !radii.some((option) => option.km === radius)}<option value={radius}
+              >+{radius} km</option
+            >{/if}
+        </select>
+        {@render removeButton(`${legend} ${i + 1} entfernen`, () => {
+          const keep = (_: unknown, j: number) => j !== i;
+          filters[radiiKey[key]] = radiiOf(key).filter(keep);
+          filters[key] = filters[key].filter(keep);
+        })}
+      </div>
+    {/each}
+    {@render addButton("Ort hinzufügen", filters[key].length >= 5, () => {
+      filters[radiiKey[key]] = [...radiiOf(key), filters.radius_km];
+      filters[key] = [...filters[key], ""];
+    })}
+  </fieldset>
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (A click on the backdrop closes; Escape is the dialog's own.) -->
@@ -186,6 +303,41 @@
         <legend>Voraussetzungen und Gehalt</legend>
         {@render choices(requirements)}
       </fieldset>
+      <details class="more-filters" bind:open={moreOpen}>
+        <summary>Alle Filter{advancedCount ? ` (${advancedCount})` : ""}</summary>
+        {@render places("locations", "Weitere Orte")}
+        {@render places("excluded_locations", "Orte ausschließen")}
+        {@render list("required_text", "Muss enthalten", "text", 10, "z. B. Python oder neuro*")}
+        {@render list("excluded_text", "Darf nicht enthalten", "text", 10, "z. B. Vertrieb")}
+        <div class="field">
+          <span id="text-scope-label">Wörter suchen in</span>
+          <div class="seg" role="group" aria-labelledby="text-scope-label">
+            {#each [{ value: "both", label: "Überall" }, { value: "title", label: "Nur Titel" }] as const as scope (scope.value)}<button
+                type="button"
+                aria-pressed={filters.text_scope === scope.value}
+                onclick={() => (filters.text_scope = scope.value)}>{scope.label}</button
+              >{/each}
+          </div>
+        </div>
+        {@render list("companies", "Nur diese Unternehmen", "company", 20, "Name des Arbeitgebers")}
+        {@render list(
+          "excluded_companies",
+          "Unternehmen ausblenden",
+          "company",
+          20,
+          "Name des Arbeitgebers",
+        )}
+        <div class="field">
+          <span id="posted-label">Veröffentlicht</span>
+          <div class="seg" role="group" aria-labelledby="posted-label">
+            {#each [{ days: null, label: "Beliebig" }, { days: 1, label: "24 Std." }, { days: 7, label: "7 Tage" }, { days: 30, label: "30 Tage" }] as option (option.label)}<button
+                type="button"
+                aria-pressed={filters.posted_days === option.days}
+                onclick={() => (filters.posted_days = option.days)}>{option.label}</button
+              >{/each}
+          </div>
+        </div>
+      </details>
     </div>
     <footer><button class="btn" type="submit">{applyLabel}</button></footer>
   </form>

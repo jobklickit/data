@@ -290,6 +290,38 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
+  await t.test("Alle Filter adds places with radii, words and employers", async () => {
+    await setup("/?locations=Ulm");
+    const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
+    const add = (legend) =>
+      [...window.document.querySelectorAll("#filter-sheet fieldset")]
+        .find((node) => node.querySelector("legend")?.textContent.trim() === legend)
+        .querySelector(".add-row")
+        .click();
+    find("#filters-open").click();
+    await runtime.tick();
+    assert.equal(find(".more-filters").open, true, "opens when the URL already has one");
+    add("Weitere Orte");
+    add("Darf nicht enthalten");
+    add("Unternehmen ausblenden");
+    await runtime.tick();
+    input("#locations-1", "Tübingen");
+    const radius = find("#locations-radius-1");
+    radius.value = "50";
+    radius.dispatchEvent(new window.Event("change", { bubbles: true }));
+    input("#excluded_text-0", "Vertrieb");
+    input("#excluded_companies-0", "Acme GmbH");
+    await runtime.tick();
+    find("#filter-sheet footer button").click();
+    await waitFor(() => searches().length === 2);
+    const params = searches().at(-1).url.searchParams;
+    assert.deepEqual(params.getAll("locations"), ["Ulm", "Tübingen"]);
+    assert.deepEqual(params.getAll("location_radii"), ["25", "50"]);
+    assert.deepEqual(params.getAll("excluded_text"), ["Vertrieb"]);
+    assert.deepEqual(params.getAll("excluded_companies"), ["Acme GmbH"]);
+    await cleanup();
+  });
+
   await t.test("an unchanged apply closes the sheet without a new search", async () => {
     await setup();
     find("#filters-open").click();

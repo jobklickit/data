@@ -947,6 +947,26 @@ main {
   background: var(--surface);
   box-shadow: var(--shadow-lift);
 }
+.more-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.more-filters summary {
+  color: var(--text);
+}
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.filter-row select {
+  width: auto;
+  flex: 0 0 auto;
+}
+.add-row {
+  align-self: flex-start;
+}
 .sheet-body > footer {
   padding: 16px 24px 24px;
   border-top: 1px solid var(--line-soft);
