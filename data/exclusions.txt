@@ -22,3 +22,5 @@ https://join.vector.com/
 https://flagma.ch
 # It's a jobboard (Nov 2026)
 https://www.select-gmbh.de
+# Dummy website (Dec 2026)
+https://demorecruiting.jobs.personio.com

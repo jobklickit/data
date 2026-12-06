@@ -53,7 +53,7 @@ current robots policy again; a historical successful probe does not authorize ac
 | Workable | `https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Public widget JSON of published jobs with descriptions and country codes; `apply.workable.com` robots allowed all paths in the 28 October 2026 probe. Hidden locations are skipped. |
 | Lever | `https://api.lever.co/v0/postings/{slug}?mode=json`; EU tenants `api.eu.lever.co` | Public JSON of every published posting with description sections, locations and country; `api.lever.co` robots allowed all paths with a one-second crawl delay in the 31 October 2026 probe. The feed carries no employer name, so the board keeps its slug. Live check: 120 postings for `sonarsource`, equal to the feed. |
 | Ashby | Board page `https://jobs.ashbyhq.com/{slug}` (`window.__appData`), then `/{slug}/{id}` | The board page embeds the job list (title, location names, workplace type); each job page carries JSON-LD JobPosting. `jobs.ashbyhq.com` robots disallows `/api/`, `/b/` and `/meeting/`; the API host answered 401, so it is not used. All tenants share one host. Postings whose listed places all name a non-DACH country are not fetched, and at most 200 job pages are read per board. Live check (31 October 2026): 38 of 41 voize postings, the other three listed abroad. |
-| JOIN | Company page `https://join.com/companies/{slug}` (`__NEXT_DATA__`), then its job pages; companies from `https://join.com/companies/sitemap.xml` | The company page embeds the job list; each job page carries JSON-LD JobPosting. robots.txt names the company sitemap and disallowed only `/*/lp/` in the 20 November 2026 probe; the job sitemaps answer with a Cloudflare challenge and are not used. All companies share one host. Live check (20 November 2026): 11 postings for `hurra`, equal to its list pages. |
+| JOIN | Company page `https://join.com/companies/{slug}` (`__NEXT_DATA__`), then its job pages; companies from `https://join.com/companies/sitemap.xml` | The company page embeds the job list; each job page carries JSON-LD JobPosting. About one company page in four carries the list in `island-page-data` instead of `__NEXT_DATA__` (seen 30 November 2026: 14 of some 60 boards failed on it, among them DaVita with 55 postings); both are read. robots.txt names the company sitemap and disallowed only `/*/lp/` in the 20 November 2026 probe; the job sitemaps answer with a Cloudflare challenge and are not used. All companies share one host. Live check (20 November 2026): 11 postings for `hurra`, equal to its list pages. |
 | BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
 | Workday | Tenant host `https://{tenant}.wd{n}.myworkdayjobs.com/`; its robots.txt names `/{site}/siteMap.xml` for each career site | Robots allows the career sites and names their sitemaps (probed 22 November 2026 on Agilent and Roche; the 401 of 28 October no longer applies). A sitemap lists every open posting (Roche: 1,197 URLs, equal to the board's own total) and each job page carries JSON-LD JobPosting, so the generic adapter reads the tenant from its bare host (partial): 84 of Agilent's 100 postings in one run. Workday answers 429 after about a hundred requests and then for more than ten minutes, robots.txt included, so a large board fills over several crawls, at most `GENERIC_MAX_JOB_PAGES` pages each. WDC 2024-12 lists about 95 tenants; others are added by link (`make add`). There is no Workday adapter and no Common Crawl pattern. |
 | rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
@@ -307,6 +307,34 @@ address is on the employer's own domain: add a link to the board to `data/exclus
 (and take it out of `sources/links.txt`), then run `make sources` and seed.
 The next crawl closes the open jobs of every disabled board.
 
+### Asking for access
+
+Employers we cannot read and want are kept by hand in
+[`data/outreach.txt`](../data/outreach.txt): link, state (`ask`, `asked`, `granted`,
+`refused`), date and what blocks the board. No names or addresses of people; the mail
+thread is the record. `make dashboard` reads the configured database and writes
+the gitignored `data/dashboard.html`, which is never served: boards by the outcome of their
+last crawl, the failed ones board by board, and one table of access to request, with a
+mail draft for each `ask`. That table holds the lines of `outreach.txt` and, as `ask`, every
+board the crawl found refused by robots.txt or a 403 (most postings ever seen first) plus
+one row per shared platform whose 403 kept its boards from being requested
+(`PlatformBlocked`). A board written to gets a line in `outreach.txt`, which then replaces
+the crawl's row. The exclusions with their reasons close the page.
+
+A grant is no switch in the crawler, and a disallow is never read past. The employer
+either allows `User-agent: OffeneJobsuche` in its robots.txt, which the next crawl reads,
+or names a feed, which goes to `make add`. A refusal goes to `make exclude`.
+
+Only `RobotsDisallowed` and `Forbidden` (any 403, for robots.txt or a page) are changed by
+asking. Until 30 November 2026 a 403 was one `HTTPStatusError` among others, and a
+disallow was filed as `CrawlDenied` together with unreadable robots.txt
+(`RobotsUnavailable` since) and long cooldowns (`Throttled`). A generic board whose start
+page is allowed while robots.txt disallows the pages behind it ends `partial`; its run then
+carries the warning `robots_disallowed`, and the page lists it to ask when it has no open
+job (awo-ulm.de, bbb-ingenieure.de and pgn-architekten.de in the crawl of 30 November 2026).
+Before the split: of eight Personio boards filed that way, seven allowed every path
+in their robots.txt that day and two feeds fetched answered 200 with postings.
+
 ## Shared HTTP behavior
 
 - A real `CRAWLER_CONTACT_URL` is required. The User-Agent identifies `OffeneJobsuche`
@@ -326,6 +354,10 @@ The next crawl closes the open jobs of every disabled board.
 - For whole-board feeds, ETag/Last-Modified validators are committed only with a
   successfully parsed complete snapshot; a 304 refreshes known membership dates.
   Generic/SuccessFactors multi-resource crawls request bodies unconditionally.
+- A site and its `www.` host are one origin for same-origin discovery, each under its own
+  robots.txt. Discovery lists hosts without `www.`: of 25 boards sampled on 30 November 2026
+  that had failed as `MovedAway`, 22 only redirected there. With the rule 16 of the 25
+  were read and 5 gave postings (17, at a budget of 8 pages).
 - Redirects are checked individually. Private destinations and configured commercial
   job-board domains, including LinkedIn, StepStone and Indeed, are rejected. A domain
   denylist cannot identify every commercial board; registry and destination review
@@ -355,6 +387,7 @@ more specific input. Unsupported localities can still reduce ingestion coverage.
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings`, then `/{postingId}` | API-host robots disallowed crawling. A documented endpoint alone does not satisfy this project's access policy. [Vendor documentation](https://developers.smartrecruiters.com/docs/endpoints). |
 
 | Following links from a company page to its job board | Fetch a homepage, its career page, and read the outbound links for a supported ATS | Measured on the BIOPRO directory, 22 November 2026: of 40 homepages without a career host, 31 could be read, 20 had a career page and 1 led to a supported ATS (Personio); the others list jobs as plain HTML. From 25 career hosts, no link led to a board not already found by its CNAME; `careers.agilent.com` links to Workday (`myworkdayjobs.com`), which is read through the sitemaps its robots.txt names. A lower bound: only `<a>` and iframe links of the homepage and two career pages were read. At extraction that is about 2,000 requests for some 25 boards; inside the generic adapter it would cost none, since those pages are fetched anyway. Measured, not built. |
+| Reading career pages that list jobs as plain HTML | Take the ads from a career page without JobPosting and without a job sitemap | Measured on 30 November 2026 on 60 of the 11,873 generic boards whose last crawl was partial and left no open job (12 pages each): 27 show job ads as plain HTML (three or more "(m/w/d)" mentions, no markup), 24 show no sign of an ad on the pages read, 5 carry JobPosting markup that is rightly dropped (no title or description, or expired in 2019), 3 fail now, at least 1 links to Workday. So nothing here is a parser fault, and about half would need the text exception widened to pages no sitemap lists. Of those 27, read again with 25 pages each, 18 give every ad a page of its own with "(m/w/d)" or the like in `<title>` or `<h1>`: 120 such pages, all read by `text_posting` as it is (1,000 to 4,800 characters of text, median 2,600), 38 with a postcode and city, 37 with the marker only in `<h1>` (the `<title>` is then sometimes just the site name). The other 9 keep all ads on one page or name them without such a marker. What these pages lack is not text but an inventory: nothing says when an ad is gone except its link leaving the career page or a 404. Measured, not built. |
 
 Scheduled source polling and nationwide completeness
 remain future work.
