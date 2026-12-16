@@ -53,7 +53,7 @@ def an_index(*jobs, described=None):
                 job.get("currency"),
                 job.get("period"),
                 job.get("countries", ["DE"]),
-                job.get("company", "beispiel gmbh").lower(),
+                job.get("company", "beispiel gmbh"),
                 job.get("place", "berlin").lower(),
                 job.get("title", "stelle").lower(),
                 "content",
@@ -474,17 +474,42 @@ def test_a_trailing_star_asks_the_full_text_index_for_word_beginnings():
     assert passing(db, ix, excluded_text=["neuro*"]) == [2]
 
 
+def test_employer_suggestions_rank_exact_then_prefix_then_substring_without_queries():
+    db, ix = an_index(
+        *[
+            {"company": name}
+            for name in [
+                "Robert Bosch GmbH",
+                "Robert Bosch GmbH",
+                "Robert Bosch GmbH",
+                "Bosch Engineering",
+                "BOSCH ENGINEERING",
+                "Bosch",
+                "Elsewhere",
+            ]
+        ]
+    )
+    db.reset_mock()
+    assert ix.suggest_companies(" BOSCH ") == [
+        ("Bosch", 1),
+        ("Bosch Engineering", 2),
+        ("Robert Bosch GmbH", 3),
+    ]
+    assert ix.suggest_companies("bosch", limit=1) == [("Bosch", 1)]
+    assert ix.suggest_companies("   ") == []
+    assert ix.suggest_companies("%_") == []
+    assert not db.mock_calls
+
+
 def test_hints_name_what_a_client_cannot_see_and_stay_silent_otherwise():
-    db, ix = an_index({"company": "Robert Bosch GmbH", "title": "Neuroradiologe"})
+    _, ix = an_index({"company": "Robert Bosch GmbH", "title": "Neuroradiologe"})
 
     def said(found, **filters):
-        return search_module.hints(db, ix, SearchFilters.model_validate(filters), found)
+        return search_module.hints(ix, SearchFilters.model_validate(filters), found)
 
     assert said(1) == said(0) == []
     assert said(1, companies=["robert bosch gmbh"], required_text=["x"]) == []
-    db.scalars.return_value = ["Robert Bosch GmbH"]
     assert "Ähnlich: Robert Bosch GmbH" in said(0, companies=["Bosch"])[0]
-    db.scalars.return_value = []
     (unknown,) = said(0, companies=["CeGaT"])
     assert "CeGaT" in unknown and "deckt nicht alle Arbeitgeber ab" in unknown
     # Nothing found with a text filter: say how it matches, and that q narrows it further.

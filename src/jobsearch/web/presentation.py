@@ -177,10 +177,23 @@ def filter_chips(filters: SearchFilters) -> list[dict[str, str]]:
     def add(label, **changes):
         chips.append({"label": label, "url": search_url(filters, page=1, **changes)})
 
-    if filters.location:
-        add(f"{filters.location} · {filters.radius_km} km", location="")
-    elif filters.latitude is not None:
-        add(f"Browserstandort · {filters.radius_km} km", latitude=None, longitude=None)
+    default_radius = SearchFilters.model_fields["radius_km"].default
+    custom_radius = filters.radius_km != default_radius
+    origin = filters.location or ("Browserstandort" if filters.latitude is not None else "")
+    if origin:
+        # Removing the origin also clears its radius. Extra places have independent radii.
+        add(
+            origin if custom_radius else f"{origin} · {default_radius} km",
+            location="",
+            latitude=None,
+            longitude=None,
+            radius_km=default_radius,
+        )
+    if custom_radius:
+        label = f"Umkreis: {filters.radius_km} km"
+        if not origin:
+            label += " (Ort fehlt)"
+        add(label, radius_km=default_radius)
     for names_key, radii_key, prefix in (
         ("locations", "location_radii", ""),
         ("excluded_locations", "excluded_location_radii", "Ausgeschlossen: "),

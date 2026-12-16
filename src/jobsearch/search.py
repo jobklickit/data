@@ -684,30 +684,19 @@ def search(
     ranking = rank(db, encoder, filters, mode)
     return {
         **page_of(db, ranking, filters.page, grouped=grouped),
-        "hints": hints(db, ranking.index, filters, len(ranking)),
+        "hints": hints(ranking.index, filters, len(ranking)),
     }
 
 
-def hints(db: Session, ix: Index, filters: SearchFilters, found: int) -> list[str]:
+def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
     """Why a search found less than its sender may expect, for API clients and agents: they
     see neither the website's name suggestions nor its filter labels, and read "0 jobs" as
     "no such jobs" (a Nov 2026 chat transcript: "CeGaT" and "Neuro" found nothing, so the
     assistant reported an empty market). Only what the index itself shows."""
     notes = []
     unknown = [name for name in filters.companies if name.lower() not in ix.companies]
-    for name in unknown[:3]:  # a query each
-        similar = list(
-            db.scalars(
-                select(Job.company_name)
-                .where(
-                    Job.closed_at.is_(None),
-                    func.lower(Job.company_name).contains(name.lower(), autoescape=True),
-                )
-                .group_by(Job.company_name)
-                .order_by(func.count().desc(), Job.company_name)
-                .limit(5)
-            )
-        )
+    for name in unknown[:3]:
+        similar = [company for company, _ in ix.suggest_companies(name, limit=5)]
         if similar:
             notes.append(
                 f"Kein Arbeitgeber heißt im Index genau „{name}“; companies verlangt den "

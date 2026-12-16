@@ -17,6 +17,7 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from heapq import nsmallest
 from uuid import UUID
 
 import numpy as np
@@ -43,7 +44,7 @@ JOBS = text("""
            j.offer_type, j.remote_type, j.entry_level, j.is_staffing_agency IS TRUE,
            'full_time' = ANY (j.employment_type), 'part_time' = ANY (j.employment_type),
            coalesce(j.salary_min, j.salary_max)::float8, j.salary_currency, j.salary_period,
-           j.countries, lower(j.company_name), lower(j.location_text), lower(j.title),
+           j.countries, j.company_name, lower(j.location_text), lower(j.title),
            j.content_hash, j.opportunity_key
     FROM jobs j WHERE j.closed_at IS NULL
 """)
@@ -124,6 +125,8 @@ class Index:
     currencies: Codes
     periods: Codes
     companies: Codes
+    company_names: list[str]  # original spelling per case-insensitive company code
+    company_counts: np.ndarray
     places: Codes
     titles: bytes  # lowercased, UTF-8, separated by NUL
     title_start: np.ndarray  # where each row's title starts in `titles`
@@ -172,6 +175,21 @@ class Index:
         out = np.zeros(self.count, bool)
         out[rows] = True
         return out
+
+    def suggest_companies(self, text: str, limit: int = 10) -> list[tuple[str, int]]:
+        """Search distinct employers instead of grouping the jobs table on each keystroke."""
+        term = text.strip().lower()
+        if not term:
+            return []
+        matches = (
+            (name != term, not name.startswith(term), -int(self.company_counts[code]), name, code)
+            for name, code in self.companies.items()
+            if term in name
+        )
+        return [
+            (self.company_names[code], -negative_count)
+            for _, _, negative_count, _, code in nsmallest(limit, matches)
+        ]
 
     def title_has(self, term: str) -> np.ndarray:
         """Jobs whose lowercased title contains the term, literally."""
@@ -322,6 +340,14 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ids, columns, titles = [], [], []
     offers, remotes, currencies, periods, companies, places = (Codes() for _ in range(6))
     country, country_codes, country_rows, stateless = Codes(), [], [], []
+    ix.company_names = []
+
+    def company_code(name: str) -> int:
+        code = companies[name.lower()]
+        if code == len(ix.company_names):
+            ix.company_names.append(name)
+        return code
+
     count = 0
     for c in chunks(db, JOBS):
         ids.append(b"".join(c[0]))
@@ -338,7 +364,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
                 np.array([np.nan if amount is None else amount for amount in c[9]], float),
                 currencies.of(c[10]),
                 periods.of(c[11]),
-                companies.of(c[13]),
+                np.fromiter(map(company_code, c[13]), np.int32, len(c[13])),
                 places.of(c[14]),
                 np.array([hash(content) for content in c[16]], np.int64),
                 np.array([key or b"" for key in c[17]], "S16"),
@@ -375,6 +401,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         if columns
         else [np.empty(0, kind) for kind in [*kinds, "S16"]]
     )
+    ix.company_counts = np.bincount(ix.company)
     ix.opportunity = opportunity_rows(opportunity_keys, ix.place)
     ix.offers, ix.remotes, ix.currencies, ix.periods, ix.companies, ix.places = (
         offers,

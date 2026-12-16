@@ -45,6 +45,8 @@ function job(id, filters) {
   };
   return {
     ...bookmark,
+    posted_at: id === ids[0] ? "2019-04-19T12:00:00Z" : new Date().toISOString(),
+    first_seen_at: new Date().toISOString(),
     snippet: "Computer reparieren und Netzwerke betreuen.",
     source: "personio",
     offer_type: "ausbildung",
@@ -134,7 +136,6 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     "HTMLButtonElement",
     "HTMLAnchorElement",
     "Event",
-    "CustomEvent", // "suggestpick"; Node's own CustomEvent never reaches happy-dom listeners
     "MouseEvent",
     "KeyboardEvent",
     "MutationObserver",
@@ -255,6 +256,27 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
+  await t.test("old postings keep the last observation without a misleading age", async () => {
+    await setup();
+    assert.equal(window.document.querySelector(`#job-${ids[0]} .job-age`), null);
+    assert.doesNotMatch(find(".preview-pane .facts").textContent, /Veröffentlicht|Zuerst gesehen/);
+    assert.equal(find(".preview-pane .source time").getAttribute("datetime"), stamp);
+    assert.equal(find(`#job-${ids[1]} .job-age`).textContent, "heute");
+    find(`#job-${ids[1]}`).click();
+    await runtime.tick();
+    assert.match(find(".preview-pane .facts").textContent, /Veröffentlicht\s*heute/);
+    await cleanup();
+  });
+
+  await t.test("a verbose search link keeps only active filters in the address bar", async () => {
+    await setup(
+      "/?q=&location=&radius_km=25&include_remote_anywhere=false&exclude_location_mode=workplace&located_only=false&text_scope=both&countries=DE&countries=AT&countries=CH&min_similarity=0.82&entry_level=false&posted_days=1&salary_known=false&sort=relevance&exclude_staffing=true&page=1",
+    );
+    assert.equal(window.location.search, "?posted_days=1&exclude_staffing=true");
+    assert.equal(requests.filter((item) => item.url.pathname === "/web/search").length, 1);
+    await cleanup();
+  });
+
   await t.test("the filter sheet applies its choices at once and only on submit", async () => {
     await setup();
     const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
@@ -285,7 +307,7 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(params.get("salary_known"), "true");
     assert.equal(params.get("location"), "Tübingen");
     assert.equal(params.get("radius_km"), "10");
-    assert.equal(window.location.search, "?" + params);
+    assert.equal(window.location.search, searchURL(parseFilters(params.toString())).slice(1));
     assert.equal(find("#filter-sheet").open, false);
     await cleanup();
   });
@@ -358,24 +380,47 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
-  await t.test("scrolling on appends the next page; picking an appended job is local", async () => {
-    await setup("/", { more: true });
-    const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
-    assert.match(find(".list-foot").textContent.replace(/\s+/g, " "), /2 von 4 angezeigt/);
-    button("Mehr laden").click(); // happy-dom has no IntersectionObserver; the button is the same
-    await waitFor(() => window.document.querySelectorAll(".job-row").length === 4);
-    assert.equal(searches().at(-1).url.searchParams.get("page"), "2");
-    assert.match(find(".list-foot").textContent.replace(/\s+/g, " "), /Alle 4 angezeigt/);
-    const before = searches().length;
-    const appended = find(`#job-${ids[3]}`);
-    assert.equal(new URL(appended.href).searchParams.get("page"), "1", "page 1's URL");
-    appended.click();
-    await runtime.tick();
-    assert.equal(find(".preview-pane .job-card-title").textContent.trim(), "Stelle 4");
-    assert.equal(searches().length, before, "no request for an appended job");
-    assert.equal(window.document.querySelectorAll(".job-row").length, 4);
-    await cleanup();
-  });
+  await t.test(
+    "the footer stays reachable until Mehr laden is clicked; appended jobs open locally",
+    async () => {
+      const original = window.IntersectionObserver;
+      window.IntersectionObserver = class extends Observer {
+        observe(target) {
+          this.callback([{ target, isIntersecting: true }]);
+        }
+        constructor(callback) {
+          super();
+          this.callback = callback;
+        }
+      };
+      try {
+        await setup("/", { more: true });
+        await runtime.tick();
+      } finally {
+        if (original) window.IntersectionObserver = original;
+        else delete window.IntersectionObserver;
+      }
+      const searches = () => requests.filter((item) => item.url.pathname === "/web/search");
+      assert.match(find(".list-foot").textContent.replace(/\s+/g, " "), /2 von 4 angezeigt/);
+      assert.equal(searches().length, 1);
+      find('a.skip[href="#seitenuebersicht"]');
+      find('#seitenuebersicht a[href="/info/impressum"]');
+      find('#seitenuebersicht a[href="/info/datenschutz"]');
+      button("Mehr laden").click();
+      await waitFor(() => window.document.querySelectorAll(".job-row").length === 4);
+      assert.equal(searches().at(-1).url.searchParams.get("page"), "2");
+      assert.match(find(".list-foot").textContent.replace(/\s+/g, " "), /Alle 4 angezeigt/);
+      const before = searches().length;
+      const appended = find(`#job-${ids[3]}`);
+      assert.equal(new URL(appended.href).searchParams.get("page"), "2", "link to the job’s page");
+      appended.click();
+      await runtime.tick();
+      assert.equal(find(".preview-pane .job-card-title").textContent.trim(), "Stelle 4");
+      assert.equal(searches().length, before, "no request for an appended job");
+      assert.equal(window.document.querySelectorAll(".job-row").length, 4);
+      await cleanup();
+    },
+  );
 
   await t.test("place fields offer postcode suggestions from the server", async () => {
     await setup();
@@ -406,41 +451,48 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
-  await t.test("the search box suggests employers and adds a picked one as a filter", async () => {
+  await t.test("free text never requests suggestions or becomes an employer filter", async () => {
     await setup();
+    const query = "Computer reparieren ohne Studium";
+    find("#q").focus();
+    input("#q", query);
+    await delay(250);
+    assert.equal(
+      requests.some(({ url }) => url.pathname === "/web/suggest"),
+      false,
+    );
+    assert.equal(window.document.querySelector("#search-form .suggest-list"), null);
+    find('#search-form button[type="submit"]').click();
+    await waitFor(() => requests.some(({ url }) => url.searchParams.get("q") === query));
+    const search = requests.at(-1).url;
+    assert.equal(search.pathname, "/web/search");
+    assert.equal(search.searchParams.has("companies"), false);
+    assert.equal(find("#q").value, query);
+    await cleanup();
+  });
+
+  await t.test("only explicit employer fields suggest companies", async () => {
+    await setup("/?companies=Bosch");
     responder = (
       (previous) => (parsed) =>
         parsed.pathname === "/web/suggest"
           ? [{ value: "Robert Bosch GmbH", label: "12 offen" }]
           : previous(parsed)
     )(responder);
-    input("#q", "Werkstudent Bos");
-    find("#q").focus();
-    await waitFor(
-      () => window.document.querySelectorAll('.suggest-list [role="option"]').length === 1,
-    );
-    assert.equal(
-      find('.suggest-list [role="option"]').textContent,
-      "Robert Bosch GmbHUnternehmen, 12 offen",
-    );
-    const iconOf = (node) => node.querySelector("svg path").getAttribute("d");
-    assert.ok(iconOf(find('.suggest-list [role="option"]')).startsWith("M6 2h12"), "building");
-    const suggestion = requests.find((item) => item.url.pathname === "/web/suggest");
-    assert.equal(suggestion.url.searchParams.get("kind"), "company");
-    assert.equal(suggestion.url.searchParams.get("q"), "Bos", "only the word being typed");
-    const searches = requests.filter((item) => item.url.pathname === "/web/search").length;
-    find("#q").dispatchEvent(
-      new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
-    );
-    find("#q").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await waitFor(
-      () => requests.filter((item) => item.url.pathname === "/web/search").length > searches,
-    );
-    const search = requests.filter((item) => item.url.pathname === "/web/search").at(-1);
-    assert.deepEqual(search.url.searchParams.getAll("companies"), ["Robert Bosch GmbH"]);
-    assert.equal(search.url.searchParams.get("q"), "Werkstudent");
+    find("#filters-open").click();
     await runtime.tick();
-    assert.equal(find("#q").value, "Werkstudent", "the half-typed word leaves the text");
+    const field = find("#companies-0");
+    field.focus();
+    input("#companies-0", "Robert Bos");
+    await waitFor(() => window.document.querySelector('.suggest-list [role="option"]'));
+    const suggestion = requests.find(({ url }) => url.pathname === "/web/suggest");
+    assert.equal(suggestion.url.searchParams.get("kind"), "company");
+    assert.equal(suggestion.url.searchParams.get("q"), "Robert Bos");
+    for (const key of ["ArrowDown", "Enter"])
+      field.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }));
+    assert.equal(field.value, "Robert Bosch GmbH");
+    find("#filter-sheet footer button").click();
+    await waitFor(() => requests.at(-1).url.searchParams.get("companies") === "Robert Bosch GmbH");
     await cleanup();
   });
 

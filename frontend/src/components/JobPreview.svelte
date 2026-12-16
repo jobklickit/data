@@ -6,7 +6,9 @@
     const since = new Date(job.posted_at || job.first_seen_at);
     if (!Number.isFinite(since.getTime())) return "";
     const day = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
-    const days = Math.max(0, Math.round((day(now) - day(since)) / 86_400_000));
+    const days = (day(now) - day(since)) / 86_400_000;
+    // Employers can reuse an old posting for a new intake. Only highlight recent dates.
+    if (days < 0 || days > 30) return "";
     return days === 0 ? "heute" : days === 1 ? "gestern" : `vor ${days} Tagen`;
   }
   // Similarity of the semantic search, when the hit came from it; never a rank as a percent.

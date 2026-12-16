@@ -11,6 +11,7 @@
   import { getConfig, getJob, getSearch, getStats, RequestError } from "./lib/api";
   import {
     cloneFilters,
+    compactParams,
     defaultFilters,
     parseFilters,
     searchURL,
@@ -124,12 +125,21 @@
   }
   async function load(url: URL, push: boolean) {
     if (!config) return;
+    if (url.pathname === "/" || url.pathname.startsWith("/jobs/")) {
+      url.search = compactParams(url.searchParams, config.defaults).toString();
+      if (!push && url.href !== window.location.href)
+        window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    }
     const parsed = parseFilters(url.search, config.defaults);
+    const selected = url.searchParams.get("selected");
     const preserveSelection =
       url.pathname === "/" &&
       path === "/" &&
       view !== null &&
-      serializeFilters(view.filters).toString() === serializeFilters(parsed).toString();
+      (parsed.page === view.filters.page ||
+        (selected && view.results.some((job) => job.id === selected))) &&
+      serializeFilters({ ...view.filters, page: parsed.page }).toString() ===
+        serializeFilters(parsed).toString();
     controller?.abort();
     if (preserveSelection && view) {
       // Same search, different row: every result is already here, so no request is needed.
@@ -139,10 +149,9 @@
       currentURL = url;
       loading = false;
       error = "";
-      const id = url.searchParams.get("selected");
       view = {
         ...view,
-        selected_job: view.results.find((job) => job.id === id) || view.results[0] || null,
+        selected_job: view.results.find((job) => job.id === selected) || view.results[0] || null,
       };
       return;
     }
@@ -163,7 +172,7 @@
     try {
       if (url.pathname === "/") {
         view = null;
-        const next = await getSearch(parsed, url.searchParams.get("selected"), controller.signal);
+        const next = await getSearch(parsed, selected, controller.signal);
         if (disposed || request !== sequence) return;
         view = next;
         if (next.index_summary) summary = next.index_summary;
@@ -289,14 +298,6 @@
       loading = false;
     }
   }
-  // An employer picked in the search box: the same filter as "Nur diese Unternehmen".
-  function addCompany(name: string) {
-    const known = draft.companies.some(
-      (c) => c.toLocaleLowerCase("de") === name.toLocaleLowerCase("de"),
-    );
-    if (!known) draft.companies = [...draft.companies, name];
-    apply();
-  }
   function apply() {
     const next = cloneFilters($state.snapshot(draft));
     next.page = 1;
@@ -367,6 +368,7 @@
   ></svelte:head
 >
 <a class="skip" href="#inhalt">Zum Inhalt</a>
+<a class="skip" href="#seitenuebersicht">Zur Seitenübersicht</a>
 <div class="app-shell">
   <header class="pw site-header">
     <a class="brand" href="/">jobklick.it</a>
@@ -404,7 +406,7 @@
           <span class="eyebrow">Offene Jobsuche, ohne Konto</span>
           <h1>Was möchtest du machen?</h1>
         </div>
-        <QueryForm bind:query={draft.q} onSearch={apply} onCompany={addCompany} />
+        <QueryForm bind:query={draft.q} onSearch={apply} />
         <ul class="filter-bar" aria-label="Aktive Filter">
           {#each view?.active_filters ?? [] as active (active.label + active.url)}<li>
               <a
@@ -466,7 +468,7 @@
       {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
     {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
   </main>
-  <footer class="pw site-footer">
+  <footer class="pw site-footer" id="seitenuebersicht" tabindex="-1">
     <nav aria-label="Seitenübersicht">
       <a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a
         href="/statistik">Statistik</a

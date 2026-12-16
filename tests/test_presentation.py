@@ -189,9 +189,33 @@ def test_geography_policy_chips_change_only_the_policy_and_reset_page(label, key
     assert query["page"] == ["1"]
 
 
+def test_radius_chip_resets_only_the_main_radius():
+    filters = geography_filters(location="Stuttgart")
+    query = chip_query(filters, "Umkreis: 40 km")
+    assert query["location"] == ["Stuttgart"]
+    assert query["radius_km"] == ["25"]
+    assert query["page"] == ["1"]
+    assert query["location_radii"] == ["10", "75", "25"]
+    assert query["excluded_location_radii"] == ["5", "50", "20"]
+    assert query["q"] == [filters.q]
+    removed = chip_query(filters, "Stuttgart")
+    assert "location" not in removed and removed["radius_km"] == ["25"]
+    assert chip_query(geography_filters(), "Umkreis: 40 km")["latitude"] == ["48.47"]
+
+
+def test_radius_without_origin_is_explicit_and_default_radius_is_not_redundant():
+    assert not filter_chips(SearchFilters())
+    filters = SearchFilters(radius_km=50)
+    assert chip_query(filters, "Umkreis: 50 km (Ort fehlt)")["radius_km"] == ["25"]
+    assert [chip["label"] for chip in filter_chips(SearchFilters(location="Bonn"))] == [
+        "Bonn · 25 km"
+    ]
+
+
 def test_removing_browser_origin_keeps_other_geographic_choices_and_remote_union():
     filters = geography_filters()
-    query = chip_query(filters, "Browserstandort · 40 km")
+    query = chip_query(filters, "Browserstandort")
+    assert query["radius_km"] == ["25"]
     assert "latitude" not in query and "longitude" not in query
     assert query["locations"] == filters.locations
     assert query["location_radii"] == ["10", "75", "25"]

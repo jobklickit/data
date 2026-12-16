@@ -13,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
-from sqlalchemy import String, func, literal, select
+from sqlalchemy import func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from starlette.concurrency import run_in_threadpool
 
@@ -626,19 +626,8 @@ def web_suggest(
     if kind == "place":
         return place_suggestions(prefix)
     if kind == "company":
-        # Names of employers with open jobs, most open jobs first; a word inside the name
-        # also matches ("Bosch" finds "Robert Bosch GmbH").
-        query = (
-            select(Job.company_name, func.count().cast(String))
-            .where(
-                Job.closed_at.is_(None),
-                func.lower(Job.company_name).contains(prefix, autoescape=True),
-            )
-            .group_by(Job.company_name)
-            .order_by(func.count().desc(), Job.company_name)
-        )
         with session() as db:
-            rows = db.execute(query.limit(10)).all()
+            rows = index.current(db).suggest_companies(prefix)
         return [{"value": name, "label": f"{count} offen"} for name, count in rows]
     else:
         # ponytail: splits open job titles per request; precompute a word table if jobs reach ~100k.

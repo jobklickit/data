@@ -95,6 +95,23 @@ export function serializeFilters(filters: Filters): URLSearchParams {
   return params;
 }
 
+// Keep API requests explicit. Browser links only need deviations from the defaults.
+export function compactParams(params: URLSearchParams, defaults: Filters = defaultFilters) {
+  const result = new URLSearchParams(params);
+  for (const [key, baseline] of Object.entries(defaults)) {
+    if (!result.has(key)) continue;
+    const values = result.getAll(key);
+    if (Array.isArray(baseline)) {
+      if (values.length === baseline.length && values.every((v, i) => v === String(baseline[i])))
+        result.delete(key);
+    } else if (values.length === 1 && baseline !== null) {
+      const value = typeof baseline === "boolean" ? values[0].toLowerCase() : values[0];
+      if (value === String(baseline)) result.delete(key);
+    }
+  }
+  return result;
+}
+
 export function searchURL(
   filters: Filters,
   changes: Partial<Filters> & { selected?: string | null } = {},
@@ -102,5 +119,6 @@ export function searchURL(
   const { selected, ...rest } = changes;
   const params = serializeFilters({ ...filters, ...rest });
   if (selected) params.set("selected", selected);
-  return "/?" + params;
+  const query = compactParams(params).toString();
+  return query ? "/?" + query : "/";
 }

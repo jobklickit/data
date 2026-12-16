@@ -1,27 +1,13 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import { suggest, type Suggestion } from "../lib/suggest";
   let {
     query = $bindable(""),
     onSearch,
-    onCompany,
   }: {
     query: string;
     onSearch: () => void;
-    onCompany: (name: string) => void;
   } = $props();
   let input: HTMLInputElement;
-  // A picked employer becomes a filter; the typed part that found it ("Bos") leaves the text.
-  function pick(event: Event) {
-    const { value } = (event as CustomEvent<Suggestion>).detail;
-    event.preventDefault();
-    query = query.replace(/\S+$/, "").trimEnd();
-    onCompany(value);
-  }
-  $effect(() => {
-    input.addEventListener("suggestpick", pick);
-    return () => input.removeEventListener("suggestpick", pick);
-  });
 </script>
 
 <form
@@ -44,7 +30,6 @@
     placeholder="Zum Beispiel: Computer reparieren ohne Studium"
     bind:this={input}
     bind:value={query}
-    use:suggest={"query"}
   />
   {#if query}<button
       class="btn btn-quiet btn-icon search-clear"

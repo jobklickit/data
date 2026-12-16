@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SearchView } from "../lib/types";
-  import { searchURL } from "../lib/filters";
+  import { compactParams } from "../lib/filters";
   import JobPreview, { age, match, tags } from "./JobPreview.svelte";
   import Icon from "./Icon.svelte";
   let {
@@ -18,34 +18,17 @@
     moreError: string;
     small: boolean;
   } = $props();
-  let sentinel = $state<HTMLElement>();
-  // Built here, not taken from the server: rows appended by scrolling must keep page 1's URL.
-  const href = (id: string, detail: string) =>
-    small ? detail : searchURL(view.filters, { selected: id });
+  // The server knows which page contains each job, including appended results.
+  function jobLink(link: string) {
+    const [path, query] = link.split("?");
+    const compact = compactParams(new URLSearchParams(query)).toString();
+    return compact ? path + "?" + compact : path;
+  }
   function navigate(event: MouseEvent, url: string) {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     onNavigate(url);
   }
-  // Infinite list: the next page loads when the end of the list scrolls into view.
-  $effect(() => {
-    if (
-      !sentinel ||
-      !view.has_more ||
-      loadingMore ||
-      moreError ||
-      !("IntersectionObserver" in window)
-    )
-      return;
-    const observer = new window.IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) onMore();
-      },
-      { rootMargin: "400px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  });
   const number = (value: number) => value.toLocaleString("de-DE");
 </script>
 
@@ -57,13 +40,14 @@
     {#if view.error}<p class="search-error" role="alert">{view.error}</p>{/if}
     <ol class="job-list">
       {#each view.results as job (job.id)}{@const side = [match(job), age(job)]}
+        {@const href = jobLink(small ? job.detail_url : job.select_url)}
         <li>
           <a
             id={`job-${job.id}`}
             class="job-row"
-            href={href(job.id, job.detail_url)}
+            {href}
             aria-current={!small && view.selected_job?.id === job.id ? "true" : undefined}
-            onclick={(event) => navigate(event, href(job.id, job.detail_url))}
+            onclick={(event) => navigate(event, href)}
           >
             <span class="job-main"
               ><span class="job-title">{job.title}</span><span class="job-sub"
@@ -72,13 +56,16 @@
                   >{#each tags(job) as tag}<span class="tag">{tag}</span>{/each}</span
                 >{/if}</span
             >
-            <span class="job-side"
-              >{#if side[0]}<span class="job-match" title="Ähnlichkeit zur Suche">{side[0]}</span
-                >{/if}<span
-                class="job-age"
-                title={job.posted_at ? "Veröffentlicht" : "Zuerst gesehen"}>{side[1]}</span
-              ></span
-            >
+            {#if side[0] || side[1]}
+              <span class="job-side">
+                {#if side[0]}<span class="job-match" title="Ähnlichkeit zur Suche">{side[0]}</span
+                  >{/if}
+                {#if side[1]}<span
+                    class="job-age"
+                    title={job.posted_at ? "Veröffentlicht" : "Zuerst gesehen"}>{side[1]}</span
+                  >{/if}
+              </span>
+            {/if}
           </a>
           {#if job.alternatives?.length}
             <details class="other-locations">
@@ -99,14 +86,15 @@
           >
         </li>{/each}
     </ol>
-    {#if view.results.length}<div class="list-foot" bind:this={sentinel}>
+    {#if view.results.length}<div class="list-foot">
         <p class="small" role="status">
           {#if view.has_more}{number(view.results.length)} von {number(view.candidate_count)} angezeigt.
-            {loadingMore ? "Weitere werden geladen …" : "Beim Scrollen lädt mehr."}{:else}Alle
+            {#if loadingMore}Weitere werden geladen …{/if}{:else}Alle
             {number(view.results.length)} angezeigt.{/if}
         </p>
         {#if moreError}<p class="small search-error" role="alert">{moreError}</p>{/if}
-        {#if view.has_more && !loadingMore}<button
+        {#if view.has_more}<button
+            disabled={loadingMore}
             class="btn btn-sm btn-soft"
             type="button"
             onclick={onMore}>Mehr laden</button
