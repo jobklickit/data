@@ -1,0 +1,22 @@
+FROM ghcr.io/astral-sh/uv:0.12.23 AS uv
+FROM python:3.12-slim AS dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o constraints.txt \
+    && uv venv /app/.venv \
+    && uv pip install -c constraints.txt httpx 'psycopg[binary]' pydantic-settings \
+        beautifulsoup4 defusedxml pyyaml alembic sqlalchemy pgvector numpy
+
+FROM python:3.12-slim
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY --from=dependencies /app/.venv .venv
+COPY alembic.ini .
+COPY data/sources.yaml data/exclusions.txt data/
+COPY src/jobsearch src/jobsearch
+USER 10001:10001
+RUN python -c "import jobsearch.cli, jobsearch.ingestion.crawl, jobsearch.stats, psycopg" \
+    && python -m jobsearch.cli crawl --help
+ENTRYPOINT ["python", "-m", "jobsearch.cli"]
+CMD ["crawl", "--fetch-only"]

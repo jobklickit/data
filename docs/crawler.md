@@ -1,0 +1,50 @@
+# Standalone crawler
+
+Use this one-shot Docker worker to collect and normalize postings against an
+existing Jobklick Data database. The image includes the source registry, exclusions
+and migration scripts. It runs without a web server, frontend or embedding model.
+
+## Configure the worker
+
+Copy [compose.crawler.yaml](../compose.crawler.yaml) to a working directory.
+Create a private `.env.crawler` beside it and restrict access to the account that
+runs Docker. Replace both example values.
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@db.example.org:5432/jobsearch
+CRAWLER_CONTACT_URL=https://example.org/contact
+CRAWL_GLOBAL_CONCURRENCY=3
+CRAWL_DB_CONCURRENCY=1
+```
+
+Use a private connection to PostgreSQL with pgvector and imported location data.
+The Compose file uses Linux host networking, so loopback addresses point to
+the Docker host. The database account must be able to apply migrations.
+The crawl updates the database, including closing expired listings. Check the
+target database and [source policy](sources.md) before starting.
+
+## Run one pass
+
+The [crawler workflow](../.github/workflows/crawler.yml) builds Linux amd64 and
+arm64 images on relevant changes to `main` and manual runs on that branch.
+The default tag is `latest`. To match a specific API release, set
+`CRAWLER_IMAGE=ghcr.io/jobklickit/data-crawler:sha-<full-commit-sha>` to an
+available build in `.env.crawler`. Sign in to `ghcr.io` if package access requires it.
+
+```sh
+docker compose --env-file .env.crawler -f compose.crawler.yaml pull crawler
+docker compose --env-file .env.crawler -f compose.crawler.yaml run --rm crawler stats
+docker compose --env-file .env.crawler -f compose.crawler.yaml run --rm -T crawler
+```
+
+To build locally instead, run `docker build -f Dockerfile.crawler -t jobdata-crawler:local .`
+from a checkout, set `CRAWLER_IMAGE=jobdata-crawler:local` and skip the pull.
+
+The last command runs `crawl --fetch-only` and exits. A full pass can take days.
+Schedule that command if you need repeated runs. A database lock prevents
+overlapping crawls, preparation and postprocessing. Check board failures in the logs
+even when the process exits successfully. Reduce concurrency to limit memory use.
+
+Keyword search picks up new listings on index refresh. For embeddings, near-duplicate
+merging and optional enrichment, follow the [postprocessing instructions](../README.md#optional-semantic-search)
+with the same database after the crawl finishes.

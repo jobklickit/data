@@ -1,0 +1,18 @@
+# Standalone one-shot worker. Uses Linux host networking.
+services:
+  crawler:
+    image: ${CRAWLER_IMAGE:-ghcr.io/jobklickit/data-crawler:latest}
+    network_mode: host
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.crawler}
+      CRAWLER_CONTACT_URL: ${CRAWLER_CONTACT_URL:-https://jobklick.it}
+      CRAWL_GLOBAL_CONCURRENCY: ${CRAWL_GLOBAL_CONCURRENCY:-3}
+      CRAWL_DB_CONCURRENCY: ${CRAWL_DB_CONCURRENCY:-1}
+      CRAWL_MAX_BYTES: ${CRAWL_MAX_BYTES:-67108864}
+      OPENBLAS_NUM_THREADS: "1"

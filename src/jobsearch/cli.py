@@ -605,7 +605,11 @@ def main():
     p.add_argument("id")
     sub.add_parser("prepare-model")
     sub.add_parser("embed")
-    sub.add_parser("crawl")
+    p = sub.add_parser("crawl")
+    p.add_argument(
+        "--fetch-only", action="store_true", help="Skip model work and near-duplicate merging"
+    )
+    sub.add_parser("postprocess", help="Finish a fetch-only crawl on a model-equipped machine")
     sub.add_parser("prepare", help="Re-derive stored jobs (geocoding) without crawling")
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
     sub.add_parser("dashboard", help="Write data/dashboard.html: lost boards, access requests")
@@ -696,12 +700,9 @@ def main():
                 print(json.dumps(prepare()))
             finally:
                 lock.execute(select(func.pg_advisory_unlock(714222)))
-    elif args.command == "crawl":
+    elif args.command in {"crawl", "postprocess"}:
         from jobsearch.db import engine
-        from jobsearch.embeddings import Encoder, embed_pending
-        from jobsearch.enrichment import enrich_pending
         from jobsearch.ingestion.crawl import crawl
-        from jobsearch.ingestion.deduplicate import merge_near_duplicates
         from jobsearch.stats import save_snapshot
 
         logger.info("Starting crawl; connecting to the database")
@@ -727,25 +728,31 @@ def main():
                     store_statistics()
 
             try:
-                logger.info("Applying database migrations")
-                command.upgrade(Config("alembic.ini"), "head")
-                logger.info("Loading company registry")
-                logger.info("Registry: %s", seed())
-                # Not in seed: the init container runs that on every deploy.
-                logger.info("CNAME vendor feeds: %s", retype())
-                threading.Thread(target=hourly, daemon=True).start()
-                print(json.dumps(crawl(), ensure_ascii=False, indent=2))
-                logger.info("Loading the local CPU embedding model")
-                encoder = Encoder()
-                logger.info("Embedding new and changed jobs")
-                embedded = embed_pending(encoder)
-                logger.info("Checking near-duplicates")
-                with session() as db:
-                    merged = merge_near_duplicates(db)
-                embedded += embed_pending(encoder)
-                print(json.dumps({"embedded": embedded, "merged": merged}))
-                logger.info("Checking optional attribute enrichment")
-                print(json.dumps({"extraction": enrich_pending()}))
+                if args.command == "crawl":
+                    logger.info("Applying database migrations")
+                    command.upgrade(Config("alembic.ini"), "head")
+                    logger.info("Loading company registry")
+                    logger.info("Registry: %s", seed())
+                    # Not in seed: the init container runs that on every deploy.
+                    logger.info("CNAME vendor feeds: %s", retype())
+                    threading.Thread(target=hourly, daemon=True).start()
+                    print(json.dumps(crawl(), ensure_ascii=False, indent=2))
+                if args.command == "postprocess" or not args.fetch_only:
+                    from jobsearch.embeddings import Encoder, embed_pending
+                    from jobsearch.enrichment import enrich_pending
+                    from jobsearch.ingestion.deduplicate import merge_near_duplicates
+
+                    logger.info("Loading the embedding model")
+                    encoder = Encoder()
+                    logger.info("Embedding new and changed jobs")
+                    embedded = embed_pending(encoder)
+                    logger.info("Checking near-duplicates")
+                    with session() as db:
+                        merged = merge_near_duplicates(db)
+                    embedded += embed_pending(encoder)
+                    print(json.dumps({"embedded": embedded, "merged": merged}))
+                    logger.info("Checking optional attribute enrichment")
+                    print(json.dumps({"extraction": enrich_pending()}))
                 logger.info("Crawl finished")
             finally:
                 finished.set()

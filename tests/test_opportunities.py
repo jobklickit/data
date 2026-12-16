@@ -1,5 +1,8 @@
+from unittest.mock import MagicMock
+
 import pytest
 
+from jobsearch import cli
 from jobsearch.db.models import Job
 from jobsearch.ingestion.opportunities import derive_opportunity, parse_title
 
@@ -57,3 +60,34 @@ def test_equivalent_roles_match_across_places_only_with_strong_evidence():
     assert vacancy(description_text="Apply here") is None
     assert vacancy(location_text="") is None
     assert vacancy(is_staffing_agency=True) is None
+
+
+@pytest.mark.parametrize(
+    "command,fetch,process",
+    [
+        (["crawl", "--fetch-only"], True, False),
+        (["postprocess"], False, True),
+        (["crawl"], True, True),
+    ],
+)
+def test_pipeline_stages(monkeypatch, command, fetch, process):
+    monkeypatch.setattr("sys.argv", ["jobdata", *command])
+    monkeypatch.setattr("jobsearch.db.engine", MagicMock())
+    monkeypatch.setattr(cli, "session", MagicMock())
+    monkeypatch.setattr(cli.command, "upgrade", MagicMock())
+    monkeypatch.setattr(cli.threading, "Thread", MagicMock())
+    monkeypatch.setattr(cli, "seed", MagicMock())
+    monkeypatch.setattr(cli, "retype", MagicMock())
+    monkeypatch.setattr("jobsearch.stats.save_snapshot", MagicMock())
+    crawl = MagicMock(return_value=[])
+    embed = MagicMock(return_value=0)
+    monkeypatch.setattr("jobsearch.ingestion.crawl.crawl", crawl)
+    monkeypatch.setattr("jobsearch.embeddings.Encoder", MagicMock())
+    monkeypatch.setattr("jobsearch.embeddings.embed_pending", embed)
+    monkeypatch.setattr(
+        "jobsearch.ingestion.deduplicate.merge_near_duplicates", MagicMock(return_value=0)
+    )
+    monkeypatch.setattr("jobsearch.enrichment.enrich_pending", MagicMock(return_value={}))
+    cli.main()
+    assert crawl.called == fetch
+    assert embed.called == process
