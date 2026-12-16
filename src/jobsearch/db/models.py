@@ -72,6 +72,10 @@ class Job(Base):
     source_job_id: Mapped[str]
     company_name: Mapped[str] = mapped_column(Text)
     title: Mapped[str] = mapped_column(Text)
+    normalized_title: Mapped[str | None] = mapped_column(Text)
+    seniority: Mapped[str | None] = mapped_column(Text)
+    gender_marker: Mapped[str | None] = mapped_column(Text)
+    opportunity_key: Mapped[bytes | None]
     description_text: Mapped[str] = mapped_column(Text)
     snippet: Mapped[str] = mapped_column(Text)
     canonical_url: Mapped[str] = mapped_column(Text)

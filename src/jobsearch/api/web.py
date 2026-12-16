@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from jobsearch.api.schemas import JobPublic, Ranking
+from jobsearch.api.schemas import JobPublic, Ranking, SearchHit
 from jobsearch.search import SearchFilters
 
 
@@ -18,7 +18,23 @@ class BookmarkPublic(BaseModel):
     last_seen_at: datetime
 
 
+class Alternative(BaseModel):
+    id: UUID
+    location_text: str
+
+
+class GroupedHit(SearchHit):
+    alternatives: list[Alternative] = Field(default_factory=list)
+
+
+class GroupedResponse(BaseModel):
+    results: list[GroupedHit]
+    candidate_count: int
+    has_more: bool
+
+
 class JobView(JobPublic):
+    alternatives: list[Alternative] = Field(default_factory=list)
     ranking: Ranking | None = None
     offer_label: str
     employment_label: str

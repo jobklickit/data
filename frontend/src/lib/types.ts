@@ -68,6 +68,7 @@ export interface Bookmark {
   last_seen_at: string;
 }
 export interface JobView extends Bookmark {
+  alternatives?: { id: string; location_text: string }[];
   apply_url: string | null;
   snippet: string;
   remote_type: string;

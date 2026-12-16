@@ -80,6 +80,17 @@
               ></span
             >
           </a>
+          {#if job.alternatives?.length}
+            <details class="other-locations">
+              <summary
+                >+ {job.alternatives.length}
+                {job.alternatives.length === 1 ? "weiterer Standort" : "weitere Standorte"}</summary
+              >
+              {#each job.alternatives as other (other.id)}
+                <a href={`/jobs/${other.id}`}>{other.location_text}</a>
+              {/each}
+            </details>
+          {/if}
         </li>{:else}<li class="empty">
           <strong>Keine passenden Stellen.</strong>
           <p>Probiere andere Begriffe oder weniger Filter.</p>

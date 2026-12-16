@@ -13,6 +13,7 @@ from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import EUROPE, job_locations
 from jobsearch.ingestion.normalize import NormalizedJob, normalize
+from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
 
@@ -111,6 +112,7 @@ def _refresh(db: Session, job_ids: list) -> None:
             if key in {"salary_min", "salary_max"} and value is not None:
                 value = Decimal(str(value))
             setattr(job, key, value)
+        derive_opportunity(job)
         job.closed_at = None
         job.last_seen_at = max(row[0].last_seen_at for row in sources)
         job.countries = sorted({loc.get("country") or "" for loc in snapshot["locations"]})

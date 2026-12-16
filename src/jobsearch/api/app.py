@@ -22,7 +22,14 @@ from jobsearch.api import discovery, frontend, markdown
 from jobsearch.api.auth import ip_identity, rate_limit, require_key
 from jobsearch.api.mcp import McpServices, build_mcp
 from jobsearch.api.schemas import JobDetail, JobPublic, SearchResponse
-from jobsearch.api.web import JobDetailView, MapView, SearchView, StatsView, WebConfig
+from jobsearch.api.web import (
+    GroupedResponse,
+    JobDetailView,
+    MapView,
+    SearchView,
+    StatsView,
+    WebConfig,
+)
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
@@ -494,9 +501,9 @@ def web_search(
             found = (
                 search_many(db, request.app.state.encoder, filter_sets, filters.page, filters.sort)
                 if filter_sets
-                else search(db, request.app.state.encoder, filters)
+                else search(db, request.app.state.encoder, filters, grouped=True)
             )
-            payload = SearchResponse.model_validate(found)
+            payload = GroupedResponse.model_validate(found)
             results = [
                 decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
                 for position, hit in enumerate(payload.results, start=1)

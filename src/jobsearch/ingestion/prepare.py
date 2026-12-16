@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from jobsearch.attributes import RULE_VERSION
 from jobsearch.db import session
@@ -15,6 +15,7 @@ from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import DACH, EUROPE, job_locations
 from jobsearch.ingestion.normalize import remote_type
+from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
 
@@ -134,6 +135,26 @@ STEPS = {
 }
 
 
+def prepare_opportunities() -> int:
+    """Commit bounded batches so an interrupted backfill resumes at the next job."""
+    total = 0
+    after = None
+    while True:
+        with session() as db:
+            query = select(Job).where(Job.closed_at.is_(None), Job.normalized_title.is_(None))
+            if after is not None:
+                query = query.where(Job.id > after)
+            jobs = list(
+                db.scalars(query.options(defer(Job.search_vector)).order_by(Job.id).limit(500))
+            )
+            if not jobs:
+                return total
+            for job in jobs:
+                derive_opportunity(job)
+            total += len(jobs)
+            after = jobs[-1].id
+
+
 def prepare() -> dict:
     """Each step commits on its own (with its refreshed jobs), so an aborted run over a
     remote connection keeps the steps already done; rerunning skips what is already prepared."""
@@ -151,4 +172,5 @@ def prepare() -> dict:
                     refresh_canonical(db, changed)
                     report[name] = len(changed)
         logger.info("Prepare %s: %d committed", name, report[name])
+    report["opportunities"] = prepare_opportunities()
     return report

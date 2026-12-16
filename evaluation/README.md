@@ -127,3 +127,22 @@ source samples are needed before preferring an extraction model. This benchmark
 grades structured attribute extraction; it does not choose the embedding model or
 establish semantic retrieval quality. See [architecture](../docs/architecture.md)
 and [attribute semantics](../docs/attributes.md).
+
+## Vacancy grouping
+
+After migration and `jobdata prepare`, use a machine with the cached model and
+the database configured to run
+`uv run --extra embeddings jobdata evaluate > evaluation/report.json`.
+Each retrieval method reports `raw_count`, `grouped_count` and
+`distinct_before_grouping_at_20` (distinct groups among the first 20 raw hits).
+The first grouped page contains up to 20 distinct groups in its first 20 slots.
+The top ten judged results use the same representatives as the website.
+Review collapsed locations manually for false positives. A smaller count alone
+does not establish that the grouping is correct.
+
+The first version requires a matching normalized employer, core title, seniority,
+offer and employment types, work mode, entry flag, salary fields and description
+after whitespace and case normalization. It skips descriptions under 200 characters,
+staffing agencies, missing location text, groups above 100 and groups with a
+repeated location label. Titles that embed a city retain it, so some repeated
+postings will remain visible.

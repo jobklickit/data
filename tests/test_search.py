@@ -57,6 +57,7 @@ def an_index(*jobs, described=None):
                 job.get("place", "berlin").lower(),
                 job.get("title", "stelle").lower(),
                 "content",
+                job.get("key"),
             )
         )
         offices += [(job_id, *office) for office in job.get("offices", ())]
@@ -712,3 +713,26 @@ def test_a_kind_of_offer_a_search_rules_out_does_not_attract_matches():
     assert wanted("Ohne Erfahrung in der Produktion") == "Ohne Erfahrung in der Produktion"
     assert wanted("ohne Studium") == "ohne Studium"
     assert wanted("Studium ohne NC") == "Studium ohne NC"
+
+
+def test_grouping_keeps_rank_and_paginates_after_filters(monkeypatch):
+    monkeypatch.setattr(search_module, "PAGE_SIZE", 1)
+    db, ix = an_index(
+        {"key": b"same", "place": "Wien", "countries": ["AT"]},
+        {"key": b"same", "place": "Berlin"},
+        {"key": b"same", "place": "Stuttgart"},
+        {"place": "Stuttgart"},
+    )
+    filters = SearchFilters(countries=["DE"])
+    ranked = search_module.rank(db, None, filters, ix=ix)
+    assert sorted(ranked.rows) == [1, 2, 3]
+    ranking = search_module.Ranking(ix, [2, 3, 1])
+    assert search_module.grouped_page(ranking, 0) == ([2], {2: ix.ids([1])}, 2, 2)
+    assert search_module.grouped_page(ranking, 1) == ([3], {}, 2, 2)
+    assert search_module.grouped_page(ranking, 2) == ([], {}, 2, 2)
+    assert search_module.grouped_page(search_module.Ranking(ix, []), 0) == ([], {}, 0, 0)
+
+
+def test_same_place_requisitions_and_unprocessed_jobs_stay_separate():
+    _, ix = an_index({"key": b"same"}, {"key": b"same"}, {"key": b"same", "place": "Bonn"}, {}, {})
+    assert ix.opportunity.tolist() == list(range(5))

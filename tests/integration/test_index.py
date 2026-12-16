@@ -780,3 +780,22 @@ def test_board_save_stores_and_replaces_page_validators(db, monkeypatch):
     # A validator the page no longer sends is dropped, not kept from the last crawl.
     assert save({a: {"etag": None, "last_modified": "Tue"}}) == {a: (None, "Tue"), b: (None, "Mon")}
     assert save({}) == {a: (None, "Tue"), b: (None, "Mon")}
+
+
+def test_grouped_search_preserves_individual_vacancies(db):
+    from jobsearch.ingestion.opportunities import derive_opportunity
+
+    for city in ("Stuttgart", "Berlin", "Wien"):
+        job = add_job(db, source_id=city, description="Netzwerke betreuen. " * 20)
+        job.location_text = city
+        job.countries = ["AT" if city == "Wien" else "DE"]
+        derive_opportunity(job)
+    db.flush()
+    filters = SearchFilters(countries=["DE"])
+    assert search(db, None, filters)["candidate_count"] == 2
+    result = search(db, None, filters, grouped=True)
+    assert result["candidate_count"] == 1
+    (hit,) = result["results"]
+    (other,) = hit["alternatives"]
+    assert hit["id"] != other["id"]
+    assert {hit["location_text"], other["location_text"]} == {"Stuttgart", "Berlin"}

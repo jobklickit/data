@@ -629,6 +629,17 @@ main {
   padding: 0;
   list-style: none;
 }
+.other-locations {
+  padding: 0 16px 14px;
+  font-size: 0.9rem;
+}
+.other-locations summary {
+  cursor: pointer;
+}
+.other-locations a {
+  display: block;
+  padding: 6px 0;
+}
 .job-row {
   display: flex;
   align-items: center;

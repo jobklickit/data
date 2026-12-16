@@ -678,10 +678,12 @@ class Ranking:
         self.moved = {row: moved["moved_for_variety"] for row, moved in spread}
 
 
-def search(db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid") -> dict:
+def search(
+    db: Session, encoder: Encoder | None, filters: SearchFilters, mode="hybrid", *, grouped=False
+) -> dict:
     ranking = rank(db, encoder, filters, mode)
     return {
-        **page_of(db, ranking, filters.page),
+        **page_of(db, ranking, filters.page, grouped=grouped),
         "hints": hints(db, ranking.index, filters, len(ranking)),
     }
 
@@ -862,10 +864,43 @@ def rank(
     return ranking
 
 
-def page_of(db: Session, ranking: Ranking, page: int) -> dict:
+def grouped_page(ranking: Ranking, start: int) -> tuple[list, dict, int, int]:
+    """Choose the first passing member of each group in final sort order."""
+    rows, ix = ranking.rows, ranking.index
+    groups = ix.opportunity[rows]
+    first = np.full(ix.count, len(rows), np.int32)
+    np.minimum.at(first, groups, np.arange(len(rows), dtype=np.int32))
+    representatives = rows[first[groups] == np.arange(len(rows))]
+    page = representatives[start : start + PAGE_SIZE]
+    selected = ix.flag(ix.opportunity[page])
+    others = rows[selected[groups] & ~ix.flag(page)[rows]]
+    members: dict[int, list] = {}
+    for row, job_id in zip(others, ix.ids(others), strict=True):
+        members.setdefault(int(rows[first[ix.opportunity[row]]]), []).append(job_id)
+    return page.tolist(), members, len(representatives), len(np.unique(groups[:20]))
+
+
+def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
     """One page of a ranking, with the public fields of its jobs."""
     start = (page - 1) * PAGE_SIZE
-    selected = ranking.rows[start : start + PAGE_SIZE].tolist()
+    members: dict[int, list] = {}
+    locations = {}
+    count = len(ranking)
+    diagnostics = {}
+    if grouped:
+        selected, members, count, distinct = grouped_page(ranking, start)
+        diagnostics = {"distinct_before_grouping_at_20": distinct, "raw_count": len(ranking)}
+        if members:
+            extra = [job_id for values in members.values() for job_id in values]
+            locations = dict(
+                db.execute(
+                    select(Job.id, Job.location_text).where(
+                        Job.id.in_(extra), Job.closed_at.is_(None)
+                    )
+                ).all()
+            )
+    else:
+        selected = ranking.rows[start : start + PAGE_SIZE].tolist()
     ids = ranking.index.ids(selected)
     rows = {
         job.id: job
@@ -876,15 +911,24 @@ def page_of(db: Session, ranking: Ranking, page: int) -> dict:
             .where(Job.id.in_(ids), Job.closed_at.is_(None))
         )
     }
+    results = []
+    for row, job_id in zip(selected, ids, strict=True):
+        if job_id not in rows:
+            continue
+        hit = {**public_job(rows[job_id]), "ranking": ranking.explanation(row)}
+        if grouped:
+            hit["alternatives"] = [
+                {"id": other, "location_text": locations[other]}
+                for other in members.get(row, [])
+                if other in locations
+            ]
+        results.append(hit)
     return {
-        "results": [
-            {**public_job(rows[job_id]), "ranking": ranking.explanation(row)}
-            for row, job_id in zip(selected, ids, strict=True)
-            if job_id in rows
-        ],
+        "results": results,
         "page": page,
-        "has_more": len(ranking) > start + PAGE_SIZE,
-        "candidate_count": len(ranking),
+        "has_more": count > start + PAGE_SIZE,
+        "candidate_count": count,
+        **diagnostics,
     }
 
 
@@ -942,7 +986,7 @@ def search_many(
     page: int,
     sort: SortOrder,
 ) -> dict:
-    return page_of(db, rank_many(db, encoder, filter_sets, sort), page)
+    return page_of(db, rank_many(db, encoder, filter_sets, sort), page, grouped=True)
 
 
 def public_job(job: Job) -> dict:

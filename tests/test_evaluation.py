@@ -133,8 +133,12 @@ def test_judgments_require_explicit_frozen_corpus_and_unique_query_ids():
 
 
 def test_unjudged_queries_get_diagnostics_without_fabricated_relevance(monkeypatch):
-    def retrieve(db, encoder, filters, mode):
+    def retrieve(db, encoder, filters, mode, *, grouped):
+        assert grouped
         return {
+            "distinct_before_grouping_at_20": 1,
+            "raw_count": 2,
+            "candidate_count": 1,
             "results": [
                 {
                     "id": uid(1),
@@ -143,7 +147,7 @@ def test_unjudged_queries_get_diagnostics_without_fabricated_relevance(monkeypat
                     "offer_type": "ausbildung",
                     "canonical_url": "https://example.org/1",
                 }
-            ]
+            ],
         }
 
     monkeypatch.setattr(evaluation, "search", retrieve)
@@ -151,6 +155,9 @@ def test_unjudged_queries_get_diagnostics_without_fabricated_relevance(monkeypat
     report = evaluate_cases(
         MagicMock(), encoder, EvaluationSuite(queries=[case()]), [(uid(1), "h")]
     )
+    run = report["queries"][0]["runs"]["hybrid"]
+    assert run["raw_count"] == 2
+    assert run["grouped_count"] == run["distinct_before_grouping_at_20"] == 1
     assert report["fully_judged_queries"] == 0
     assert report["relevance_metrics"] is None
     assert report["queries"][0]["runs"]["hybrid"]["expected_offer_type_fraction"] == 1
@@ -159,8 +166,12 @@ def test_unjudged_queries_get_diagnostics_without_fabricated_relevance(monkeypat
 
 
 def test_aggregate_excludes_unjudged_queries(monkeypatch):
-    def retrieve(db, encoder, filters, mode):
+    def retrieve(db, encoder, filters, mode, *, grouped):
+        assert grouped
         return {
+            "distinct_before_grouping_at_20": 1,
+            "raw_count": 2,
+            "candidate_count": 1,
             "results": [
                 {
                     "id": uid(1),
@@ -169,7 +180,7 @@ def test_aggregate_excludes_unjudged_queries(monkeypatch):
                     "offer_type": "ausbildung",
                     "canonical_url": "https://example.org/1",
                 }
-            ]
+            ],
         }
 
     monkeypatch.setattr(evaluation, "search", retrieve)

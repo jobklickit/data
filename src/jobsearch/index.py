@@ -44,7 +44,7 @@ JOBS = text("""
            'full_time' = ANY (j.employment_type), 'part_time' = ANY (j.employment_type),
            coalesce(j.salary_min, j.salary_max)::float8, j.salary_currency, j.salary_period,
            j.countries, lower(j.company_name), lower(j.location_text), lower(j.title),
-           j.content_hash
+           j.content_hash, j.opportunity_key
     FROM jobs j WHERE j.closed_at IS NULL
 """)
 # Each job's number in the keyword table. Its own read: joined to the query above, it was
@@ -117,6 +117,7 @@ class Index:
     period: np.ndarray
     company: np.ndarray  # lowercased name
     place: np.ndarray  # lowercased location_text
+    opportunity: np.ndarray  # representative row per group, independent of rank
     content: np.ndarray  # hash of content_hash: has the job changed since its vector bits?
     offers: Codes
     remotes: Codes
@@ -294,6 +295,23 @@ def chunks(db: Session, statement, parameters=None):
         yield list(zip(*chunk, strict=True))
 
 
+def opportunity_rows(keys: np.ndarray, places: np.ndarray) -> np.ndarray:
+    """Keep ambiguous groups (multiple requisitions at one place) separate.
+    Bound expansion of a page even if a feed repeats one template everywhere."""
+    rows = np.arange(len(keys), dtype=np.int32)
+    order = np.lexsort((places, keys))
+    ordered = keys[order]
+    starts = np.r_[True, ordered[1:] != ordered[:-1]] if len(rows) else np.empty(0, bool)
+    first = np.flatnonzero(starts)
+    counts = np.diff(np.append(first, len(rows)))
+    repeated = ~starts & (places[order] == np.roll(places[order], 1))
+    ambiguous = np.logical_or.reduceat(repeated, first) | (counts > 100)
+    grouped_rows = np.repeat(order[first], counts)
+    mask = ~np.repeat(ambiguous, counts) & (ordered != b"")
+    rows[order[mask]] = grouped_rows[mask]
+    return rows
+
+
 def load(db: Session, previous: "Index | None" = None) -> Index:
     """Read every open job. `previous` (the index being replaced) lends its vector bits for
     jobs whose content has not changed, so a reload does not read the embeddings again."""
@@ -323,6 +341,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
                 companies.of(c[13]),
                 places.of(c[14]),
                 np.array([hash(content) for content in c[16]], np.int64),
+                np.array([key or b"" for key in c[17]], "S16"),
             )
         )
         workplaces = [len(codes) for codes in c[12]]
@@ -350,11 +369,13 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         ix.company,
         ix.place,
         ix.content,
+        opportunity_keys,
     ) = (
         [np.concatenate(column) for column in zip(*columns, strict=True)]
         if columns
-        else [np.empty(0, kind) for kind in kinds]
+        else [np.empty(0, kind) for kind in [*kinds, "S16"]]
     )
+    ix.opportunity = opportunity_rows(opportunity_keys, ix.place)
     ix.offers, ix.remotes, ix.currencies, ix.periods, ix.companies, ix.places = (
         offers,
         remotes,

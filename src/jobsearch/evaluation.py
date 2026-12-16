@@ -35,6 +35,9 @@ class EvaluationHit(TypedDict):
 
 class RunReport(TypedDict):
     retrieval_ms_precomputed_query: float
+    distinct_before_grouping_at_20: int
+    raw_count: int
+    grouped_count: int
     results: list[EvaluationHit]
     expected_offer_type_fraction: float | None
 
@@ -211,9 +214,12 @@ def evaluate_cases(
         runs: dict[str, RunReport] = {}
         for mode in MODES:
             started = time.perf_counter()
-            response = search(db, prepared, filters, mode=mode)
+            response = search(db, prepared, filters, mode=mode, grouped=True)
             hits = response["results"][:10]
             runs[mode] = {
+                "distinct_before_grouping_at_20": response["distinct_before_grouping_at_20"],
+                "raw_count": response["raw_count"],
+                "grouped_count": response["candidate_count"],
                 "retrieval_ms_precomputed_query": (time.perf_counter() - started) * 1000,
                 "results": [
                     EvaluationHit(
@@ -283,6 +289,10 @@ def evaluate(path: Path, *, encoder: Encoder | None = None) -> dict:
     with session() as db:
         # One database snapshot covers all branches and queries, even if a crawler is running.
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        if db.scalar(
+            select(Job.id).where(Job.closed_at.is_(None), Job.normalized_title.is_(None)).limit(1)
+        ):
+            raise ValueError("Run jobdata prepare before evaluating grouped results.")
         index.serve(db)
         rows = [
             (str(job_id), content_hash)
