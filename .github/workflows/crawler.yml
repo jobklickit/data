@@ -31,6 +31,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
+      # Avoid simultaneous uploads of shared layers to the same GHCR repository.
+      max-parallel: 1
       matrix:
         include:
           - arch: amd64
@@ -39,6 +41,8 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -49,15 +53,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       # Native runners and the engine's bundled builder avoid Docker Hub bootstrap pulls.
-      - name: Build, smoke-test and push native crawler
-        env:
-          ARCH: ${{ matrix.arch }}
+      - name: Build and smoke-test native crawler
         run: |
           docker buildx build --builder default --platform "linux/$ARCH" \
             --build-arg PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.12-slim \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --file Dockerfile.crawler --tag "$IMAGE:run-$GITHUB_RUN_ID-$ARCH" --push .
+            --file Dockerfile.crawler --tag "$IMAGE:run-$GITHUB_RUN_ID-$ARCH" --load .
+      - name: Push native crawler and verify the registry tag
+        run: |
+          tag="$IMAGE:run-$GITHUB_RUN_ID-$ARCH"
+          for delay in 0 5 15 30; do
+            if (( delay > 0 )); then
+              echo "::warning::Retrying $tag after ${delay}s"
+              sleep "$delay"
+            fi
+            if docker image push "$tag" && docker buildx imagetools inspect "$tag"; then
+              exit 0
+            fi
+          done
+          echo "::error::Failed to push and verify $tag after four attempts"
+          exit 1
 
   publish:
     needs: build
