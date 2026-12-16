@@ -172,6 +172,19 @@ async def crawl_all() -> list[dict]:
             )
         )
     report = []
+    outcomes = Counter()
+    seen = accepted = 0
+
+    def progress():
+        logger.info(
+            "Completed %d/%d boards, %d jobs seen, %d accepted, outcomes %s",
+            len(report),
+            len(companies),
+            seen,
+            accepted,
+            dict(outcomes),
+        )
+
     logger.info("Closed %d expired source memberships from stored deadlines", expired)
     logger.info("Crawling %d enabled company boards", len(companies))
     async with PoliteClient(config, validators=Validators()) as client:
@@ -182,11 +195,16 @@ async def crawl_all() -> list[dict]:
         position = itertools.count(1)
 
         async def worker(queue: deque):
+            nonlocal seen, accepted
             while queue:
                 company = queue.popleft()
-                report.append(
-                    await crawl_board(client, config, next(position), len(companies), company)
-                )
+                summary = await crawl_board(client, config, next(position), len(companies), company)
+                report.append(summary)
+                outcomes[summary["status"]] += 1
+                seen += summary.get("seen") or 0
+                accepted += summary.get("accepted") or 0
+                if len(report) % 100 == 0 and len(report) < len(companies):
+                    progress()
 
         # ponytail: whole-board workers on top of the client's request limits; HTTP stays
         # capped by crawl_global_concurrency and per-origin intervals.
@@ -195,6 +213,7 @@ async def crawl_all() -> list[dict]:
             *(worker(own) for _ in range(config.crawl_global_concurrency * 4)),
             *(worker(queue) for queue in shared for _ in range(LANE)),
         )
+    progress()
     return report
 
 

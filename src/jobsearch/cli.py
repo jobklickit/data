@@ -23,7 +23,8 @@ from jobsearch.db.models import Company, Place
 from jobsearch.ingestion.geocode import COUNTRIES, region_code
 from jobsearch.sources.urls import safe_url
 
-logger = logging.getLogger(__name__)
+# python -m jobsearch.cli runs as __main__, outside the jobsearch logger hierarchy.
+logger = logging.getLogger("jobsearch.cli")
 
 
 def links(path: Path) -> str:
@@ -556,7 +557,12 @@ def retype() -> dict:
         hosts = {urlsplit(url).hostname for _, url in rows}
         # ponytail: one DNS lookup per host on 32 threads; dead hosts wait for resolver timeouts.
         with ThreadPoolExecutor(32) as pool:
-            feeds = dict(zip(hosts, pool.map(vendor_feed, hosts), strict=True))
+            feeds = {}
+            logger.info("Checking %d hosts for vendor feeds", len(hosts))
+            for host, feed in zip(hosts, pool.map(vendor_feed, hosts), strict=True):
+                feeds[host] = feed
+                if len(feeds) % 500 == 0:
+                    logger.info("Vendor DNS checks: %d/%d hosts", len(feeds), len(hosts))
         taken = set(db.scalars(select(Company.board_url)))
         changed = 0
         for company_id, url in rows:
@@ -571,8 +577,6 @@ def retype() -> dict:
 
 
 def main():
-    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    logging.getLogger("jobsearch").setLevel(logging.INFO)
     parser = argparse.ArgumentParser(description="Offene Jobsuche administration")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("migrate", help="Apply generated Alembic revisions")
@@ -609,6 +613,9 @@ def main():
     p.add_argument(
         "--fetch-only", action="store_true", help="Skip model work and near-duplicate merging"
     )
+    p.add_argument(
+        "--log-only", action="store_true", help="Stream progress to stdout without JSON reports"
+    )
     sub.add_parser("postprocess", help="Finish a fetch-only crawl on a model-equipped machine")
     sub.add_parser("prepare", help="Re-derive stored jobs (geocoding) without crawling")
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
@@ -617,6 +624,14 @@ def main():
     p = sub.add_parser("evaluate")
     p.add_argument("--file", type=Path, default=Path("evaluation/queries.yaml"))
     args = parser.parse_args()
+    log_only = args.command == "crawl" and args.log_only
+    logging.basicConfig(
+        level=logging.WARNING,
+        stream=sys.stdout if log_only else sys.stderr,
+        format="%(asctime)s %(levelname)s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    logging.getLogger("jobsearch").setLevel(logging.INFO)
     if args.command == "migrate":
         command.upgrade(Config("alembic.ini"), "head")
     elif args.command == "seed":
@@ -705,12 +720,29 @@ def main():
         from jobsearch.ingestion.crawl import crawl
         from jobsearch.stats import save_snapshot
 
-        logger.info("Starting crawl; connecting to the database")
+        started_at = time.monotonic()
+        logger.info("Starting %s, connecting to the database", args.command)
         with engine().connect() as lock:
             if not lock.scalar(select(func.pg_try_advisory_lock(714222))):
                 raise SystemExit("Another crawl is already running")
             lock.commit()
             finished = threading.Event()
+
+            phase = "initializing"
+
+            def start_phase(name: str):
+                nonlocal phase
+                phase = name
+                logger.info("%s", name)
+
+            def heartbeat():
+                while not finished.wait(60):
+                    logger.info(
+                        "%s running for %.0f s, %s",
+                        args.command,
+                        time.monotonic() - started_at,
+                        phase,
+                    )
 
             def store_statistics():
                 started = time.monotonic()
@@ -728,37 +760,51 @@ def main():
                     store_statistics()
 
             try:
+                threading.Thread(target=heartbeat, daemon=True).start()
                 if args.command == "crawl":
-                    logger.info("Applying database migrations")
+                    start_phase("Applying database migrations")
                     command.upgrade(Config("alembic.ini"), "head")
-                    logger.info("Loading company registry")
+                    start_phase("Loading company registry")
                     logger.info("Registry: %s", seed())
                     # Not in seed: the init container runs that on every deploy.
+                    start_phase("Checking vendor DNS records")
                     logger.info("CNAME vendor feeds: %s", retype())
+                    start_phase("Crawling boards")
                     threading.Thread(target=hourly, daemon=True).start()
-                    print(json.dumps(crawl(), ensure_ascii=False, indent=2))
+                    report = crawl()
+                    if not log_only:
+                        print(json.dumps(report, ensure_ascii=False, indent=2))
+                    del report
                 if args.command == "postprocess" or not args.fetch_only:
                     from jobsearch.embeddings import Encoder, embed_pending
                     from jobsearch.enrichment import enrich_pending
                     from jobsearch.ingestion.deduplicate import merge_near_duplicates
 
-                    logger.info("Loading the embedding model")
+                    start_phase("Loading the embedding model")
                     encoder = Encoder()
-                    logger.info("Embedding new and changed jobs")
+                    start_phase("Embedding new and changed jobs")
                     embedded = embed_pending(encoder)
-                    logger.info("Checking near-duplicates")
+                    start_phase("Checking near-duplicates")
                     with session() as db:
                         merged = merge_near_duplicates(db)
+                    start_phase("Embedding merged jobs")
                     embedded += embed_pending(encoder)
-                    print(json.dumps({"embedded": embedded, "merged": merged}))
-                    logger.info("Checking optional attribute enrichment")
-                    print(json.dumps({"extraction": enrich_pending()}))
-                logger.info("Crawl finished")
+                    if log_only:
+                        logger.info("Embedded %d jobs, merged %d duplicates", embedded, merged)
+                    else:
+                        print(json.dumps({"embedded": embedded, "merged": merged}))
+                    start_phase("Checking optional attribute enrichment")
+                    extraction = enrich_pending()
+                    if not log_only:
+                        print(json.dumps({"extraction": extraction}))
             finally:
                 finished.set()
                 store_statistics()  # also after a crawl that was stopped or failed
                 lock.execute(select(func.pg_advisory_unlock(714222)))
                 lock.commit()
+        logger.info(
+            "%s finished in %.1f s", args.command.capitalize(), time.monotonic() - started_at
+        )
     elif args.command == "enrich":
         from jobsearch.enrichment import enrich_pending
 

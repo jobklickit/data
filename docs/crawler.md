@@ -40,7 +40,7 @@ docker compose --env-file .env.crawler -f compose.crawler.yaml run --rm -T crawl
 To build locally instead, run `docker build -f Dockerfile.crawler -t jobdata-crawler:local .`
 from a checkout, set `CRAWLER_IMAGE=jobdata-crawler:local` and skip the pull.
 
-The last command runs `crawl --fetch-only` and exits. A full pass can take days.
+The last command runs `crawl --fetch-only --log-only` and exits. A full pass can take days.
 Schedule that command if you need repeated runs. A database lock prevents
 overlapping crawls, preparation and postprocessing. Check board failures in the logs
 even when the process exits successfully. Reduce concurrency to limit memory use.
@@ -48,3 +48,23 @@ even when the process exits successfully. Reduce concurrency to limit memory use
 Keyword search picks up new listings on index refresh. For embeddings, near-duplicate
 merging and optional enrichment, follow the [postprocessing instructions](../README.md#optional-semantic-search)
 with the same database after the crawl finishes.
+
+## Follow progress
+
+The default container command streams timestamped logs to stdout. It reports
+startup, registry loading, vendor DNS checks and individual board outcomes.
+A heartbeat shows the current phase and elapsed time every minute after the
+database lock is acquired. Every 100 completed boards and at the end of the run,
+the worker reports totals for boards, jobs seen, jobs accepted and outcomes.
+
+To follow a detached run, use the container ID printed by the first command.
+
+```sh
+docker compose --env-file .env.crawler -f compose.crawler.yaml run -d crawler
+docker logs --follow <container-id>
+```
+
+This keeps the stopped container available for log inspection. Remove it with
+`docker rm <container-id>` when finished. To capture a JSON report instead,
+pass `crawl --fetch-only` explicitly after the service name. Progress then goes
+to stderr and the report goes to stdout.

@@ -19,4 +19,4 @@ USER 10001:10001
 RUN python -c "import jobsearch.cli, jobsearch.ingestion.crawl, jobsearch.stats, psycopg" \
     && python -m jobsearch.cli crawl --help
 ENTRYPOINT ["python", "-m", "jobsearch.cli"]
-CMD ["crawl", "--fetch-only"]
+CMD ["crawl", "--fetch-only", "--log-only"]

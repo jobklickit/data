@@ -53,7 +53,7 @@ def test_range_commands_include_block_before_prefix(tmp_path):
     assert all("CC-MAIN-2026-43/indexes/cdx-00001.gz" in command for command in commands)
 
 
-def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch):
+def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
     """More boards wait for one API host than there are workers; every board with a host
     of its own still finishes while the shared host answers nothing."""
     import asyncio
@@ -81,7 +81,9 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch):
                 vendor_answers.set()
         else:
             await vendor_answers.wait()
-        return {}
+        if company in shared:
+            return {"status": "failed"}
+        return {"status": "success", "seen": 2, "accepted": 1 if company in own else None}
 
     @contextmanager
     def database():
@@ -98,7 +100,11 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch):
     monkeypatch.setattr(module, "Validators", lambda: None)
     monkeypatch.setattr(module, "PoliteClient", client)
     monkeypatch.setattr(module, "crawl_board", crawl_board)
+    caplog.set_level("INFO", logger=module.__name__)
     report = asyncio.run(asyncio.wait_for(module.crawl_all(), timeout=5))
+    assert "Completed 100/120 boards" in caplog.text
+    assert "Completed 120/120 boards, 160 jobs seen, 40 accepted" in caplog.text
+    assert "'failed': 40" in caplog.text
     assert len(report) == 120 and len(done) == len(own)
 
 
