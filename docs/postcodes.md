@@ -3,8 +3,7 @@
 Research checked on **24 October 2026**. Location lookup uses imported GeoNames
 postal data. `jobdata import-places` accepts manually obtained `DE.zip`, `AT.zip`
 and `CH.zip` postal files. Each import replaces the country's lookup rows. German
-company postcodes and Swiss rows without an accuracy marker are excluded. No
-geographic dataset is bundled. English feed names “Vienna” and “Zurich” resolve
+company postcodes and Swiss rows without an accuracy marker are excluded. The repository includes the three postal archives in `data/geonames/`. English feed names “Vienna” and “Zurich” resolve
 through country-scoped aliases to imported “Wien” and “Zürich” rows.
 
 ## What “complete” would mean

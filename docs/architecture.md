@@ -2,11 +2,11 @@
 
 The application uses Python 3.12 with uv and FastAPI, plus a Svelte 5/TypeScript
 frontend built with Vite. Frontend state lives in components and runes modules;
-one shared stylesheet (`static/style.css`) styles the whole interface.
+one shared stylesheet (`frontend/src/app.css`) styles the whole interface.
 The current Compose database is **PostgreSQL 18 with pgvector 0.8.7**. PostgreSQL
 holds canonical jobs, source observations, full-text/vector indexes, companies,
 geographic lookup, API-key hashes, quotas and optional extraction ledgers. There is
-no Redis, separate search database or message broker. Node 24 builds the frontend;
+no Redis, separate search database or message broker. Bun builds the frontend in Docker;
 the production runtime serves compiled assets from Python behind Nginx without a Node server.
 
 ```mermaid
@@ -77,7 +77,7 @@ vector rebuild; generating DDL does not transform old embeddings into a new mode
 
 `make crawl` starts one one-shot process. A PostgreSQL advisory lock prevents parallel
 crawl processes from racing source reconciliation. It applies current migrations,
-refreshes the YAML registry and bundled place snapshot, crawls enabled boards, embeds
+loads the source registry, crawls enabled boards, embeds
 changed jobs, merges conservative near-duplicates, refreshes affected embeddings,
 and optionally enriches
 attributes. The seed loads the registry (`data/sources.yaml`, see [sources](sources.md)): it only
@@ -281,7 +281,7 @@ stylesheet and vendored Leaflet remain under `src/jobsearch/web/static`; compile
 the local Vite entry. Python dependencies use uv; frontend dependencies use the
 versioned `bun.lock` and `bun install --frozen-lockfile`.
 
-The Dockerfile builds/checks the frontend in a Bun stage, then copies the output
+The Dockerfile builds the frontend in a Bun stage, then copies the output
 into the Python image. Production needs no Node process, SSR service or external
 asset CDN. Rebuild once with `docker compose up --build` when adopting this migration.
 
