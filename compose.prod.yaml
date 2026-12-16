@@ -5,7 +5,9 @@ x-prod: &prod
     driver: journald
 services:
   db: *prod
-  app: *prod
+  app:
+    <<: *prod
+    pull_policy: never
   proxy: *prod
   init:
     logging:

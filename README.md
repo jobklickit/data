@@ -50,6 +50,22 @@ while the in-memory index loads.
 Use `docker compose logs init app` to investigate startup failures.
 `docker compose down` stops the stack and keeps the database volume.
 
+### Prebuilt Linux image
+
+The **Build production web image** workflow publishes
+`ghcr.io/jobklickit/data-app:sha-<full-commit-sha>` for Linux amd64 on pushes
+to main. It includes the API, frontend, CLI and quantized query model.
+With the matching checkout and a configured database password in `.env`,
+you can skip the local build.
+
+```sh
+image="ghcr.io/jobklickit/data-app:sha-$(git rev-parse HEAD)"
+docker pull "$image" && docker tag "$image" jobdata-app:latest
+docker compose up --no-build --wait
+```
+
+Both the initialization service and the API use the same local image tag.
+
 ### Populate the index
 
 For a local crawl, install [uv](https://docs.astral.sh/uv/) and use Python 3.12.
