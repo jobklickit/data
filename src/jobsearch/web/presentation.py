@@ -154,12 +154,14 @@ def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
         "salary_label": salary_label(job),
         "location_label": location_label,
         "location_names": locations,
-        "rank_label": f"#{position}" if filters.q.strip() and filters.sort == "relevance" else "—",
+        "rank_label": f"#{position}"
+        if (filters.q.strip() or filters.similar_to) and filters.sort == "relevance"
+        else "—",
         "ranking_explanation": explanations,
         "degree_label": "Keine Angabe",
         "detail_url": f"/jobs/{job['id']}" + search_url(filters).removeprefix("/"),
         "select_url": search_url(filters, selected=str(job["id"])),
-        "similar_url": search_url(SearchFilters(q=job["title"][:300])),
+        "similar_url": search_url(filters, similar_to=job["id"], q="", page=1, sort="relevance"),
         "bookmark_data": {
             "title": job["title"][:500],
             "company_name": job["company_name"][:300],
@@ -171,12 +173,16 @@ def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
     }
 
 
-def filter_chips(filters: SearchFilters) -> list[dict[str, str]]:
+def filter_chips(filters: SearchFilters, source_title: str | None = None) -> list[dict[str, str]]:
     chips = []
 
     def add(label, **changes):
         chips.append({"label": label, "url": search_url(filters, page=1, **changes)})
 
+    if filters.similar_to and not filters.q.strip():
+        add(
+            f"Ähnlich wie „{source_title}“" if source_title else "Ähnliche Stellen", similar_to=None
+        )
     default_radius = SearchFilters.model_fields["radius_km"].default
     custom_radius = filters.radius_km != default_radius
     origin = filters.location or ("Browserstandort" if filters.latitude is not None else "")

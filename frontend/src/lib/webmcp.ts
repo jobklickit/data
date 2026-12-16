@@ -85,6 +85,10 @@ function rules(config: Config): Record<keyof Filters, Rule> {
       .map((item) => item.code),
   );
   return {
+    similar_to: optionalNull({
+      schema: { type: "string", format: "uuid" },
+      valid: (value) => typeof value === "string" && uuid.test(value),
+    }),
     q: text(300),
     location: text(100),
     latitude: optionalNull(number(-90, 90, false)),

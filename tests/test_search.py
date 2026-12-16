@@ -761,3 +761,65 @@ def test_grouping_keeps_rank_and_paginates_after_filters(monkeypatch):
 def test_same_place_requisitions_and_unprocessed_jobs_stay_separate():
     _, ix = an_index({"key": b"same"}, {"key": b"same"}, {"key": b"same", "place": "Bonn"}, {}, {})
     assert ix.opportunity.tolist() == list(range(5))
+
+
+def test_similar_jobs_use_source_vector_after_exclusions(monkeypatch):
+    source = uuid4()
+    db, ix = an_index(
+        dict(id=source, title="Senior DevOps Engineer", key=b"same"),
+        dict(key=b"same", place="Hamburg"),
+        dict(title="Junior DevOps Engineer"),
+        dict(title="Senior DevOps Engineer (m/w/d)"),
+        dict(title="Senior DevOps Engineer", staffing=True),
+        dict(title="Senior DevOps Engineer", offer="ausbildung"),
+    )
+    db.execute.side_effect = None
+    db.execute.return_value.one_or_none.return_value = ("Senior DevOps Engineer", [0.1, 0.2])
+
+    def closest(db, ix, vector, passing, floor):
+        assert vector == [0.1, 0.2] and floor == 0.84
+        assert np.flatnonzero(passing).tolist() == [2, 3, 5]
+        return np.array([5, 2, 3]), np.array([np.nan, np.nan, 0.89, 0.88, np.nan, 0.89])
+
+    monkeypatch.setattr(search_module, "by_meaning", closest)
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    encoder = MagicMock()
+    ranked = search_module.rank(
+        db,
+        encoder,
+        SearchFilters(similar_to=source, exclude_staffing=True, min_similarity=0.84),
+        ix=ix,
+    )
+    assert ranked.rows.tolist() == [3, 5, 2]
+    assert ranked.explanation(3)["similarity"] == 0.88
+    assert ranked.explanation(3)["vector_rank"] == 3
+    encoder.query.assert_not_called()
+
+
+def test_similar_jobs_missing_vector_uses_normalized_title(monkeypatch):
+    source = uuid4()
+    db, ix = an_index(dict(id=source), dict(title="DevOps Engineer"))
+    db.execute.side_effect = None
+    db.execute.return_value.one_or_none.return_value = ("Senior DevOps Engineer (m/w/d)", None)
+
+    def words(db, ix, query, passing):
+        assert query == "devops engineer"
+        assert passing.tolist() == [False, True]
+        return np.array([1])
+
+    monkeypatch.setattr(search_module, "by_words", words)
+    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    result = search_module.rank(db, MagicMock(), SearchFilters(similar_to=source), ix=ix)
+    assert result.rows.tolist() == [1]
+    assert result.explanation(1)["text_rank"] == 1
+    assert not search_module.rank(db, None, SearchFilters(similar_to=uuid4()), ix=ix)
+
+
+def test_generic_title_and_year_do_not_imply_occupational_similarity():
+    from jobsearch.similarity import adjustment, role
+
+    care = role("Ausbildung Pflege 2027", "ausbildung")
+    sales = role("Ausbildung Verkäufer 2027", "ausbildung")
+    assert adjustment(care, sales) == search_module.settings().similar_offer_weight
+    assert adjustment(care, care) > adjustment(care, sales)
+    assert role("C++ Entwickler", "job") != role("C# Entwickler", "job")

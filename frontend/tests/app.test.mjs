@@ -61,7 +61,7 @@ function job(id, filters) {
     ranking_explanation: [],
     detail_url: `/jobs/${id}${searchURL(filters).slice(1)}`,
     select_url: searchURL(filters, { selected: id }),
-    similar_url: "",
+    similar_url: searchURL(filters, { similar_to: id, q: "", page: 1, sort: "relevance" }),
     bookmark_data: bookmark,
   };
 }
@@ -448,6 +448,21 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     const request = requests.find((item) => item.url.pathname === "/web/suggest");
     assert.equal(request.url.searchParams.get("kind"), "place");
     assert.equal(request.url.searchParams.get("q"), "701");
+    await cleanup();
+  });
+
+  await t.test("similar jobs keep filters until a new text query", async () => {
+    await setup("/?q=Netzwerke&radius_km=50&location=Berlin");
+    find(".job-actions a[href*='similar_to']").click();
+    await waitFor(() => requests.some(({ url }) => url.searchParams.get("similar_to") === ids[0]));
+    await waitFor(() => find("#q").value === "");
+    const params = requests.at(-1).url.searchParams;
+    assert.equal(params.get("location"), "Berlin");
+    assert.equal(params.get("radius_km"), "50");
+    input("#q", "Cloud");
+    find('#search-form button[type="submit"]').click();
+    await waitFor(() => requests.some(({ url }) => url.searchParams.get("q") === "Cloud"));
+    assert.equal(requests.at(-1).url.searchParams.has("similar_to"), false);
     await cleanup();
   });
 

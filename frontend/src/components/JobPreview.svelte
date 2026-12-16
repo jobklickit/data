@@ -88,6 +88,9 @@
         name="external"
       /></a
     >
+    {#if job.similar_url}
+      <a class="btn btn-soft" href={job.similar_url}>Mehr wie diese Stelle</a>
+    {/if}
   </div>
   <dl class="facts">
     {#each facts as [label, value] (label)}<div>

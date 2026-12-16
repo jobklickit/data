@@ -119,3 +119,20 @@ def test_resume_blind_review(run, tmp_path, monkeypatch, capsys):
     bench.write_json(tmp_path / "snapshot.json", snapshot)
     with pytest.raises(ValueError, match="Snapshot changed"):
         bench.review(tmp_path, False)
+
+
+def test_rerank_adds_comparisons_only_for_job_cases():
+    docs = dict(list(bench.fixtures()[0].items())[:12])
+    encoder = MagicMock()
+    encoder.query.return_value = [1, 0]
+    encoder.encode.return_value = [[2, 0]] * len(docs)
+    last = list(docs)[-1]
+    docs[last] = docs["cloud-a"].copy()
+    report = bench.benchmark(
+        docs, {"cloud": "cloud"}, {"cloud": ["cloud-a", last]}, encoder, encoder, rerank=True
+    )
+    text, job = report["cases"]
+    assert set(text["runs"]) == set(bench.VARIANTS)
+    assert job["runs"]["current_reranked"][0] == last
+    assert all(len(run) == 10 and "cloud-a" not in run for run in job["runs"].values())
+    assert bench.summarize(report)["job"]["metrics"]["current_reranked"]["hit@1"] == 1

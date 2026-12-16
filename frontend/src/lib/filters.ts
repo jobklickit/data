@@ -1,6 +1,7 @@
 import type { Filters } from "./types.ts";
 
 export const defaultFilters: Filters = {
+  similar_to: null,
   q: "",
   location: "",
   latitude: null,

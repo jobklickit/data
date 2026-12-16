@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     index_refresh_seconds: int = Field(600, ge=0, le=86400)
     rrf_vector_weight: float = Field(1, ge=0)
     rrf_text_weight: float = Field(1, ge=0)
+    similar_title_weight: float = Field(0.045, ge=0, le=1)
+    similar_offer_weight: float = Field(0.015, ge=0, le=1)
+    similar_seniority_weight: float = Field(0.01, ge=0, le=1)
     rrf_k: int = Field(60, ge=1)
     # Relevance order: at most this many jobs per publisher in every 10 ranks; 0 turns it off.
     publisher_cap: int = Field(2, ge=0, le=10)

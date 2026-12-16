@@ -388,6 +388,11 @@ def test_detail_url_preserves_the_entire_validated_search_and_page_without_selec
         "source": "personio",
     }
     decorated = decorate_job(job, filters, position=4)
+    similar = parse_qs(urlsplit(decorated["similar_url"]).query)
+    expected = parse_qs(urlsplit(search_url(filters)).query)
+    expected.pop("q")
+    expected.update(similar_to=[str(job["id"])], page=["1"], sort=["relevance"])
+    assert similar == expected
     detail = urlsplit(decorated["detail_url"])
     assert detail.path == "/jobs/99999999-8888-4777-8666-555555555555"
     assert not detail.fragment
@@ -410,3 +415,13 @@ def test_detail_url_preserves_the_entire_validated_search_and_page_without_selec
     assert selection["selected"] == [str(job["id"])]
     assert decorated["source"] == "personio" and decorated["snippet"] == job["snippet"]
     assert "description_text" not in decorated
+
+
+def test_removing_similar_job_keeps_the_location():
+    filters = SearchFilters(similar_to=UUID(int=1), location="Hamburg", radius_km=50, page=2)
+    chip = filter_chips(filters, "Cloud Engineer")[0]
+    assert chip["label"] == "Ähnlich wie „Cloud Engineer“"
+    params = parse_qs(urlsplit(chip["url"]).query)
+    assert "similar_to" not in params
+    assert params["location"] == ["Hamburg"] and params["radius_km"] == ["50"]
+    assert params["page"] == ["1"]

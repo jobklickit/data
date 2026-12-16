@@ -20,6 +20,8 @@ from jobsearch.description_sections import sections
 from jobsearch.embeddings import Encoder, QueryEncoder, passage
 from jobsearch.evaluation import ranking_metrics
 from jobsearch.ingestion.opportunities import derive_opportunity, parse_title
+from jobsearch.search import SPREAD_LIMIT
+from jobsearch.similarity import adjustment, role
 
 PAIRS = Path("evaluation/embedding-pairs.psv")
 VARIANTS = ("current", "role", "focused", "requirements_first")
@@ -138,7 +140,13 @@ def unit(vectors):
 
 
 def benchmark(
-    docs, queries, targets, encoder: Encoder, query_encoder: Encoder, extractor=sections
+    docs,
+    queries,
+    targets,
+    encoder: Encoder,
+    query_encoder: Encoder,
+    extractor=sections,
+    rerank=False,
 ) -> dict:
     ids = list(docs)
     if len(ids) < 11:
@@ -160,6 +168,11 @@ def benchmark(
                 runs={},
             )
         )
+    bonuses = {}
+    if rerank:
+        roles = [role(docs[key]["title"], docs[key]["offer_type"]) for key in ids]
+        for pos in positions:
+            bonuses[ids[pos]] = np.array([adjustment(roles[pos], other) for other in roles])
     metadata = {}
     for variant in VARIANTS:
         texts = [row[variant] for row in prepared]
@@ -176,8 +189,13 @@ def benchmark(
             if "anchor" in case:
                 values[ids.index(case["anchor"])] = -np.inf
             # Stable tie-break by frozen corpus order.
-            order = np.argsort(-values, kind="stable")[:10]
-            case["runs"][variant] = [ids[i] for i in order]
+            order = np.argsort(-values, kind="stable")
+            case["runs"][variant] = [ids[i] for i in order[:10]]
+            if rerank and "anchor" in case:
+                shortlist = order[: min(SPREAD_LIMIT, len(ids) - 1)]
+                adjusted = values[shortlist] + bonuses[case["anchor"]][shortlist]
+                best = shortlist[np.argsort(-adjusted, kind="stable")[:10]]
+                case["runs"][variant + "_reranked"] = [ids[i] for i in best]
     config = settings()
     return dict(
         corpus="synthetic" if targets else "sample",
@@ -199,7 +217,9 @@ def summarize(report, grades=None):
     result = {}
     for kind in ("text", "job"):
         cases = [case for case in report["cases"] if case["id"].startswith(kind + "/")]
-        by_variant = {variant: [] for variant in VARIANTS}
+        by_variant = {variant: [] for case in cases for variant in case["runs"]}
+        if not by_variant:
+            by_variant = {variant: [] for variant in VARIANTS}
         for case in cases:
             labels = (grades or {}).get(case["id"], {})
             pool = {key for run in case["runs"].values() for key in run}
@@ -330,7 +350,14 @@ def main():
         action="store_true",
         help="Use model only when rules find neither section",
     )
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Compare structured job reranking alongside cosine retrieval",
+    )
     args = parser.parse_args()
+    if args.rerank and (args.review or args.score):
+        parser.error("--rerank requires a ranking run")
     if args.fallback_only and not args.section_model:
         parser.error("--fallback-only requires --section-model")
     if args.section_model and (args.review or args.score):
@@ -364,6 +391,7 @@ def main():
             **snapshot,
             encoder=encoder,
             extractor=extractor,
+            rerank=args.rerank,
             query_encoder=QueryEncoder() if args.onnx_queries else encoder,
         )
         if args.section_model:
@@ -371,6 +399,10 @@ def main():
             report["section_model_sha256"] = hashlib.sha256(
                 args.section_model.read_bytes()
             ).hexdigest()
+        if args.rerank:
+            report["rerank_weights"] = settings().model_dump(
+                include={"similar_title_weight", "similar_offer_weight", "similar_seniority_weight"}
+            )
         write_json(directory / "report.json", report)
         summary = summarize(report)
     write_json(directory / "summary.json", summary)

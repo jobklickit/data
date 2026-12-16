@@ -159,6 +159,27 @@ with no keyword boosts, similarity floor or search filters.
 employer paragraphs and every example has recognizable headings. Validate
 the effect on real ads before changing production inputs.
 
+### Compare similar-job ranking
+
+```sh
+make benchmark-embeddings ARGS="--rerank --onnx-queries --out evaluation/runs/similarity"
+```
+
+Add `--rerank` to any snapshot replay to compare each job ranking with
+a second pass over its nearest 1,000 candidates. Text queries are unchanged.
+The benchmark uses exact neighbors, leaves the similarity floor disabled
+and skips publisher diversity so the comparison isolates the scoring change.
+Review newly pooled candidates before comparing both rankings.
+
+The website filters and excludes the source group before retrieving candidates.
+The similarity percentage remains the raw cosine score. Relevance ordering
+adds normalized title token overlap (`SIMILAR_TITLE_WEIGHT`, default 0.045),
+a matching offer type (`SIMILAR_OFFER_WEIGHT`, 0.015) and a seniority adjustment
+(`SIMILAR_SENIORITY_WEIGHT`, 0.01). Explicitly opposed levels incur a penalty.
+Matching levels earn a bonus proportional to title overlap. Unknown levels are
+neutral. Set weights to zero to disable individual signals. Explicit offer
+filters still apply even when they differ from the source.
+
 ### Review real listings
 
 Configure `DATABASE_URL` for a migrated database

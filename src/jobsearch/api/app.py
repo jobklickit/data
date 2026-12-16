@@ -484,6 +484,7 @@ def web_search(
 ):
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
+    source_title = None
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
@@ -493,6 +494,12 @@ def web_search(
         summary = per_minute("summary", lambda: stored_summary(db))
         try:
             filter_sets = combined_filters(combine, filters.q)
+            if filters.similar_to and not filters.q.strip() and not filter_sets:
+                source_title = db.scalar(
+                    select(Job.title).where(Job.id == filters.similar_to, Job.closed_at.is_(None))
+                )
+                if not source_title:
+                    error = "Die Ausgangsstelle ist nicht mehr verfügbar."
             areas = [area for each in filter_sets or [filters] for area in search_areas(db, each)]
             first_area = next((area for area in areas if not area["excluded"]), None)
             if first_area is not None:
@@ -520,7 +527,7 @@ def web_search(
         "results": results,
         "selected_job": selected_job,
         "index_summary": summary,
-        "active_filters": filter_chips(filters),
+        "active_filters": filter_chips(filters, source_title),
         "table_sort": table_sort_controls(filters),
         "next_url": search_url(filters, page=filters.page + 1),
         "previous_url": search_url(filters, page=max(1, filters.page - 1)),

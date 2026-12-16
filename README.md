@@ -14,6 +14,8 @@ without an account.
   Use required and excluded words to narrow the results further.
 - Expand **weitere Standorte** to compare matching vacancies at other locations.
   Each location links to its own job. Filters apply before grouping.
+- Select **Mehr wie diese Stelle** to find alternatives to a listing. Your
+  filters stay active. Remove the similarity chip or enter a new query to exit.
 - Save interesting jobs in **Merkliste**. Bookmarks stay in the current browser.
   Open the original posting to check availability and apply.
 
@@ -92,6 +94,11 @@ encoder. Search combines the keyword and vector rankings. The website groups
 matching vacancies by employer, normalized title, working conditions and description.
 The map and public API keep individual job IDs. When upgrading an existing database,
 run `uv run jobdata prepare` after migration to backfill grouping fields.
+
+For similar jobs, pass an open job UUID as `similar_to` and leave `q` empty.
+The search excludes the source vacancy group. It uses the stored embedding
+when semantic search is enabled and the vector is current. Otherwise it
+searches for the normalized title. A new text query takes precedence.
 
 To compare embedding inputs on 100 examples or a read-only sample of your jobs,
 see the [embedding benchmark](evaluation/README.md#embedding-benchmark).

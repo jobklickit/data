@@ -191,6 +191,12 @@ class Index:
             for _, _, negative_count, _, code in nsmallest(limit, matches)
         ]
 
+    def title_at(self, row: int) -> str:
+        """One lowercased title without decoding the entire index."""
+        start = int(self.title_start[row])
+        stop = int(self.title_start[row + 1]) - 1 if row + 1 < self.count else len(self.titles)
+        return self.titles[start:stop].decode()
+
     def title_has(self, term: str) -> np.ndarray:
         """Jobs whose lowercased title contains the term, literally."""
         needle = term.lower().encode()

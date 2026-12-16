@@ -301,6 +301,7 @@
   function apply() {
     const next = cloneFilters($state.snapshot(draft));
     next.page = 1;
+    if (next.q.trim()) next.similar_to = null;
     sheetOpen = false; // an unchanged search keeps its results and wouldn't close the sheet
     navigate(searchURL(next));
   }

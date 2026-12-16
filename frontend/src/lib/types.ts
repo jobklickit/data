@@ -4,6 +4,7 @@ export interface Option {
   disabled?: boolean;
 }
 export interface Filters {
+  similar_to: string | null;
   q: string;
   location: string;
   latitude: number | null;

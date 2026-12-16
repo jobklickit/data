@@ -2,6 +2,7 @@ import math
 import re
 from typing import Annotated, Literal, get_args, get_origin
 from urllib.parse import parse_qs
+from uuid import UUID
 
 import numpy as np
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
@@ -24,6 +25,8 @@ from jobsearch.ingestion.geocode import (
     town_places,
     world_city,
 )
+from jobsearch.ingestion.opportunities import parse_title
+from jobsearch.similarity import adjustment, role
 
 Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
 RemoteMode = Literal["remote", "hybrid", "onsite"]
@@ -67,6 +70,9 @@ SortOrder = Literal[
 
 
 class SearchFilters(BaseModel):
+    similar_to: UUID | None = Field(
+        None, description="Open job to find alternatives for. A nonempty q starts a text search."
+    )
     q: str = Field(
         default="",
         max_length=300,
@@ -809,6 +815,63 @@ def wanted(query: str) -> str:
     return " ".join(NEGATED.sub(" ", query).split()) or query
 
 
+def similar_jobs(
+    db: Session,
+    ix: Index,
+    filters: SearchFilters,
+    source_id: UUID,
+    passing: np.ndarray,
+    *,
+    semantic: bool,
+) -> Ranking:
+    source = int(ix.rows_of(*index.halves(source_id.bytes))[0])
+    if source < 0:
+        return Ranking(ix, EMPTY)
+    # A refreshed listing can still have a vector from its previous description.
+    record = db.execute(
+        select(Job.title, JobEmbedding.embedding)
+        .outerjoin(
+            JobEmbedding,
+            (JobEmbedding.job_id == Job.id)
+            & (JobEmbedding.model_key == settings().model_key)
+            & (JobEmbedding.content_hash == Job.content_hash),
+        )
+        .where(Job.id == source_id, Job.closed_at.is_(None))
+    ).one_or_none()
+    if record is None:
+        return Ranking(ix, EMPTY)
+    title, vector = record
+    passing &= ix.opportunity != ix.opportunity[source]
+    score = np.zeros(ix.count)
+    vectors = np.zeros(ix.count, np.int32)
+    texts = np.zeros(ix.count, np.int32)
+    similarity = None
+    if semantic and vector is not None:
+        rows, similarity = by_meaning(db, ix, vector, passing, filters.min_similarity)
+        vectors[rows] = np.arange(1, len(rows) + 1)
+        score[rows] = similarity[rows]
+    else:
+        query = parse_title(title).core[:300]
+        if not query:
+            return Ranking(ix, EMPTY)
+        rows = by_words(db, ix, query, passing)[:SPREAD_LIMIT]
+        texts[rows] = np.arange(1, len(rows) + 1)
+        score[rows] = 1 / (settings().rrf_k + texts[rows])
+    anchor = role(title, int(ix.offer[source]))
+    for row in rows:
+        candidate = ix.title_at(int(row))
+        score[row] += adjustment(anchor, role(candidate, int(ix.offer[row])))
+    # Preserve the retrieval order for equal adjusted scores.
+    ordered = rows[np.argsort(-score[rows], kind="stable")]
+    ranking = Ranking(ix, ordered, score, vectors, texts)
+    ranking.similarity = similarity
+    if filters.sort == "relevance":
+        ranking.spread(db)
+    else:
+        ranking.by(ix.order(db, filters.sort))
+    return ranking
+
+
 def rank(
     db: Session,
     encoder: Encoder | None,
@@ -821,6 +884,15 @@ def rank(
     ix = ix or index.current(db)
     passing = matching(db, ix, filters)
     query = wanted(filters.q.strip())
+    if filters.similar_to and not query:
+        return similar_jobs(
+            db,
+            ix,
+            filters,
+            filters.similar_to,
+            passing,
+            semantic=encoder is not None and mode != "keyword",
+        )
     if not query:
         order = ix.order(db, filters.sort)
         return Ranking(ix, order[passing[order]])

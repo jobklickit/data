@@ -799,3 +799,26 @@ def test_grouped_search_preserves_individual_vacancies(db):
     (other,) = hit["alternatives"]
     assert hit["id"] != other["id"]
     assert {hit["location_text"], other["location_text"]} == {"Stuttgart", "Berlin"}
+
+
+def test_recommendations_use_stored_embedding_and_hide_source_group(db):
+    from jobsearch.ingestion.opportunities import derive_opportunity
+
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+    vector = [1.0] + [0.0] * (config.embedding_dimensions - 1)
+    source = add_job(db, description="Netzwerke betreuen. " * 20)
+    clone = add_job(db, source_id="duplicate", description=source.description_text)
+    clone.location_text = "Bonn"
+    match = add_job(db, source_id="related", title="IT-Systemelektroniker")
+    other = add_job(db, source_id="other", title="Fachinformatik", offer="job")
+    for item in (source, clone, match, other):
+        derive_opportunity(item)
+        add_embedding(db, item, vector)
+    encoder = MagicMock()
+    filters = SearchFilters(similar_to=source.id, offer_types=["ausbildung"])
+    results = search(db, encoder, filters, grouped=True)["results"]
+    assert [row["id"] for row in results] == [match.id]
+    assert results[0]["ranking"]["similarity"] == pytest.approx(1.0)
+    encoder.query.assert_not_called()
