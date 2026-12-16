@@ -69,7 +69,7 @@ discover-join:
 		echo "JOIN sitemap: $$(wc -l < sources/join/.download) companies"; \
 	else echo "JOIN sitemap not refreshed"; fi
 crawl:
-	docker compose run --build --rm --no-deps -v ./data:/app/data app jobdata crawl
+	uv run --extra embeddings jobdata crawl
 # Re-derive stored jobs (geocoding) without crawling, e.g. after a geocoder change.
 prepare:
 	docker compose run --build --rm --no-deps app jobdata prepare
@@ -87,12 +87,13 @@ enrich:
 	docker compose run --build --rm --no-deps app jobdata enrich
 stats:
 	docker compose run --build --rm --no-deps app jobdata stats
+DASHBOARD_COMMAND ?= uv run jobdata dashboard
 dashboard:
-	uv run jobdata dashboard
+	$(DASHBOARD_COMMAND)
 key:
 	docker compose run --rm --no-deps app jobdata create-key
 evaluate:
-	docker compose run --rm --no-deps app jobdata evaluate
+	uv run --extra embeddings jobdata evaluate
 
 # --- checks
 test:
@@ -113,3 +114,5 @@ migration:
 	uv run alembic revision --autogenerate -m "$(MESSAGE)"
 migrate:
 	uv run alembic upgrade head
+
+-include Makefile.local

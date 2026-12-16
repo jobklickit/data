@@ -21,3 +21,4 @@ sources/*
 !.env.example
 query-model/
 .claude/
+Makefile.local
