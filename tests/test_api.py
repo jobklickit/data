@@ -738,3 +738,11 @@ def test_combined_saved_searches_run_through_search_many(web, monkeypatch):
     charged.clear()
     web.client.get("/web/map", params=[("combine", "radius_km=nonsense")] * 2)
     assert charged == [charged[0]] and charged[0].startswith("map:")  # the map pays likewise
+
+
+def test_related_skills_do_not_change_query_or_expose_internal_scores(web):
+    web.db.scalars.return_value = [[dict(term="SQL", jobs=8, employers=4, npmi=0.5)]]
+    result = web.client.get("/web/search?q=Python&location=Berlin").json()
+    assert result["related_skills"] == [dict(term="SQL", jobs=8, employers=4)]
+    assert result["filters"]["q"] == "Python"
+    assert web.client.get("/web/search?q=Python&page=2").json()["related_skills"] == []

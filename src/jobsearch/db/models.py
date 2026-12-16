@@ -231,6 +231,14 @@ class JobEmbedding(Base):
     )
 
 
+class SkillLinks(Base):
+    """One indexed lookup per query term, replaced atomically by the worker."""
+
+    __tablename__ = "skill_links"
+    term: Mapped[str] = mapped_column(Text, primary_key=True)
+    suggestions: Mapped[list[dict]] = mapped_column(JSONB)
+
+
 class StatsSnapshot(Base):
     """The statistics page, computed once after each crawl (id is always 1)."""
 

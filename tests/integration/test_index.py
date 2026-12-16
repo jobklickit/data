@@ -822,3 +822,24 @@ def test_recommendations_use_stored_embedding_and_hide_source_group(db):
     assert [row["id"] for row in results] == [match.id]
     assert results[0]["ranking"]["similarity"] == pytest.approx(1.0)
     encoder.query.assert_not_called()
+
+
+def test_discover_skills_refreshes_open_jobs_only(db, monkeypatch):
+    from contextlib import nullcontext
+
+    from jobsearch.db import skills
+
+    monkeypatch.setattr(skills, "session", lambda: nullcontext(db))
+    for i in range(6):
+        job = add_job(
+            db, source_id=str(i), title="Cloud Engineer", description="Profil: Python SQL"
+        )
+        job.company_name = f"Company {i}"
+    other = add_job(db, source_id="other", title="Bäcker")
+    db.flush()
+    assert skills.refresh()["opportunities"] == 7
+    assert skills.related(db, "Python")[0]["jobs"] == 6
+    other.closed_at = datetime.now(UTC)
+    db.flush()
+    assert skills.refresh()["linked_terms"] == 0
+    assert skills.related(db, "Python") == []

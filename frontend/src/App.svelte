@@ -433,6 +433,27 @@
               {countLine}
             </li>{/if}
         </ul>
+        {#if view?.related_skills?.length && draft.q === view.filters.q}
+          <nav class="skill-suggestions" aria-label="Verwandte Suchbegriffe">
+            <span>Suche erweitern</span>
+            {#each view.related_skills as skill (skill.term)}
+              {@const term = skill.term.includes(" ") ? `"${skill.term}"` : skill.term}
+              {@const evidence = `Gemeinsam genannt in ${number(skill.jobs)} Stellen bei ${number(skill.employers)} Arbeitgebern im gesamten Index`}
+              <a
+                class="chip"
+                title={evidence}
+                aria-label={`Suche um „${skill.term}“ erweitern. ${evidence}`}
+                href={searchURL(view.filters, {
+                  q: `${view.filters.q.trim()} oder ${term}`,
+                  page: 1,
+                  similar_to: null,
+                })}
+              >
+                <Icon name="plus" />{skill.term}
+              </a>
+            {/each}
+          </nav>
+        {/if}
         {#if view}<Results
             {view}
             onNavigate={navigate}

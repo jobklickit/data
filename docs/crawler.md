@@ -4,6 +4,11 @@ Use this one-shot Docker worker to collect and normalize postings against an
 existing Jobklick Data database. The image includes the source registry, exclusions
 and migration scripts. It runs without a web server, frontend or embedding model.
 
+After crawling, the worker refreshes [related skills](../README.md#discover-related-skills).
+This reads the titles, employer names, group keys and descriptions of all open jobs
+in batches, so allow for the transfer if PostgreSQL runs on another host. The
+previous suggestions remain available during the refresh and if it fails.
+
 ## Configure the worker
 
 Copy [compose.crawler.yaml](../compose.crawler.yaml) to a working directory.

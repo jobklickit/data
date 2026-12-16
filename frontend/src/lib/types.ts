@@ -148,6 +148,7 @@ export interface SortControl {
   direction: string;
 }
 export interface SearchView {
+  related_skills: { term: string; jobs: number; employers: number }[];
   filters: Filters;
   results: JobView[];
   selected_job: JobView | null;

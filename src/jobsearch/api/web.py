@@ -107,7 +107,14 @@ class MapArea(MapOrigin):
     excluded: bool
 
 
+class RelatedSkill(BaseModel):
+    term: str
+    jobs: int
+    employers: int
+
+
 class SearchView(BaseModel):
+    related_skills: list[RelatedSkill] = Field(default_factory=list)
     filters: SearchFilters
     results: list[JobView]
     selected_job: JobView | None

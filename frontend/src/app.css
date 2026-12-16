@@ -555,6 +555,22 @@ main {
   padding: 0;
   list-style: none;
 }
+.skill-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.skill-suggestions .chip {
+  gap: 6px;
+  height: auto;
+  min-height: 34px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .filter-bar > .spacer {
   flex: 1;
 }
@@ -1164,6 +1180,22 @@ thead th {
   }
   .search-row > .btn[type="submit"] span {
     display: none;
+  }
+  .skill-suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .skill-suggestions .chip {
+    gap: 6px;
+    height: auto;
+    min-height: 34px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .filter-bar > .spacer {
     display: none;

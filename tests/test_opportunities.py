@@ -79,6 +79,8 @@ def test_pipeline_stages(monkeypatch, command, fetch, process):
     monkeypatch.setattr(cli, "seed", MagicMock())
     monkeypatch.setattr(cli, "retype", MagicMock())
     monkeypatch.setattr("jobsearch.stats.save_snapshot", MagicMock())
+    refresh = MagicMock()
+    monkeypatch.setattr("jobsearch.db.skills.refresh", refresh)
     crawl = MagicMock(return_value=[])
     embed = MagicMock(return_value=0)
     monkeypatch.setattr("jobsearch.ingestion.crawl.crawl", crawl)
@@ -89,5 +91,6 @@ def test_pipeline_stages(monkeypatch, command, fetch, process):
     )
     monkeypatch.setattr("jobsearch.enrichment.enrich_pending", MagicMock(return_value={}))
     cli.main()
+    refresh.assert_called_once()
     assert crawl.called == fetch
     assert embed.called == process

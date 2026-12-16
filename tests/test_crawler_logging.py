@@ -26,6 +26,7 @@ with (
     patch("yaml.load", return_value={"boards": []}),
     patch("jobsearch.ingestion.crawl.crawl", return_value=[{"status": "success"}]),
     patch("jobsearch.stats.save_snapshot"),
+    patch("jobsearch.db.skills.refresh"),
     patch("threading.Thread"),
 ):
     runpy.run_module("jobsearch.cli", run_name="__main__")

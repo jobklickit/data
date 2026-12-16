@@ -10,6 +10,10 @@ without an account.
 
 - Try `DevOps` or `Neurobiologie oder Neurowissenschaften`. In the description
   text filters, `neuro*` matches words beginning with *neuro*.
+- When **Suche erweitern** appears, select a related term to broaden your search.
+  For example, selecting SQL after searching for Python gives `Python oder SQL`.
+  Your filters stay active. Hover over a suggestion to see how often the terms
+  occur together across the entire index.
 - Set a radius around a town or postcode. Add other locations or exclude areas.
   Use required and excluded words to narrow the results further.
 - Expand **weitere Standorte** to compare matching vacancies at other locations.
@@ -75,6 +79,38 @@ database on port 5432. If you change the database password, update both settings
 New postings become searchable after the next index refresh. The default check
 interval is ten minutes. For a separate Docker worker, see the
 [standalone crawler guide](docs/crawler.md).
+
+### Discover related skills
+
+The crawler refreshes suggestions after a successful run, including `--fetch-only`.
+The `postprocess` command also refreshes them after merging duplicates. To populate
+an existing index immediately, run these commands against the target database
+before starting the updated web app. Compose already applies migrations on startup.
+
+```sh
+uv run jobdata migrate
+uv run jobdata discover-skills
+```
+
+To preview associations locally without reading or writing the database, use an
+[embedding benchmark](evaluation/README.md) snapshot.
+
+```sh
+uv run jobdata discover-skills --snapshot evaluation/runs/pilot/snapshot.json
+```
+
+The worker reads open listings in batches. It recognizes common skills and aliases
+such as K8s and Kubernetes, and picks up new terms from phrases like “Erfahrung mit”.
+It prioritizes titles, requirements and tasks, keeping up to 16 terms per listing.
+Each vacancy group counts once. The worker ranks pairs among the 1,536 most
+frequent eligible terms using normalized pointwise mutual information (NPMI),
+giving less weight to pairs with little evidence. A link needs a positive score
+and at least five distinct opportunities across three employer names.
+
+The first results page shows up to five suggestions for recognized terms. These
+are associations across open listings and may include complementary skills.
+Suggestions only change the query when selected. Search reads precomputed links
+from PostgreSQL. Discovery needs no embedding model or external service.
 
 ### Optional semantic search
 

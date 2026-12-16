@@ -618,6 +618,10 @@ def main():
     )
     sub.add_parser("postprocess", help="Finish a fetch-only crawl on a model-equipped machine")
     sub.add_parser("prepare", help="Re-derive stored jobs (geocoding) without crawling")
+    p = sub.add_parser("discover-skills", help="Refresh related terms or inspect a local snapshot")
+    p.add_argument(
+        "--snapshot", type=Path, help="Analyze a benchmark snapshot without database access"
+    )
     sub.add_parser("stats", help="Read current index counts and per-board crawl status")
     sub.add_parser("dashboard", help="Write data/dashboard.html: lost boards, access requests")
     sub.add_parser("enrich", help="Run optional crawl-time attribute extraction")
@@ -636,6 +640,17 @@ def main():
         command.upgrade(Config("alembic.ini"), "head")
     elif args.command == "seed":
         print(json.dumps(seed(args.file)))
+    elif args.command == "discover-skills":
+        if args.snapshot:
+            from jobsearch.skills import learn
+
+            docs = json.loads(args.snapshot.read_text(encoding="utf-8"))["docs"]
+            result = learn(docs.values())
+        else:
+            from jobsearch.db.skills import refresh
+
+            result = refresh()
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     elif args.command == "stats":
         from jobsearch.stats import database_stats
 
@@ -797,6 +812,13 @@ def main():
                     extraction = enrich_pending()
                     if not log_only:
                         print(json.dumps({"extraction": extraction}))
+                from jobsearch.db.skills import refresh
+
+                start_phase("Discovering related skills")
+                try:
+                    logger.info("Skill discovery: %s", refresh())
+                except Exception:
+                    logger.exception("Skill discovery failed. Previous suggestions retained.")
             finally:
                 finished.set()
                 store_statistics()  # also after a crawl that was stopped or failed

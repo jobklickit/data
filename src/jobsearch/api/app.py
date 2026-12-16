@@ -35,6 +35,7 @@ from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
+from jobsearch.db.skills import related
 from jobsearch.embeddings import InferenceBusy, QueryEncoder
 from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
@@ -485,6 +486,7 @@ def web_search(
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
     source_title = None
+    related_skills = []
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
@@ -511,6 +513,8 @@ def web_search(
                 else search(db, request.app.state.encoder, filters, grouped=True)
             )
             payload = GroupedResponse.model_validate(found)
+            if filters.q.strip() and not filter_sets and filters.page == 1:
+                related_skills = related(db, filters.q)
             results = [
                 decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
                 for position, hit in enumerate(payload.results, start=1)
@@ -527,6 +531,7 @@ def web_search(
         "results": results,
         "selected_job": selected_job,
         "index_summary": summary,
+        "related_skills": related_skills,
         "active_filters": filter_chips(filters, source_title),
         "table_sort": table_sort_controls(filters),
         "next_url": search_url(filters, page=filters.page + 1),

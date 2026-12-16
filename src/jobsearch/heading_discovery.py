@@ -32,6 +32,10 @@ SEARCH = re.compile(
 )
 
 
+def possible_search_page(text: str) -> bool:
+    return len(set(SEARCH.findall(text.casefold()))) >= 3
+
+
 def candidate(line: str, following: list[str]):
     if BULLET.match(line):
         return None
@@ -79,7 +83,7 @@ def diagnose(doc):
         else "fallback"
     )
     flags = []
-    if len(set(SEARCH.findall(text.casefold()))) >= 3:
+    if possible_search_page(text):
         flags.append("possible_search_page")
     if len(text.strip()) < 200:
         flags.append("short_text")
