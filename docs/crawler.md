@@ -27,7 +27,10 @@ target database and [source policy](sources.md) before starting.
 
 The [crawler workflow](../.github/workflows/crawler.yml) builds Linux amd64 and
 arm64 images on relevant changes to `main` and manual runs on that branch.
-The default tag is `latest`. To match a specific API release, set
+Each architecture builds on a native runner with Docker's bundled builder.
+CI pulls Python from Amazon ECR Public and uv from GHCR. Once both builds
+pass their smoke tests, the workflow combines their run-specific tags
+into a multi-platform image. The default tag is `latest`. To match a specific API release, set
 `CRAWLER_IMAGE=ghcr.io/jobklickit/data-crawler:sha-<full-commit-sha>` to an
 available build in `.env.crawler`. Sign in to `ghcr.io` if package access requires it.
 
