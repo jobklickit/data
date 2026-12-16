@@ -13,3 +13,5 @@ Desktop – Suche (klickbar)@1x.png
 sources
 query-model/
 Makefile.local
+
+evaluation/runs/

@@ -1,5 +1,212 @@
 # Retrieval evaluation
 
+## Job description sections
+
+Compare the frozen original heading rules with the expanded parser from the
+repository root. This check needs neither a database nor an embedding model.
+
+```sh
+make benchmark-sections
+make benchmark-sections ARGS="--snapshot evaluation/runs/pilot/snapshot.json"
+```
+
+[The labeled examples](sections.yaml) specify the expected task and requirement
+lines, in order. Missing lists mean that the section should be empty. Add a
+case when a new heading or boundary causes a regression. The report lists
+cases with any mismatch. Precision and recall count complete lines in the
+correct section, with duplicates counted separately. A misplaced line counts
+against both scores. Extra lines count content outside either expected list.
+These examples exercise known patterns and do not estimate accuracy on unseen ads.
+
+The optional snapshot adds coverage and mean description length in characters.
+The parser recognizes German, English, French and Italian headings, including
+inline text after a colon. It stops at recognized benefits, company and application
+sections and can resume at a later tasks or requirements heading. Ambiguous
+German headings use nearby benefits terms as a hint. If neither section has
+content, embedding inputs retain the original description.
+
+The two `possible_noise` counts flag descriptions containing possible
+boilerplate phrases, once in extracted content alone and once including the
+fallback. These are diagnostics. For example, a recruiter may legitimately
+review applications. Check retrieval quality separately on the same snapshot
+using the embedding replay instructions below.
+
+### Discover missing headings
+
+Run this on a saved snapshot to find recurring phrases and inspect extraction
+gaps. It uses cleaned descriptions and needs no database, LLM or network.
+
+```sh
+make discover-headings ARGS="--snapshot evaluation/runs/pilot/snapshot.json"
+```
+
+The terminal shows the first twelve suggestions. The full report goes to
+`headings.json` beside the snapshot. Keep the report private with the snapshot
+because it includes phrases from listings. To rerun with a different threshold,
+choose a new output file. Existing reports are preserved.
+
+```sh
+make discover-headings ARGS="--snapshot evaluation/runs/pilot/snapshot.json --min-jobs 3 --out evaluation/runs/pilot/headings-3.json"
+```
+
+- `headings` ranks unknown phrases by fallback count, distinct employer names
+  and distinct listings. The default minimum is two listings. Each listing
+  counts once per phrase. Suggested categories come from wording. Other
+  signals include colons, questions, capitalization and lists. Check the
+  example IDs against the snapshot before adding a rule.
+- `listings` covers every job ID, including one-off candidates. It records
+  extraction status, recognized heading counts, diagnostic flags and the
+  first occurrence of each candidate, numbered from one among nonblank lines.
+- `fallback_flags` counts overlapping clues for descriptions where neither
+  section yielded content. Short means under 200 characters. Longer texts
+  with at most three lines get a separate flag. Three distinct search controls
+  suggest a search page. Those listings stay in the diagnostics and are
+  excluded from the heading rankings.
+
+These are review suggestions. Discovery never changes parsing or ingestion.
+Turn verified examples into regression cases in `sections.yaml` before
+expanding the rules.
+
+### Learn section boundaries offline
+
+Train a linear-chain conditional random field (CRF) and a multinomial
+logistic regression baseline on the same frozen snapshot. Both use local
+CPU training with SciPy. Inference uses NumPy. Keep the output directory
+private since the vocabulary and review file contain text from the snapshot.
+Choose a fresh output directory for each run.
+
+```sh
+make train-sections ARGS="--snapshot evaluation/runs/pilot/snapshot.json --out evaluation/runs/trial"
+make benchmark-sections ARGS="--snapshot evaluation/runs/pilot/snapshot.json --section-model evaluation/runs/trial/crf.npz"
+```
+
+The taggers classify each nonblank line as `tasks`, `requirements` or
+`other`. Known inline headings are separated from their content. Features
+include neighboring words and headings, word prefixes and suffixes, position,
+length and punctuation. The CRF also learns label transitions. The model
+files are `crf.npz` and `logistic.npz`. No crawler configuration changes.
+
+Training holds out roughly one fifth of employer names by stable hash after
+case and whitespace normalization. Missing names are skipped. Exact duplicate
+line sequences are removed from training, including matches in the held-out
+set. Employer aliases and similar templates can still cross the split.
+
+The existing rules supply **weak labels** only when both sections have
+content and no ambiguous headings occur. Each training ad is used twice,
+once with headings and once without. In `metrics.json`, compare per-label
+precision, recall and F1 on held-out examples with headings (`weak`) and
+after removing recognized heading lines (`without_headings`). These scores
+measure agreement with the rules. Real ads with missing headings may differ.
+Timing includes feature extraction and decoding on pre-split lines.
+
+For independent evaluation, copy `review.jsonl` and replace null entries in
+`tags` for selected ads with one label per line. Use `other` for headings,
+benefits and application instructions. Include ads that defeated the rules.
+Keep IDs and lines unchanged. Add `--labels path/to/reviewed.jsonl` when
+training on the same snapshot in a new directory. Only completely labeled ads
+are scored under `reviewed`. Manual labels never enter training.
+
+The section benchmark includes standalone and fallback results. To test the
+impact on embeddings, use the following command on a separate evaluation
+snapshot. The fallback keeps any successful rule extraction and calls the
+tagger only when both sections are missing. Omit `--fallback-only` to test
+the tagger alone. Only focused and requirements-first inputs are affected.
+
+```sh
+make benchmark-embeddings ARGS="--snapshot evaluation/runs/holdout/snapshot.json --section-model evaluation/runs/trial/crf.npz --fallback-only --onnx-queries --out evaluation/runs/trial-ranking"
+```
+
+## Embedding benchmark
+
+Run from the repository root. Download the configured model once if needed.
+The benchmark uses local inference and leaves stored vectors untouched.
+
+```sh
+SEMANTIC_SEARCH=1 uv run --extra embeddings jobdata prepare-model
+make benchmark-embeddings
+```
+
+The default uses the full-precision encoder for both queries and listings. To
+reproduce [the reference run](embedding-baseline.json) with the API's int8
+query encoder, build the local query model once and run the following comparison.
+
+```sh
+make query-model
+make benchmark-embeddings ARGS="--onnx-queries --out evaluation/runs/reference"
+```
+
+[50 hand-written pairs](embedding-pairs.psv) provide 50 German text searches
+and 50 similar-job searches. Each text search can hit either listing in its
+pair. Each similar-job search starts with the first listing and looks for
+the second among the other 99. A hit means a known match was retrieved.
+Other useful results may also exist. MRR@10 averages the reciprocal rank of
+the first known match, with zero for misses.
+
+| Passage input | Text hit@1 | Text hit@10 | Similar hit@1 | Similar hit@10 |
+|---|---:|---:|---:|---:|
+| Current production passage | 44/50 | 50/50 | 0/50 | 6/50 |
+| Role and full description | 44/50 | 50/50 | 1/50 | 20/50 |
+| Role, tasks and requirements | 48/50 | 50/50 | 22/50 | 38/50 |
+| Role, requirements and tasks | 48/50 | 50/50 | 20/50 | 36/50 |
+
+Role includes the parsed title, seniority and offer type. The last two inputs
+use the multilingual section rules above and fall back to the full description when
+neither section yields text. Check `section_matches` in the report to see how
+often focusing changed the input. All variants rank by exact cosine similarity
+with no keyword boosts, similarity floor or search filters.
+
+**This is a stress test for boilerplate.** Unrelated listings reuse fictional
+employer paragraphs and every example has recognizable headings. Validate
+the effect on real ads before changing production inputs.
+
+### Review real listings
+
+Configure `DATABASE_URL` for a migrated database
+(see [setup](../README.md#optional-semantic-search)). The benchmark computes
+grouping keys locally from the sampled fields. It works during a partial
+backfill without running `jobdata prepare` or generating database embeddings. After the query model setup above, run these commands.
+
+```sh
+make benchmark-embeddings ARGS="--sample 1000 --onnx-queries --out evaluation/runs/pilot"
+make benchmark-embeddings ARGS="--review evaluation/runs/pilot --kind job"
+make benchmark-embeddings ARGS="--review evaluation/runs/pilot --kind text"
+make benchmark-embeddings ARGS="--score evaluation/runs/pilot"
+```
+
+Sampling takes one read-only transaction and releases it before encoding.
+It selects 50–10,000 open listings tagged DE, AT, CH, EU or without country
+tags, in hashed ID order, keeping one per nonempty opportunity key. The first
+50 are source jobs. Text search uses the same 50 queries as the fixture.
+A small sample may have no relevant jobs for some queries.
+
+Review presents the union of each case's top tens once per candidate, hiding
+the variant and rank. Judge duties, skills, seniority and explicit constraints.
+For similar jobs, consider whether the same person would want to apply.
+Grade 0 for irrelevant, 1 for partial, 2 for relevant or 3 for ideal.
+Use `s` to skip and `q` to quit. Each grade is saved immediately. Repeat
+the review command to resume.
+
+Only fully graded cases count. **Precision@10** counts grades 2 and 3.
+Cases with at least one grade above zero also contribute graded nDCG@10,
+MRR@10 and recall@10, with grades 1–3 counted as positives for MRR and
+recall. Recall is relative to the judged pool. Check `scored` and
+`positive_pools` alongside averages.
+
+Each run needs a fresh directory. Keep `evaluation/runs/` private. It contains
+ad text in `snapshot.json`, ranked IDs and timings in `report.json`, optional
+`grades.json` and aggregate `summary.json`. Replay the frozen corpus after
+changing an input to avoid drift from the crawler.
+
+```sh
+make benchmark-embeddings ARGS="--snapshot evaluation/runs/pilot/snapshot.json --onnx-queries --out evaluation/runs/replay"
+cp evaluation/runs/pilot/grades.json evaluation/runs/replay/
+make benchmark-embeddings ARGS="--review evaluation/runs/replay"
+```
+
+Reuse grades only for the same snapshot. Review prompts for any new candidates.
+
+## Full search evaluation
+
 `make evaluate` reports keyword-only, vector-only and weighted hybrid RRF results for
 the same PostgreSQL snapshot and the same filters. It uses the configured local model;
 there are no hosted model calls and no live source requests. Every open canonical job

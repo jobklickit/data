@@ -93,6 +93,9 @@ matching vacancies by employer, normalized title, working conditions and descrip
 The map and public API keep individual job IDs. When upgrading an existing database,
 run `uv run jobdata prepare` after migration to backfill grouping fields.
 
+To compare embedding inputs on 100 examples or a read-only sample of your jobs,
+see the [embedding benchmark](evaluation/README.md#embedding-benchmark).
+
 ## Use the API
 
 Create a key for your local instance. Copy it when printed. Only the hash is stored.

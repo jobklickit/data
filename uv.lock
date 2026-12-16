@@ -422,6 +422,9 @@ query = [
     { name = "onnxruntime" },
     { name = "sentencepiece" },
 ]
+section-training = [
+    { name = "scipy" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -447,6 +450,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
     { name = "pydantic-settings", specifier = ">=2.7,<3" },
     { name = "pyyaml", specifier = ">=6.0.2,<7" },
+    { name = "scipy", marker = "extra == 'section-training'", specifier = ">=1.14,<2" },
     { name = "sentence-transformers", marker = "extra == 'embeddings'", specifier = ">=3.4,<6" },
     { name = "sentencepiece", marker = "extra == 'embeddings'", specifier = ">=0.2,<1" },
     { name = "sentencepiece", marker = "extra == 'query'", specifier = ">=0.2,<1" },
@@ -455,7 +459,7 @@ requires-dist = [
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'embeddings'", specifier = ">=2.6,<3" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
-provides-extras = ["query", "embeddings"]
+provides-extras = ["query", "embeddings", "section-training"]
 
 [package.metadata.requires-dev]
 dev = [

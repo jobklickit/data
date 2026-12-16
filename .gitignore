@@ -22,3 +22,5 @@ sources/*
 query-model/
 .claude/
 Makefile.local
+
+evaluation/runs/

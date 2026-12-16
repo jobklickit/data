@@ -2,11 +2,11 @@
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
 .PHONY: help up preview dev frontend-install frontend-dev frontend-build \
-	crawl sources add exclude discover-join prepare model-server query-model enrich stats dashboard key evaluate \
+	crawl sources add exclude discover-join prepare model-server query-model enrich stats dashboard key evaluate benchmark-embeddings benchmark-sections train-sections discover-headings \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | dashboard | key | evaluate"
+	@echo "Pipeline: crawl | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | dashboard | key | evaluate | benchmark-embeddings | benchmark-sections | train-sections | discover-headings"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -92,6 +92,14 @@ dashboard:
 	$(DASHBOARD_COMMAND)
 key:
 	docker compose run --rm --no-deps app jobdata create-key
+train-sections:
+	uv run --extra section-training python -m jobsearch.section_training $(ARGS)
+discover-headings:
+	@uv run python -m jobsearch.heading_discovery $(ARGS)
+benchmark-sections:
+	@uv run python -m jobsearch.section_benchmark $(ARGS)
+benchmark-embeddings:
+	uv run --extra embeddings python -m jobsearch.embedding_benchmark $(ARGS)
 evaluate:
 	uv run --extra embeddings jobdata evaluate
 

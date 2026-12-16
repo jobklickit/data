@@ -1,0 +1,167 @@
+# Original examples. Compare complete extracted lines, including their assigned section.
+- id: caritas-style
+  text: |
+    Ausbildung Pflegeassistenz
+    Deine Aufgaben
+    Bewohner bei Mahlzeiten unterstützen
+    Pflege dokumentieren
+    Dein Profil
+    Zuverlässigkeit
+    Unser Angebot
+    30 Tage Urlaub
+    Noch Fragen?
+    Ruf uns an
+  tasks: [Bewohner bei Mahlzeiten unterstützen, Pflege dokumentieren]
+  requirements: [Zuverlässigkeit]
+- id: decorated
+  text: |
+    Aufgaben – Was dich erwartet
+    Netzwerke einrichten
+    Anforderungen – Das bringst du mit
+    Ausbildung in der IT
+    Vorteile – Das können wir dir bieten:
+    Jobticket
+  tasks: [Netzwerke einrichten]
+  requirements: [Ausbildung in der IT]
+- id: formal
+  text: |
+    Ihre Aufgaben sind:
+    Prüfpläne erstellen
+    Das bringen Sie mit:
+    Technische Ausbildung
+    Wir bieten Ihnen:
+    Flexible Arbeitszeiten
+  tasks: [Prüfpläne erstellen]
+  requirements: [Technische Ausbildung]
+- id: interleaved
+  text: |
+    Deine Aufgaben als Pflegefachkraft (m/w/d):
+    Grundpflege
+    Das bieten wir dir:
+    Jobrad
+    Deine Qualifikation
+    Examen
+    Jetzt bewerben!
+    Hier klicken
+  tasks: [Grundpflege]
+  requirements: [Examen]
+- id: perks
+  text: |
+    Das erwartet Dich bei uns:
+    30 Tage Urlaub
+    Jobticket
+    Das bringst Du mit: Führerschein
+  requirements: [Führerschein]
+- id: tasks
+  text: |
+    Das erwartet Sie:
+    Begleitung auf Station
+    Dokumentation
+    Das bieten wir Ihnen:
+    Zuschläge
+  tasks: [Begleitung auf Station, Dokumentation]
+- id: recruitment
+  text: |
+    Deine Aufgaben bei uns
+    Lehrlinge betreuen
+    Darüber freuen wir uns
+    Meisterbrief
+    Haben wir dein Interesse geweckt?
+    Melde dich heute
+  tasks: [Lehrlinge betreuen]
+  requirements: [Meisterbrief]
+- id: repeated
+  text: |
+    Dein Aufgabengebiet
+    Schaltpläne lesen
+    Aufgaben: Verdrahtung prüfen
+    Sie bringen mit
+    Sorgfalt
+    Was wir Ihnen bieten
+    Kantine
+  tasks: [Schaltpläne lesen, Verdrahtung prüfen]
+  requirements: [Sorgfalt]
+- id: inline
+  text: |
+    Your role: Maintain APIs
+    Skills: C++, C#
+    Preferred qualifications: SQL
+    What we offer: Lunch
+    Apply now
+  tasks: [Maintain APIs]
+  requirements: ["C++, C#", SQL]
+- id: english
+  text: |
+    Key Responsibilities
+    Run experiments
+    Your Profile
+    Scientific writing
+    About us
+    Established in 1980
+  tasks: [Run experiments]
+  requirements: [Scientific writing]
+- id: french
+  text: |
+    Vos missions :
+    Contrôler les stocks
+    Profil recherché
+    Permis de conduire
+    Nos avantages
+    Prime annuelle
+  tasks: [Contrôler les stocks]
+  requirements: [Permis de conduire]
+- id: italian
+  text: |
+    Le tue mansioni
+    Gestione clienti
+    Requisiti:
+    Tedesco livello B2
+    Cosa offriamo
+    Orario flessibile
+  tasks: [Gestione clienti]
+  requirements: [Tedesco livello B2]
+- id: punctuation
+  text: |
+    DEINE AUFGABEN:
+    Netzwerk: Wartung und Support
+    Was du mitbringen solltest
+    Linux
+    Wir freuen uns auf deine Bewerbung!
+    Mehr erfahren
+  tasks: ["Netzwerk: Wartung und Support"]
+  requirements: [Linux]
+- id: no-heading
+  text: |
+    Deine Aufgaben sind vielfältig und umfassen die Pflege.
+    Wir bieten dir mehr als nur Arbeit.
+- id: no-content
+  text: |
+    Aufgaben
+    Profil
+    Benefits
+    Rabatte
+- id: misleading-keywords
+  text: |
+    Aufgaben
+    Bewerbung und Profil der Kandidaten prüfen
+    Kontakt zu Behörden pflegen
+    Benefits verwalten
+    Über uns
+    Wir sind ein Team
+  tasks: [Bewerbung und Profil der Kandidaten prüfen, Kontakt zu Behörden pflegen, Benefits verwalten]
+- id: application-only
+  text: |
+    Wir bieten
+    Ein gutes Gehalt
+    Kontakt
+    Jetzt bewerben
+- id: part-time
+  text: |
+    Was dich erwartet
+    Produktionsanlagen warten
+    Dein Profil
+    Erfahrung im Schichtdienst
+    Deine Benefits im Überblick
+    Urlaubsgeld
+  tasks: [Produktionsanlagen warten]
+  requirements: [Erfahrung im Schichtdienst]
