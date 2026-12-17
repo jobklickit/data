@@ -348,6 +348,8 @@ in their robots.txt that day and two feeds fetched answered 200 with postings.
   and larger source crawl-delays are respected. `CRAWL_GLOBAL_CONCURRENCY` caps
   requests across origins at 64 by default in Python. The standalone Compose
   worker sets it to the maximum of 96.
+- [Stable boards](crawler.md#how-repeat-passes-save-work) become eligible again
+  after 24 hours following two unchanged complete passes and 72 hours following five.
 - A board whose last successful crawl found no open job is rechecked after seven days
   instead of every crawl; most Greenhouse boards hold no DACH vacancies.
 - HTTP 429/502/503/504 receive bounded exponential backoff with jitter or `Retry-After`.

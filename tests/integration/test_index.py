@@ -843,3 +843,31 @@ def test_discover_skills_refreshes_open_jobs_only(db, monkeypatch):
     db.flush()
     assert skills.refresh()["linked_terms"] == 0
     assert skills.related(db, "Python") == []
+
+
+def test_bulk_ingestion_deadline_replacement_and_stability(db):
+    from datetime import timedelta
+
+    company = make_company(db)
+    items = [source_job(str(i)) for i in range(501)]
+    deadline = datetime.now(UTC) + timedelta(days=1)
+    items[0].valid_through = deadline
+    run(db, company, [*items, items[0]])
+    assert len(list(db.scalars(select(JobSource)))) == 501
+    source = db.get(JobSource, (company.id, "0"))
+    assert source.valid_through == deadline
+    original_run = source.last_run_id
+    for _ in range(2):
+        run(db, company, items)
+    db.refresh(source)
+    assert source.last_run_id != original_run
+    assert company.unchanged_crawls == 2
+
+    items[0].valid_through = None
+    items[1].valid_through = deadline
+    run(db, company, items)
+    assert company.unchanged_crawls == 0
+    assert source.valid_through is None
+    assert store.expire_stored_sources(db, now=deadline) == 1
+    assert source.closed_at is None
+    assert db.get(JobSource, (company.id, "1")).closed_at == deadline

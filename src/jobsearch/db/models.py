@@ -40,6 +40,23 @@ class Base(DeclarativeBase):
     )
 
 
+class RegistryImport(Base):
+    __tablename__ = "registry_import"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    digest: Mapped[str] = mapped_column(Text)
+    boards: Mapped[int]
+    companies: Mapped[int]
+
+
+class VendorCheck(Base):
+    """Successful DNS lookups where the host did not point to a supported feed."""
+
+    __tablename__ = "vendor_checks"
+    host: Mapped[str] = mapped_column(Text, primary_key=True)
+    rules: Mapped[str] = mapped_column(Text)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Company(Base):
     __tablename__ = "companies"
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -48,6 +65,7 @@ class Company(Base):
     board_url: Mapped[str] = mapped_column(Text, unique=True)
     discovery_source: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    unchanged_crawls: Mapped[int] = mapped_column(server_default=text("0"))
     last_crawl_status: Mapped[str | None] = mapped_column(Text)
     last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -176,6 +194,14 @@ class JobSource(Base):
     job_id: Mapped[UUID] = mapped_column(ForeignKey("jobs.id"), index=True)
     canonical_url: Mapped[str] = mapped_column(Text)
     snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    valid_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index(
+            "ix_job_sources_open_deadline",
+            "valid_through",
+            postgresql_where=text("closed_at IS NULL AND valid_through IS NOT NULL"),
+        ),
+    )
     first_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

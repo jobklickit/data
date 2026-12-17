@@ -20,6 +20,8 @@ DATABASE_URL=postgresql://USER:PASSWORD@db.example.org:5432/jobsearch
 CRAWLER_CONTACT_URL=https://example.org/contact
 CRAWL_GLOBAL_CONCURRENCY=96
 CRAWL_DB_CONCURRENCY=1
+CRAWL_VENDOR_CACHE_HOURS=168
+CRAWL_STABLE_MAX_HOURS=72
 ```
 
 The standalone worker defaults to the maximum of 96 simultaneous requests
@@ -38,6 +40,31 @@ The Compose file uses Linux host networking, so loopback addresses point to
 the Docker host. The database account must be able to apply migrations.
 The crawl updates the database, including closing expired listings. Check the
 target database and [source policy](sources.md) before starting.
+
+## How repeat passes save work
+
+The first run applies a migration that backfills open job deadlines and builds
+a partial index. Allow extra time for the migration and its table locks on a
+large database. Use PostgreSQL 16 or newer. Update every worker that writes
+source snapshots so it also updates the indexed deadline.
+
+- **Registry.** A crawl skips the YAML import when the source file, exclusions,
+  blocked domains and company count match the last import. It still enforces
+  exclusions. Run the `seed` command for a full import after manual registry edits.
+- **Vendor discovery.** PostgreSQL remembers successful DNS checks that found
+  no supported vendor for 168 hours. New hosts, failed lookups and changed
+  vendor rules trigger fresh checks. Set `CRAWL_VENDOR_CACHE_HOURS=0` to check
+  every host each pass. HTTP requests still perform their own DNS safety checks.
+- **Board scheduling.** Two consecutive complete, warning-free crawls with
+  unchanged listings set a 24-hour minimum between visits. Five raise it to
+  72 hours. Changes, warnings, partial results and failures reset the streak.
+  `CRAWL_STABLE_MAX_HOURS` caps both intervals. Set it to zero to disable them.
+  New postings and removals on stable boards may go undetected until the first
+  pass after that interval. The existing weekly check for boards without a
+  potentially European opening still applies.
+- **Deadlines and saves.** Each pass closes due sources and disabled boards
+  before scheduling, even for skipped boards. The crawler inserts up to 500 new
+  source records per statement and refreshes up to 5,000 unchanged records at once.
 
 ## Run one pass
 

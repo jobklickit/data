@@ -1,3 +1,4 @@
+import logging
 from collections import defaultdict
 from dataclasses import asdict, astuple
 from datetime import UTC, datetime
@@ -5,7 +6,7 @@ from decimal import Decimal
 from itertools import batched
 from uuid import uuid4
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from jobsearch.attributes import RULE_VERSION, extract_attributes
@@ -16,9 +17,10 @@ from jobsearch.ingestion.normalize import NormalizedJob, normalize
 from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
+logger = logging.getLogger(__name__)
 
-def _snapshot_expiry(snapshot: dict) -> datetime | None:
-    value = snapshot.get("valid_through")
+
+def _snapshot_expiry(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -33,39 +35,24 @@ def expire_stored_sources(db: Session, *, now: datetime | None = None) -> int:
     and close what disabled boards still list: they are never crawled again, so nothing
     else would (a board in data/exclusions.txt, or disabled by hand)."""
     now = now or datetime.now(UTC)
-    closed = list(
-        db.execute(
+    affected = set()
+    expired = 0
+    # Separate statements let PostgreSQL use the company key and partial deadline
+    # index independently. A row closed by the first statement cannot match twice.
+    for condition in (
+        JobSource.company_id.in_(select(Company.id).where(Company.enabled.is_(False))),
+        JobSource.valid_through <= now,
+    ):
+        closed = db.scalars(
             update(JobSource)
-            .where(
-                JobSource.closed_at.is_(None),
-                JobSource.company_id.in_(select(Company.id).where(Company.enabled.is_(False))),
-            )
+            .where(JobSource.closed_at.is_(None), condition)
             .values(closed_at=now)
             .returning(JobSource.job_id)
-        )
-        .scalars()
-        .all()
-    )
-    affected = set(closed)
-    expired = len(closed)
-    sources = db.scalars(
-        select(JobSource)
-        .where(
-            JobSource.closed_at.is_(None),
-            JobSource.snapshot["valid_through"].astext.is_not(None),
-        )
-        .execution_options(yield_per=500)
-    )
-    for source in sources:
-        expires = _snapshot_expiry(source.snapshot)
-        if expires is not None and expires <= now:
-            source.closed_at = now
-            affected.add(source.job_id)
-            expired += 1
-            if expired % 500 == 0:
-                db.flush()
+        ).all()
+        affected.update(closed)
+        expired += len(closed)
     if affected:
-        db.flush()
+        logger.info("Refreshing %d jobs after source closures", len(affected))
         refresh_canonical(db, affected)
     return expired
 
@@ -93,7 +80,7 @@ def _refresh(db: Session, job_ids: list) -> None:
     for job_id, job in jobs.items():
         sources = []
         for source, ats_type in open_sources[job_id]:
-            expires = _snapshot_expiry(source.snapshot)
+            expires = _snapshot_expiry(source.snapshot.get("valid_through"))
             if expires is not None and expires <= now:
                 source.closed_at = now
             else:
@@ -233,8 +220,16 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
             ):
                 matches[exact_hash, offer_type].append(job_id)
         created = []
-        for raw, normalized in fresh:
-            source = sources.get(raw.source_job_id)
+        unchanged = []
+        # Keep the last snapshot for a repeated source ID, as the ORM loop did.
+        unique = {raw.source_job_id: normalized for raw, normalized in fresh}
+        for source_id, normalized in unique.items():
+            source = sources.get(source_id)
+            snapshot = normalized.snapshot()
+            if source is not None and source.closed_at is None and source.snapshot == snapshot:
+                unchanged.append(source_id)
+                continue
+            deadline = _snapshot_expiry(snapshot["valid_through"])
             if source is None:
                 # Only match across sources; different requisitions on one board stay
                 # distinct, so each matched job is taken once.
@@ -244,21 +239,39 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 else:
                     job_id = uuid4()
                     db.add(Job(id=job_id, **normalized.fields))
-                source = sources[raw.source_job_id] = JobSource(
-                    company_id=company.id, source_job_id=raw.source_job_id, job_id=job_id
+                created.append(
+                    dict(
+                        company_id=company.id,
+                        source_job_id=source_id,
+                        job_id=job_id,
+                        canonical_url=normalized.fields["canonical_url"],
+                        snapshot=snapshot,
+                        valid_through=deadline,
+                        last_seen_at=now,
+                        last_run_id=run.id,
+                    )
                 )
-                created.append(source)
-            snapshot = normalized.snapshot()
-            if not (source.closed_at is None and source.snapshot == snapshot):
+                touched.add(job_id)
+            else:
                 touched.add(source.job_id)
-            source.canonical_url = normalized.fields["canonical_url"]
-            source.snapshot = snapshot
-            source.last_seen_at = now
-            source.closed_at = None
-            source.last_run_id = run.id
-        db.flush()  # New jobs first: no relationship() orders them before their sources.
-        db.add_all(created)
-        db.flush()
+                source.canonical_url = normalized.fields["canonical_url"]
+                source.snapshot = snapshot
+                source.valid_through = deadline
+                source.last_seen_at = now
+                source.closed_at = None
+                source.last_run_id = run.id
+        db.flush()  # Job foreign keys must exist before inserting source memberships.
+        for batch in batched(created, 500):
+            db.execute(insert(JobSource).values(list(batch)))
+        for ids in batched(unchanged, 5000):
+            db.execute(
+                update(JobSource)
+                .where(
+                    JobSource.company_id == company.id,
+                    JobSource.source_job_id.in_(ids),
+                )
+                .values(last_seen_at=now, last_run_id=run.id)
+            )
         if result.complete:
             touched.update(
                 db.scalars(
@@ -297,6 +310,11 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
     )
     # A job seen unchanged only gets fresher; this source was just seen, so it is the newest.
     db.execute(update(Job).where(Job.id.in_(open_jobs)).values(last_seen_at=now))
+    # Rule upgrades can re-derive a job without a change at the source.
+    if result.complete and not touched and not result.warnings:
+        company.unchanged_crawls = min(5, (company.unchanged_crawls or 0) + 1)
+    else:
+        company.unchanged_crawls = 0
     # Jobs without rules of the current version (RULE_VERSION bumped) are re-derived too.
     touched.update(
         db.scalars(

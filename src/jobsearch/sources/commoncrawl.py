@@ -244,10 +244,7 @@ def vendor_feed(host: str) -> tuple[str, str] | None:
     karriere.example.de crawled as a generic site is partial; the vendor feed on the same
     host is the complete board, so its closed jobs drop out instead of going stale.
     """
-    try:
-        canonical, aliases, _ = socket.gethostbyname_ex(host)
-    except OSError:
-        return None
+    canonical, aliases, _ = socket.gethostbyname_ex(host)
     for name in [canonical, *aliases]:
         for suffix, (ats_type, path) in CNAME_FEEDS.items():
             if name.rstrip(".").endswith(suffix):

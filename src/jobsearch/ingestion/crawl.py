@@ -156,26 +156,55 @@ def recently_outside_europe():
     )
 
 
-def crawlable():
+def crawlable(stable_max_hours: int = 72):
     """Enabled boards this crawl visits. IS NOT TRUE, not NOT: a never-crawled board has a
     NULL status and time, and NOT NULL silently dropped all of them (42k boards, Nov 2026)."""
-    return and_(Company.enabled.is_(True), recently_outside_europe().is_not(True))
+    eligible = and_(Company.enabled.is_(True), recently_outside_europe().is_not(True))
+    if not stable_max_hours:
+        return eligible
+    now = datetime.now(UTC)
+    stable = and_(
+        Company.last_crawl_status == "success",
+        or_(
+            and_(
+                Company.unchanged_crawls >= 2,
+                Company.last_crawled_at > now - timedelta(hours=min(24, stable_max_hours)),
+            ),
+            and_(
+                Company.unchanged_crawls >= 5,
+                Company.last_crawled_at > now - timedelta(hours=stable_max_hours),
+            ),
+        ),
+    )
+    return and_(eligible, stable.is_not(True))
 
 
 async def crawl_all() -> list[dict]:
     global DB_SLOTS
     config = settings()
     DB_SLOTS = asyncio.Semaphore(config.crawl_db_concurrency)
+    start = time.monotonic()
+    logger.info("Checking disabled boards and stored deadlines")
     with session() as db:
         expired = expire_stored_sources(db)
+        selected_at = time.monotonic()
+        logger.info("Closed %d sources in %.2fs, selecting boards", expired, selected_at - start)
         companies = list(
             db.execute(
                 select(Company.id, Company.name, Company.ats_type, Company.board_url)
-                .where(crawlable())
+                .where(crawlable(config.crawl_stable_max_hours))
                 # Never-crawled first, then stalest: an interrupted crawl still advances.
                 .order_by(Company.last_crawled_at.asc().nulls_first(), Company.id)
             )
         )
+    loading_at = time.monotonic()
+    logger.info(
+        "Selected %d boards and committed in %.2fs, loading HTTP validators",
+        len(companies),
+        loading_at - selected_at,
+    )
+    validators = Validators()
+    logger.info("Loaded HTTP validators in %.2fs", time.monotonic() - loading_at)
     report = []
     outcomes = Counter()
     seen = accepted = 0
@@ -192,9 +221,8 @@ async def crawl_all() -> list[dict]:
             60 * len(report) / elapsed if elapsed else 0,
         )
 
-    logger.info("Closed %d expired source memberships from stored deadlines", expired)
     logger.info("Crawling %d enabled company boards", len(companies))
-    async with PoliteClient(config, validators=Validators()) as client:
+    async with PoliteClient(config, validators=validators) as client:
         # DNS checks (two per request), httpx's own lookups and DB saves all run in the default
         # executor; its stock size (cpu + 4) would cap requests in flight below the global limit.
         threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
@@ -365,6 +393,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
             disable = status == "aggregator" or (
                 status == "gone" and board.last_crawl_status == "gone"
             )
+            board.unchanged_crawls = 0
             board.last_crawl_status = (
                 "failed:" + failure_code(exc) if status == "failed" else status
             )

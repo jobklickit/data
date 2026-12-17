@@ -10,7 +10,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Select, Update
+from sqlalchemy import Select, Update, create_engine
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
@@ -164,12 +164,20 @@ def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonic
         source(10, shared_id, "unparseable legacy date"),
     ]
     db = Mock(spec=Session)
-    # Stored deadlines, then the affected jobs, then those with current rule observations.
-    db.scalars.side_effect = [sources, jobs.values(), jobs]
+
+    def scalars(statement):
+        if isinstance(statement, Update):
+            if "companies.enabled" in str(statement):
+                return Mock(**{"all.return_value": []})
+            assert "job_sources.valid_through <=" in str(statement)
+            for source in sources[:2]:
+                source.closed_at = datetime.now(UTC)
+            return Mock(**{"all.return_value": [sole_id, shared_id]})
+        return jobs.values() if statement.column_descriptions[0]["expr"] is Job else jobs
+
+    db.scalars.side_effect = scalars
 
     def execute(statement):
-        if isinstance(statement, Update):  # Disabled boards: none here.
-            return Mock(**{"scalars.return_value.all.return_value": []})
         if not isinstance(statement, Select):
             return Mock()
         return [(s, "generic") for s in sources if s.closed_at is None]
@@ -181,6 +189,41 @@ def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonic
     assert jobs[sole_id].closed_at is not None
     assert jobs[shared_id].closed_at is None
     assert jobs[shared_id].canonical_url == sources[2].canonical_url
+
+
+def test_deadline_sweep_uses_indexed_column_and_preserves_old_closures(monkeypatch):
+    from jobsearch.ingestion import store
+
+    engine = create_engine("sqlite://")
+    refreshed = set()
+    monkeypatch.setattr(store, "refresh_canonical", lambda db, jobs: refreshed.update(jobs))
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+    with Session(engine) as db:
+        sql = db.connection().exec_driver_sql
+        sql("CREATE TABLE companies(id INTEGER PRIMARY KEY, enabled BOOLEAN)")
+        sql(
+            "CREATE TABLE job_sources(company_id INTEGER, source_job_id TEXT, job_id TEXT, "
+            "valid_through DATETIME, closed_at DATETIME, PRIMARY KEY(company_id, source_job_id))"
+        )
+        due = "2026-12-17 00:00:00.000000"
+        future = "2026-12-17 01:00:00.000000"
+        rows = [(i, "same", uuid4().hex, due, None) for i in range(501)]
+        expected = {row[2] for row in rows}
+        rows.extend(
+            [
+                (0, "other", uuid4().hex, future, None),
+                (502, "same", uuid4().hex, None, None),
+                (503, "same", uuid4().hex, due, "2025-01-01"),
+            ]
+        )
+        sql("INSERT INTO job_sources VALUES (?, ?, ?, ?, ?)", rows)
+        assert store.expire_stored_sources(db, now=now) == 501
+        assert {job.hex for job in refreshed} == expected
+        assert sql("SELECT count(*) FROM job_sources WHERE closed_at IS NULL").scalar() == 2
+        assert (
+            sql("SELECT closed_at FROM job_sources WHERE company_id=503").scalar() == "2025-01-01"
+        )
+        assert store.expire_stored_sources(db, now=now) == 0
 
 
 def test_cached_validators_only_send_available_headers(monkeypatch):
@@ -226,7 +269,11 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
         raise Unavailable
 
     monkeypatch.setattr(module, "session", database)
-    monkeypatch.setattr(module, "settings", lambda: SimpleNamespace(crawl_db_concurrency=1))
+    monkeypatch.setattr(
+        module,
+        "settings",
+        lambda: SimpleNamespace(crawl_stable_max_hours=72, crawl_db_concurrency=1),
+    )
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: events.append("expiry") or 0)
     monkeypatch.setattr(module, "PoliteClient", unavailable_client)
     with pytest.raises(Unavailable):
@@ -275,12 +322,14 @@ def test_sweep_closes_open_sources_of_disabled_boards(monkeypatch):
 
     job_id = uuid4()
     db = Mock(spec=Session)
-    db.execute.return_value.scalars.return_value.all.return_value = [job_id]
-    db.scalars.return_value = []  # No stored deadlines.
+    db.scalars.side_effect = [
+        Mock(**{"all.return_value": [job_id]}),
+        Mock(**{"all.return_value": []}),
+    ]
     refreshed = []
     monkeypatch.setattr(store, "refresh_canonical", lambda db, jobs: refreshed.extend(jobs))
     assert store.expire_stored_sources(db) == 1
-    sweep = str(db.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    sweep = str(db.scalars.call_args_list[0].args[0].compile(dialect=postgresql.dialect()))
     assert sweep.startswith("UPDATE job_sources SET closed_at")
     assert "companies.enabled IS false" in sweep
     assert refreshed == [job_id]

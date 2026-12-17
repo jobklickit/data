@@ -1,6 +1,7 @@
 import argparse
 import csv
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -10,6 +11,8 @@ import sys
 import threading
 import time
 import zipfile
+from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 
 import yaml
@@ -19,7 +22,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from jobsearch.db import session
-from jobsearch.db.models import Company, Place
+from jobsearch.db.models import Company, Place, RegistryImport, VendorCheck
 from jobsearch.ingestion.geocode import COUNTRIES, region_code
 from jobsearch.sources.urls import safe_url
 
@@ -53,7 +56,10 @@ def excluded(url: str, boards: set[str], sites: tuple[str, ...]) -> bool:
 
 
 def seed(
-    path: Path = Path("data/sources.yaml"), exclusions_file: Path = Path("data/exclusions.txt")
+    path: Path = Path("data/sources.yaml"),
+    exclusions_file: Path = Path("data/exclusions.txt"),
+    *,
+    use_cache: bool = False,
 ) -> dict:
     """Load the registry (`make sources` writes it) into the database.
 
@@ -65,32 +71,53 @@ def seed(
 
     from sqlalchemy import or_, update
 
-    from jobsearch.sources.urls import blocked_host
+    from jobsearch.sources.urls import BLOCKED_DOMAINS, blocked_host
 
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    registry = yaml.load(path.read_text(), Loader=loader)["boards"]
+    raw = path.read_bytes()
+    exclusions_data = exclusions_file.read_bytes() if exclusions_file.exists() else b""
+    digest = hashlib.sha256(
+        raw + b"\0" + exclusions_data + b"\0" + json.dumps(sorted(BLOCKED_DOMAINS)).encode()
+    ).hexdigest()
     boards, sites = exclusions(exclusions_file)
     with session() as db:
-        # A career host already registered under another URL (its sitemap, or the vendor
-        # feed `retype` switched it to) is not registered again as a generic site.
-        known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
-        rows = [
-            {key: row[key] for key in ("name", "ats_type", "board_url", "discovery_source")}
-            for row in registry
-            if not excluded(row["board_url"], boards, sites)
-            and not blocked_host(urlsplit(row["board_url"]).hostname or "")
-            and (row["ats_type"] != "generic" or urlsplit(row["board_url"]).hostname not in known)
-        ]
+        state = db.get(RegistryImport, 1)
+        cached = (
+            use_cache
+            and state is not None
+            and state.digest == digest
+            and state.companies == db.scalar(select(func.count()).select_from(Company))
+        )
         added = 0
-        for start in range(0, len(rows), 1000):
-            added += len(
-                db.execute(
-                    insert(Company)
-                    .values(rows[start : start + 1000])
-                    .on_conflict_do_nothing(index_elements=[Company.board_url])
-                    .returning(Company.id)
-                ).all()
+        if not cached:
+            loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+            registry = yaml.load(raw, Loader=loader)["boards"]
+            # Retyped generic sites keep their feed URL instead of being added again.
+            known = {urlsplit(url).hostname for url in db.scalars(select(Company.board_url))}
+            rows = (
+                {key: row[key] for key in ("name", "ats_type", "board_url", "discovery_source")}
+                for row in registry
+                if not excluded(row["board_url"], boards, sites)
+                and not blocked_host(urlsplit(row["board_url"]).hostname or "")
+                and (
+                    row["ats_type"] != "generic" or urlsplit(row["board_url"]).hostname not in known
+                )
             )
+            for batch in batched(rows, 1000):
+                added += len(
+                    db.execute(
+                        insert(Company)
+                        .values(list(batch))
+                        .on_conflict_do_nothing(index_elements=[Company.board_url])
+                        .returning(Company.id)
+                    ).all()
+                )
+            count = db.scalar(select(func.count()).select_from(Company))
+            if state is None:
+                state = RegistryImport(id=1)
+                db.add(state)
+            state.digest, state.boards, state.companies = digest, len(registry), count
+        total = state.boards
+        # Always enforce exclusions, even if a board was re-enabled by hand.
         keep_out = [Company.board_url.in_(boards)]
         if sites:
             hosts = "|".join(re.escape(site) for site in sites)
@@ -98,7 +125,7 @@ def seed(
         disabled = db.execute(
             update(Company).where(Company.enabled, or_(*keep_out)).values(enabled=False)
         ).rowcount
-    return {"boards": len(registry), "added": added, "disabled": disabled}
+    return {"boards": total, "added": added, "disabled": disabled, "cached": cached}
 
 
 def geonames_row(row: list[str]) -> dict | None:
@@ -542,38 +569,85 @@ def exclude(
 def retype() -> dict:
     """Switch generic boards whose host CNAMEs to a supported ATS to that vendor's feed.
 
-    Only this direction, and only the type and URL: `enabled` and crawl history stay.
+    Keep enabled state and historical runs. Schedule the new feed immediately.
     The first vendor crawl closes the old URL-keyed jobs and stores each posting anew.
     """
     from concurrent.futures import ThreadPoolExecutor
     from urllib.parse import urlsplit
 
-    from jobsearch.sources.commoncrawl import vendor_feed
+    from jobsearch.config import settings
+    from jobsearch.sources.commoncrawl import CNAME_FEEDS, vendor_feed
 
+    rules = hashlib.sha256(json.dumps(CNAME_FEEDS, sort_keys=True).encode()).hexdigest()
+    hours = settings().crawl_vendor_cache_hours
+    now = datetime.now(UTC)
     with session() as db:
         rows = db.execute(
             select(Company.id, Company.board_url).where(Company.ats_type == "generic")
         ).all()
-        hosts = {urlsplit(url).hostname for _, url in rows}
-        # ponytail: one DNS lookup per host on 32 threads; dead hosts wait for resolver timeouts.
+        cached = (
+            set(
+                db.scalars(
+                    select(VendorCheck.host).where(
+                        VendorCheck.rules == rules,
+                        VendorCheck.checked_at > now - timedelta(hours=hours),
+                    )
+                )
+            )
+            if hours
+            else set()
+        )
+    by_host = [(company_id, urlsplit(url).hostname) for company_id, url in rows]
+    hosts = {host for _, host in by_host}
+    pending = hosts - cached
+    logger.info(
+        "Checking %d hosts for vendor feeds (%d cached)", len(pending), len(hosts) - len(pending)
+    )
+
+    def lookup(host):
+        try:
+            return host, vendor_feed(host)
+        except OSError:
+            # Resolver failures are not evidence of an unsupported host.
+            return None
+
+    feeds = {}
+    if pending:
         with ThreadPoolExecutor(32) as pool:
-            feeds = {}
-            logger.info("Checking %d hosts for vendor feeds", len(hosts))
-            for host, feed in zip(hosts, pool.map(vendor_feed, hosts), strict=True):
-                feeds[host] = feed
-                if len(feeds) % 500 == 0:
-                    logger.info("Vendor DNS checks: %d/%d hosts", len(feeds), len(hosts))
-        taken = set(db.scalars(select(Company.board_url)))
+            for n, result in enumerate(pool.map(lookup, pending), 1):
+                if result is not None:
+                    host, feed = result
+                    feeds[host] = feed
+                if n % 500 == 0:
+                    logger.info("Vendor DNS checks: %d/%d hosts", n, len(pending))
+    with session() as db:
+        if hours:
+            misses = (
+                {"host": host, "checked_at": now, "rules": rules}
+                for host, feed in feeds.items()
+                if feed is None
+            )
+            for batch in batched(misses, 1000):
+                db.execute(
+                    insert(VendorCheck)
+                    .values(list(batch))
+                    .on_conflict_do_update(
+                        index_elements=[VendorCheck.host], set_={"checked_at": now, "rules": rules}
+                    )
+                )
+        taken = set(db.scalars(select(Company.board_url))) if any(feeds.values()) else set()
         changed = 0
-        for company_id, url in rows:
-            feed = feeds[urlsplit(url).hostname]
+        for company_id, host in by_host:
+            feed = feeds.get(host)
             if feed is None or feed[1] in taken:
                 continue
             taken.add(feed[1])
             board = db.get(Company, company_id)
             board.ats_type, board.board_url = feed
+            board.unchanged_crawls = 0
+            board.last_crawled_at = None
             changed += 1
-    return {"generic": len(rows), "retyped": changed}
+    return {"generic": len(rows), "retyped": changed, "failed_dns": len(pending) - len(feeds)}
 
 
 def main():
@@ -780,7 +854,7 @@ def main():
                     start_phase("Applying database migrations")
                     command.upgrade(Config("alembic.ini"), "head")
                     start_phase("Loading company registry")
-                    logger.info("Registry: %s", seed())
+                    logger.info("Registry: %s", seed(use_cache=True))
                     # Not in seed: the init container runs that on every deploy.
                     start_phase("Checking vendor DNS records")
                     logger.info("CNAME vendor feeds: %s", retype())

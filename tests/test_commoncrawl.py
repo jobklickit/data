@@ -93,7 +93,9 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
     async def client(*args, **kwargs):
         yield None
 
-    config = SimpleNamespace(crawl_db_concurrency=1, crawl_global_concurrency=1)
+    config = SimpleNamespace(
+        crawl_stable_max_hours=72, crawl_db_concurrency=1, crawl_global_concurrency=1
+    )
     monkeypatch.setattr(module, "session", database)
     monkeypatch.setattr(module, "settings", lambda: config)
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: 0)
