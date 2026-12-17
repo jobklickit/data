@@ -183,13 +183,35 @@ def test_stored_expiration_closes_only_due_sources_and_keeps_a_surviving_canonic
     assert jobs[shared_id].canonical_url == sources[2].canonical_url
 
 
+def test_cached_validators_only_send_available_headers(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    @contextmanager
+    def database():
+        db = Mock(spec=Session)
+        db.execute.return_value = iter(
+            [
+                ("https://a.example", "tag", None),
+                ("https://b.example", None, "date"),
+                ("https://c.example", "tag", "date"),
+            ]
+        )
+        yield db
+
+    monkeypatch.setattr(module, "session", database)
+    cache = module.Validators()
+    assert cache.load("https://a.example") == {"If-None-Match": "tag"}
+    assert cache.load("https://b.example") == {"If-Modified-Since": "date"}
+    assert cache.load("https://c.example") == {"If-None-Match": "tag", "If-Modified-Since": "date"}
+    assert cache.load("https://unknown.example") == {}
+
+
 def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypatch):
     from jobsearch.ingestion import crawl as module
 
     events = []
     db = Mock(spec=Session)
     db.execute.return_value = []
-    db.scalars.return_value = []  # stored validators, read once before the client
 
     @contextmanager
     def database():

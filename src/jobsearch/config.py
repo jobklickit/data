@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     crawl_interval_seconds: float = Field(2, ge=1)
     # Requests in flight across all hosts; each host still gets one per crawl_interval, so
     # this (x4 = boards in flight) is what bounds the many single-host career sites.
-    # At most 96: httpx pools 100 connections and would queue the rest silently.
+    # At 96 slots the crawler can run 384 independent boards plus shared platforms.
     crawl_global_concurrency: int = Field(64, ge=1, le=96)
     # Boards saving to the database at once. 1 keeps writes serialized (no two boards race
     # on a shared canonical job); raise it when the database is remote. A write conflict

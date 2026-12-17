@@ -133,6 +133,14 @@ class PoliteClient:
         self.client = httpx.AsyncClient(
             headers={"User-Agent": self.user_agent},
             timeout=30,
+            # Keep connections warm between robots.txt and follow-up requests for
+            # the four independent board workers per request slot. The semaphore
+            # below still caps active requests, including on shared platforms.
+            limits=httpx.Limits(
+                max_connections=5 * config.crawl_global_concurrency,
+                max_keepalive_connections=4 * config.crawl_global_concurrency,
+                keepalive_expiry=10,
+            ),
             follow_redirects=False,
             transport=transport,
         )

@@ -102,6 +102,8 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
     monkeypatch.setattr(module, "crawl_board", crawl_board)
     caplog.set_level("INFO", logger=module.__name__)
     report = asyncio.run(asyncio.wait_for(module.crawl_all(), timeout=5))
+    assert "Crawl limits: HTTP=1, DB=1" in caplog.text
+    assert "boards/min" in caplog.text
     assert "Completed 100/120 boards" in caplog.text
     assert "Completed 120/120 boards, 160 jobs seen, 40 accepted" in caplog.text
     assert "'failed': 40" in caplog.text

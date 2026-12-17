@@ -18,9 +18,20 @@ runs Docker. Replace both example values.
 ```dotenv
 DATABASE_URL=postgresql://USER:PASSWORD@db.example.org:5432/jobsearch
 CRAWLER_CONTACT_URL=https://example.org/contact
-CRAWL_GLOBAL_CONCURRENCY=3
+CRAWL_GLOBAL_CONCURRENCY=96
 CRAWL_DB_CONCURRENCY=1
 ```
+
+The standalone worker defaults to the maximum of 96 simultaneous requests
+across hosts. Existing `.env.crawler` values override this limit. Set
+`CRAWL_GLOBAL_CONCURRENCY=96` there to use it on the next pass. The worker
+can process 384 independent boards plus shared platforms concurrently.
+Per-host delays and robots policies still apply, so a queue dominated by
+one host may see little improvement.
+
+Watch `docker stats` and compare boards per minute and failure counts in
+the logs. Reduce concurrency to 32 or 16 if memory is tight or timeouts rise.
+Keep `CRAWL_DB_CONCURRENCY=1` to avoid conflicting writes when boards share a job.
 
 Use a private connection to PostgreSQL with pgvector and imported location data.
 The Compose file uses Linux host networking, so loopback addresses point to

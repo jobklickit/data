@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import logging
+import time
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -78,16 +79,20 @@ class Validators:
 
     def __init__(self):
         with session() as db:
+            # Stream columns in batches to avoid building an ORM object per cached URL.
+            query = select(
+                HttpResource.url, HttpResource.etag, HttpResource.last_modified
+            ).execution_options(yield_per=5000)
             self.rows = {
-                row.url: {
+                url: {
                     k: v
                     for k, v in (
-                        ("If-None-Match", row.etag),
-                        ("If-Modified-Since", row.last_modified),
+                        ("If-None-Match", etag),
+                        ("If-Modified-Since", last_modified),
                     )
                     if v
                 }
-                for row in db.scalars(select(HttpResource))
+                for url, etag, last_modified in db.execute(query)
             }
 
     def load(self, url: str) -> dict[str, str]:
@@ -176,13 +181,15 @@ async def crawl_all() -> list[dict]:
     seen = accepted = 0
 
     def progress():
+        elapsed = time.monotonic() - started
         logger.info(
-            "Completed %d/%d boards, %d jobs seen, %d accepted, outcomes %s",
+            "Completed %d/%d boards, %d jobs seen, %d accepted, outcomes %s, %.1f boards/min",
             len(report),
             len(companies),
             seen,
             accepted,
             dict(outcomes),
+            60 * len(report) / elapsed if elapsed else 0,
         )
 
     logger.info("Closed %d expired source memberships from stored deadlines", expired)
@@ -192,6 +199,12 @@ async def crawl_all() -> list[dict]:
         # executor; its stock size (cpu + 4) would cap requests in flight below the global limit.
         threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
+        logger.info(
+            "Crawl limits: HTTP=%d, DB=%d",
+            config.crawl_global_concurrency,
+            config.crawl_db_concurrency,
+        )
+        started = time.monotonic()
         position = itertools.count(1)
 
         async def worker(queue: deque):

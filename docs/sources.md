@@ -345,8 +345,9 @@ in their robots.txt that day and two feeds fetched answered 200 with postings.
   robots redirects are followed (RFC 9309), and the policy found there applies to the
   original host; unavailable, denied or unexpected policies stop the request.
 - Requests are serialized per origin. The default minimum interval is two seconds,
-  with a global cap of 64 requests in flight across origins (`CRAWL_GLOBAL_CONCURRENCY`,
-  at most 96) and any larger source crawl-delay respected.
+  and larger source crawl-delays are respected. `CRAWL_GLOBAL_CONCURRENCY` caps
+  requests across origins at 64 by default in Python. The standalone Compose
+  worker sets it to the maximum of 96.
 - A board whose last successful crawl found no open job is rechecked after seven days
   instead of every crawl; most Greenhouse boards hold no DACH vacancies.
 - HTTP 429/502/503/504 receive bounded exponential backoff with jitter or `Retry-After`.

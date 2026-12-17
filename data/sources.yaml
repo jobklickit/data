@@ -68854,3 +68854,4 @@ boards:
 - {name: recruiting.paylocity.com, ats_type: generic, board_url: 'https://recruiting.paylocity.com/recruiting/jobs/All/80048ff9-d726-4986-abf0-3a5bdc075d39/electroCore-Inc', discovery_source: 'txt:links'}
 - {name: medtronic.wd1.myworkdayjobs.com, ats_type: generic, board_url: 'https://medtronic.wd1.myworkdayjobs.com/', discovery_source: 'txt:links'}
 - {name: ultrahuman.zohorecruit.in, ats_type: generic, board_url: 'https://ultrahuman.zohorecruit.in/jobs/Careers', discovery_source: 'txt:links'}
+- {name: lsmedcap.com, ats_type: generic, board_url: 'https://lsmedcap.com/career', discovery_source: 'txt:links'}
