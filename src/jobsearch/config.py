@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     database_url: str = "postgresql://jobsearch:local-development-only@localhost:5432/jobsearch"
     crawler_contact_url: str = ""
+    crawl_empty_max_days: int = Field(28, ge=7, le=28)
     crawl_stable_max_hours: int = Field(72, ge=0, le=72)
     crawl_vendor_cache_hours: int = Field(168, ge=0, le=720)
     crawl_interval_seconds: float = Field(2, ge=1)

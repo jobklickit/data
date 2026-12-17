@@ -670,3 +670,39 @@ def test_job_pages_behind_an_allowed_start_page_say_when_robots_or_a_platform_st
     blocked = {**pages, SEED + "/jobs/43": PlatformBlocked("answered 403 earlier")}
     with pytest.raises(PlatformBlocked):
         asyncio.run(Generic().crawl(RecordedFetcher(blocked), SEED, "Example"))
+
+
+def test_light_discovery_caps_navigation_but_preserves_known_postings(monkeypatch):
+    monkeypatch.setattr(generic, "settings", lambda: SimpleNamespace(generic_max_pages=50))
+    pages = {SEED: "".join(f'<a href="{SEED}/{n}">Jobs</a>' for n in range(12)).encode()}
+    pages.update({f"{SEED}/{n}": b"<html>Overview</html>" for n in range(12)})
+    fetcher = RecordedFetcher(pages)
+    fetcher.light_discovery = True
+    result = asyncio.run(Generic().crawl(fetcher, SEED, "Example"))
+    assert len(fetcher.calls) == 8
+    assert "discovery_page_budget" in result.warnings
+    assert "structured_data_invalid" not in result.warnings
+    fetcher = RecordedFetcher(pages, {f"{SEED}/11": "known"})
+    fetcher.light_discovery = True
+    asyncio.run(Generic().crawl(fetcher, SEED, "Example"))
+    assert len(fetcher.calls) == 13
+
+
+def test_broken_job_markup_is_distinct_from_an_ordinary_empty_page():
+    fetcher = RecordedFetcher({SEED: b'<script type="application/ld+json">{bad</script>'})
+    result = asyncio.run(Generic().crawl(fetcher, SEED, "Example"))
+    assert "structured_data_invalid" in result.warnings
+
+
+def test_excess_advertised_sitemaps_prevent_extended_backoff():
+    seed = "https://example.org/"
+    maps = [f"{seed}map{n}.xml" for n in range(6)]
+
+    class ManyMaps(RecordedFetcher):
+        async def sitemaps(self, url):
+            return maps
+
+    fetcher = ManyMaps({seed: b"Empty", **dict.fromkeys(maps, b"<urlset/>")})
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Example"))
+    assert fetcher.calls == maps[:5] + [seed]
+    assert "discovery_sitemap_budget" in result.warnings

@@ -310,6 +310,20 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
     )
     # A job seen unchanged only gets fresher; this source was just seen, so it is the newest.
     db.execute(update(Job).where(Job.id.in_(open_jobs)).values(last_seen_at=now))
+    # Generic discovery never claims a complete feed. Only count a search that
+    # exhausted its candidates without errors, truncation or known closures.
+    if (
+        company.ats_type == "generic"
+        and not result.jobs
+        and not result.unchanged
+        and not result.closed_source_ids
+        and not result.closed_urls
+        and "generic_partial_discovery" in result.warnings
+        and set(result.warnings) <= {"generic_partial_discovery", "structured_data_incomplete"}
+    ):
+        company.empty_discoveries = (company.empty_discoveries or 0) + 1
+    else:
+        company.empty_discoveries = 0
     # Rule upgrades can re-derive a job without a change at the source.
     if result.complete and not touched and not result.warnings:
         company.unchanged_crawls = min(5, (company.unchanged_crawls or 0) + 1)

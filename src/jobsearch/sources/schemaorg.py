@@ -308,7 +308,6 @@ def parse_document(
         result.warnings.append("structured_record_budget")
         postings = postings[:2000]
     result.recognized = bool(postings)
-    result.complete = result.complete and result.recognized
     fallback = url
     canonical_link = soup.select_one('link[rel="canonical"][href]')
     if canonical_link:
@@ -335,6 +334,10 @@ def parse_document(
         elif seen[job.source_job_id] != job:
             result.complete = False  # Ambiguous listing identity must never imply full coverage.
     result.expired_source_ids = sorted(set(result.expired_source_ids) - seen.keys())
+    # An ordinary navigation page without postings is different from a parse failure.
+    if not result.complete:
+        result.warnings.append("structured_data_invalid")
+    result.complete = result.complete and result.recognized
     if not result.complete:
         result.warnings.append("structured_data_incomplete")
     return result

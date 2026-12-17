@@ -350,8 +350,9 @@ in their robots.txt that day and two feeds fetched answered 200 with postings.
   worker sets it to the maximum of 96.
 - [Stable boards](crawler.md#how-repeat-passes-save-work) become eligible again
   after 24 hours following two unchanged complete passes and 72 hours following five.
-- A board whose last successful crawl found no open job is rechecked after seven days
-  instead of every crawl; most Greenhouse boards hold no DACH vacancies.
+- Boards without a potentially European opening normally wait seven days.
+  Generic sites with no recorded jobs can wait 14 or 28 days after repeated
+  [empty searches](crawler.md#how-repeat-passes-save-work).
 - HTTP 429/502/503/504 receive bounded exponential backoff with jitter or `Retry-After`.
   Long cooldowns stop that crawl instead of repeatedly hitting the source.
 - For whole-board feeds, ETag/Last-Modified validators are committed only with a

@@ -2,13 +2,13 @@ import asyncio
 import itertools
 import logging
 import time
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import and_, exists, or_, select, update
+from sqlalchemy import and_, case, exists, false, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from jobsearch.config import settings
@@ -17,7 +17,6 @@ from jobsearch.db.models import Company, CrawlRun, HttpResource, JobLocation, Jo
 from jobsearch.ingestion.geocode import EUROPE
 from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
 from jobsearch.sources.ashby import Ashby
-from jobsearch.sources.base import Fetcher
 from jobsearch.sources.dvinci import DVinci
 from jobsearch.sources.generic import EMPLOYER_INDEX_WARNING, Generic
 from jobsearch.sources.greenhouse import Greenhouse
@@ -59,18 +58,33 @@ class Aggregator(Exception):
 class SourceContext:
     """Shared polite transport plus the active URLs owned by this one registry source."""
 
-    def __init__(self, client: PoliteClient, known_sources: dict[str, str]):
+    def __init__(
+        self,
+        client: PoliteClient,
+        known_sources: dict[str, str],
+        timings: defaultdict[str, float],
+        light_discovery: bool = False,
+    ):
         self.client = client
         self.known_sources = known_sources
+        self.timings = timings
+        self.light_discovery = light_discovery
+
+    async def _fetch(self, request):
+        start = time.monotonic()
+        try:
+            return await request
+        finally:
+            self.timings["http"] += time.monotonic() - start
 
     async def get(self, url: str, headers: dict[str, str] | None = None):
-        return await self.client.get(url, headers)
+        return await self._fetch(self.client.get(url, headers))
 
     async def get_unconditional(self, url: str, *, same_origin: bool = False):
-        return await self.client.get_unconditional(url, same_origin=same_origin)
+        return await self._fetch(self.client.get_unconditional(url, same_origin=same_origin))
 
     async def sitemaps(self, url: str) -> list[str]:
-        return await self.client.sitemaps(url)
+        return await self._fetch(self.client.sitemaps(url))
 
 
 class Validators:
@@ -104,9 +118,19 @@ class Validators:
 DB_SLOTS = asyncio.Semaphore(1)
 
 
-async def in_db_thread(fn, *args):
+async def in_db_thread(timings, phase, fn, *args):
+    queued = time.monotonic()
+
+    def run():
+        started = time.monotonic()
+        timings["db_queue"] += started - queued
+        try:
+            return fn(*args)
+        finally:
+            timings[phase] += time.monotonic() - started
+
     async with DB_SLOTS:
-        return await asyncio.to_thread(fn, *args)
+        return await asyncio.to_thread(run)
 
 
 # Boards in flight per shared host. Its requests go one per interval however many wait;
@@ -125,7 +149,9 @@ def lanes(companies: list) -> list[deque]:
         slot = politeness_slot(f"https://{urlsplit(company.board_url).netloc}")
         slots.setdefault(slot, deque()).append(company)
     shared = [boards for boards in slots.values() if len(boards) > LANE]
-    own = deque(c for boards in slots.values() if len(boards) <= LANE for c in boards)
+    # Preserve the priority order across small hosts with multiple boards.
+    shared_ids = {c.id for boards in shared for c in boards}
+    own = deque(c for c in companies if c.id not in shared_ids)
     return [own, *shared]
 
 
@@ -179,6 +205,42 @@ def crawlable(stable_max_hours: int = 72):
     return and_(eligible, stable.is_not(True))
 
 
+def board_query(stable_max_hours: int, empty_max_days: int):
+    now = datetime.now(UTC)
+    productive = exists().where(JobSource.company_id == Company.id)
+    empty = and_(Company.ats_type == "generic", Company.empty_discoveries >= 2, ~productive)
+    query = select(
+        Company.id,
+        Company.name,
+        Company.ats_type,
+        Company.board_url,
+        and_(empty, Company.empty_discoveries % 2 == 0).label("light_discovery")
+        if empty_max_days > 7
+        else false().label("light_discovery"),
+    ).where(crawlable(stable_max_hours))
+    if empty_max_days > 7:
+        waiting = and_(
+            empty,
+            Company.last_crawl_status == "partial",
+            or_(
+                Company.last_crawled_at > now - timedelta(days=min(14, empty_max_days)),
+                and_(
+                    Company.empty_discoveries >= 4,
+                    Company.last_crawled_at > now - timedelta(days=empty_max_days),
+                ),
+            ),
+        )
+        query = query.where(waiting.is_not(True))
+    # New boards first. After 35 days, age takes priority even for a board
+    # without any previous jobs, so interrupted runs cannot starve it.
+    priority = case(
+        (Company.last_crawled_at.is_(None), 0),
+        (or_(Company.last_crawled_at <= now - timedelta(days=35), productive), 1),
+        else_=2,
+    )
+    return query.order_by(priority, Company.last_crawled_at, Company.id)
+
+
 async def crawl_all() -> list[dict]:
     global DB_SLOTS
     config = settings()
@@ -190,12 +252,7 @@ async def crawl_all() -> list[dict]:
         selected_at = time.monotonic()
         logger.info("Closed %d sources in %.2fs, selecting boards", expired, selected_at - start)
         companies = list(
-            db.execute(
-                select(Company.id, Company.name, Company.ats_type, Company.board_url)
-                .where(crawlable(config.crawl_stable_max_hours))
-                # Never-crawled first, then stalest: an interrupted crawl still advances.
-                .order_by(Company.last_crawled_at.asc().nulls_first(), Company.id)
-            )
+            db.execute(board_query(config.crawl_stable_max_hours, config.crawl_empty_max_days))
         )
     loading_at = time.monotonic()
     logger.info(
@@ -207,6 +264,7 @@ async def crawl_all() -> list[dict]:
     logger.info("Loaded HTTP validators in %.2fs", time.monotonic() - loading_at)
     report = []
     outcomes = Counter()
+    totals = defaultdict(float)
     seen = accepted = 0
 
     def progress():
@@ -220,6 +278,15 @@ async def crawl_all() -> list[dict]:
             dict(outcomes),
             60 * len(report) / elapsed if elapsed else 0,
         )
+        if report:
+            logger.info(
+                "Mean seconds per board: HTTP %.3f, parsing/adapter %.3f, "
+                "DB queue %.3f, DB setup %.3f, persistence %.3f",
+                *(
+                    totals[key] / len(report)
+                    for key in ("http", "parse", "db_queue", "setup", "save")
+                ),
+            )
 
     logger.info("Crawling %d enabled company boards", len(companies))
     async with PoliteClient(config, validators=validators) as client:
@@ -239,7 +306,12 @@ async def crawl_all() -> list[dict]:
             nonlocal seen, accepted
             while queue:
                 company = queue.popleft()
-                summary = await crawl_board(client, config, next(position), len(companies), company)
+                timings = defaultdict(float)
+                summary = await crawl_board(
+                    client, config, next(position), len(companies), company, timings
+                )
+                for phase, seconds in timings.items():
+                    totals[phase] += seconds
                 report.append(summary)
                 outcomes[summary["status"]] += 1
                 seen += summary.get("seen") or 0
@@ -295,7 +367,14 @@ def store(company, run_id: int, result, pending) -> dict:
     return summary
 
 
-async def crawl_board(client: PoliteClient, config, position: int, total: int, company) -> dict:
+async def crawl_board(
+    client: PoliteClient,
+    config,
+    position: int,
+    total: int,
+    company,
+    timings: defaultdict[str, float] | None = None,
+) -> dict:
     from jobsearch.sources.ba import BA
 
     logger.info("[%d/%d] %s (%s): starting", position, total, company.name, company.ats_type)
@@ -310,7 +389,9 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
             db.flush()
             return run.id
 
-    run_id = await in_db_thread(start_run)
+    if timings is None:
+        timings = defaultdict(float)
+    run_id = await in_db_thread(timings, "setup", start_run)
     try:
         if blocked_host(urlsplit(company.board_url).hostname or ""):
             # A job board added to BLOCKED_DOMAINS after registration: disabled and its jobs
@@ -331,7 +412,7 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
             "lever": Lever(),
             "ashby": Ashby(),
         }[company.ats_type]
-        fetcher: Fetcher = client
+        known = {}
         if company.ats_type in {"generic", "successfactors", "softgarden"}:
 
             def load_known() -> dict[str, str]:
@@ -347,10 +428,15 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
                         ).all()
                     )
 
-            fetcher = SourceContext(client, await in_db_thread(load_known))
+            known = await in_db_thread(timings, "setup", load_known)
+        fetcher = SourceContext(client, known, timings, getattr(company, "light_discovery", False))
         pending = client.begin_task()
-        result = await adapter.crawl(fetcher, company.board_url, company.name)
-        summary = await in_db_thread(store, company, run_id, result, pending)
+        started = time.monotonic()
+        try:
+            result = await adapter.crawl(fetcher, company.board_url, company.name)
+        finally:
+            timings["parse"] += time.monotonic() - started - timings["http"]
+        summary = await in_db_thread(timings, "save", store, company, run_id, result, pending)
         logger.info(
             "%s: %s, %s seen, %s accepted%s",
             company.name,
@@ -368,7 +454,7 @@ async def crawl_board(client: PoliteClient, config, position: int, total: int, c
         )
         status = "aggregator" if isinstance(exc, Aggregator) else "gone" if gone else "failed"
         # Never log bodies, contact data, descriptions, or query strings.
-        await in_db_thread(record_failure, company, run_id, status, exc)
+        await in_db_thread(timings, "save", record_failure, company, run_id, status, exc)
         logger.warning("%s: %s, %s", company.name, status, describe(exc))
         return {
             "company": company.name,
@@ -393,6 +479,7 @@ def record_failure(company, run_id: int, status: str, exc: Exception) -> None:
             disable = status == "aggregator" or (
                 status == "gone" and board.last_crawl_status == "gone"
             )
+            board.empty_discoveries = 0
             board.unchanged_crawls = 0
             board.last_crawl_status = (
                 "failed:" + failure_code(exc) if status == "failed" else status

@@ -22,6 +22,7 @@ CRAWL_GLOBAL_CONCURRENCY=96
 CRAWL_DB_CONCURRENCY=1
 CRAWL_VENDOR_CACHE_HOURS=168
 CRAWL_STABLE_MAX_HOURS=72
+CRAWL_EMPTY_MAX_DAYS=28
 ```
 
 The standalone worker defaults to the maximum of 96 simultaneous requests
@@ -60,8 +61,18 @@ source snapshots so it also updates the indexed deadline.
   72 hours. Changes, warnings, partial results and failures reset the streak.
   `CRAWL_STABLE_MAX_HOURS` caps both intervals. Set it to zero to disable them.
   New postings and removals on stable boards may go undetected until the first
-  pass after that interval. The existing weekly check for boards without a
-  potentially European opening still applies.
+  pass after that interval.
+- **Empty boards.** The normal recheck interval is seven days for boards
+  without a potentially European opening. Generic sites with no recorded jobs
+  move to 14 days after two consecutive clean, empty searches and 28 days after
+  four. Starting with the third visit, alternate searches explore up to eight
+  navigation pages. Listed jobs retain their separate budget. Errors, invalid
+  markup, budget limits or a posting reset the streak. A new job can go
+  undetected during the wait or a shorter search. Set `CRAWL_EMPTY_MAX_DAYS=7`
+  to retain weekly checks and full exploration.
+- **Priority.** Each queue starts with new boards, then boards that previously
+  produced jobs and those waiting at least 35 days. Older visits come first
+  within each group.
 - **Deadlines and saves.** Each pass closes due sources and disabled boards
   before scheduling, even for skipped boards. The crawler inserts up to 500 new
   source records per statement and refreshes up to 5,000 unchanged records at once.
@@ -96,6 +107,14 @@ merging and optional enrichment, follow the [postprocessing instructions](../REA
 with the same database after the crawl finishes.
 
 ## Follow progress
+
+The statistics page refreshes after the first hour, hourly thereafter and
+when the run ends. Progress logs show cumulative mean seconds per completed
+board. HTTP includes robots checks, throttling and retries. Parsing includes
+other adapter work outside HTTP. DB queue measures the wait for a database
+slot and worker thread. DB setup includes starting the run and reading known
+URLs. Persistence includes saving results or recording a failure. Boards run
+concurrently, so these averages overlap in wall-clock time.
 
 The default container command streams timestamped logs to stdout. It reports
 startup, registry loading, vendor DNS checks and individual board outcomes.

@@ -255,6 +255,10 @@ class Generic:
         config = settings()
         max_pages = getattr(config, "generic_max_pages", 50)
         max_depth = getattr(config, "generic_max_depth", 2)
+        # Keep the seed and advertised sitemaps (at most five). A truncated pass
+        # records discovery_page_budget and restores full exploration next time.
+        if getattr(fetcher, "light_discovery", False) and not getattr(fetcher, "known_sources", {}):
+            max_pages = min(max_pages, 8)
         # Pages a job sitemap lists are postings, not exploration: their own queue, served
         # first, with their own budget, so menu pages can't crowd them out (kitafrankfurt:
         # 25 of 50 fetches went to /jobs-und-ausbildung/ overview pages, Nov 2026).
@@ -263,19 +267,22 @@ class Generic:
         job_fetched = 0
         queue = deque([(seed, 0)])
         guessed_sitemap = None
-        if urlsplit(seed).path in {"", "/"} and hasattr(fetcher, "sitemaps"):
+        warnings = {"generic_partial_discovery"}
+        sitemaps = getattr(fetcher, "sitemaps", None)
+        if urlsplit(seed).path in {"", "/"} and sitemaps:
             # A bare origin (WDC discovery) starts from its advertised sitemaps, else the
             # conventional one; the home page itself stays the last fallback.
-            advertised = [u for u in await fetcher.sitemaps(seed) if _origin(u) == _origin(seed)]
+            advertised = [u for u in await sitemaps(seed) if _origin(u) == _origin(seed)]
             if not advertised:
                 guessed_sitemap = urljoin(seed, "/sitemap.xml")
                 advertised = [guessed_sitemap]
+            if len(advertised) > 5:
+                warnings.add("discovery_sitemap_budget")
             queue.extendleft((u, 0) for u in reversed(advertised[:5]))
         scheduled = {url for url, _ in queue}
         jobs = {}
         closed = set()
         closed_urls = set()
-        warnings = {"generic_partial_discovery"}
         known_sources = getattr(fetcher, "known_sources", {})
         identities = PostingIdentities(known_sources)
         known_queue = deque()

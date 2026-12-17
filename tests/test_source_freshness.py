@@ -272,7 +272,9 @@ def test_offline_expiry_is_committed_before_source_http_client_creation(monkeypa
     monkeypatch.setattr(
         module,
         "settings",
-        lambda: SimpleNamespace(crawl_stable_max_hours=72, crawl_db_concurrency=1),
+        lambda: SimpleNamespace(
+            crawl_empty_max_days=28, crawl_stable_max_hours=72, crawl_db_concurrency=1
+        ),
     )
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: events.append("expiry") or 0)
     monkeypatch.setattr(module, "PoliteClient", unavailable_client)

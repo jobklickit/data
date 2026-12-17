@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 
 from jobsearch import cli, config
 from jobsearch.db.models import Company, CrawlRun, RegistryImport, VendorCheck
-from jobsearch.ingestion.crawl import crawlable
+from jobsearch.ingestion.crawl import board_query, crawlable
 from jobsearch.ingestion.store import persist
 from jobsearch.sources import commoncrawl
 from jobsearch.sources.base import CrawlResult
@@ -23,7 +23,8 @@ def database(monkeypatch):
         conn.exec_driver_sql(
             "CREATE TABLE companies(id INTEGER PRIMARY KEY, board_url TEXT UNIQUE, "
             "name TEXT, ats_type TEXT, discovery_source TEXT, enabled BOOLEAN DEFAULT true, "
-            "last_crawl_status TEXT, last_crawled_at DATETIME, unchanged_crawls INTEGER DEFAULT 0)"
+            "last_crawl_status TEXT, last_crawled_at DATETIME, unchanged_crawls INTEGER DEFAULT 0, "
+            "empty_discoveries INTEGER DEFAULT 0)"
         )
         RegistryImport.__table__.create(conn)
         VendorCheck.__table__.create(conn)
@@ -145,3 +146,60 @@ def test_complete_304_counts_but_partial_or_warning_resets_streak():
     board.unchanged_crawls = 5
     persist(db, board, run, CrawlResult([], complete=True, warnings=["truncated"]))
     assert board.unchanged_crawls == 0
+
+
+def test_empty_backoff_priorities_and_full_discovery_rechecks(database):
+    with database.begin() as db:
+        sql = db.connection().exec_driver_sql
+        sql("CREATE TABLE job_sources(company_id INTEGER, job_id INTEGER, closed_at DATETIME)")
+        sql("CREATE TABLE job_locations(job_id INTEGER, country TEXT)")
+        now = datetime.now(UTC)
+        # 6 once yielded a posting. 7 is overdue. 8 has never been visited.
+        for i, (streak, days) in enumerate(
+            [(1, 8), (2, 9), (2, 15), (3, 16), (4, 20), (4, 9), (4, 36), (0, 0), (4, 29)], 1
+        ):
+            db.add(
+                Company(
+                    id=i,
+                    name=str(i),
+                    board_url=f"https://{i}.example",
+                    ats_type="generic",
+                    discovery_source="test",
+                    empty_discoveries=streak,
+                    last_crawled_at=now - timedelta(days=days) if days else None,
+                    last_crawl_status="partial" if days else None,
+                )
+            )
+        sql("INSERT INTO job_sources VALUES (6, 1, '2026-01-01')")
+        rows = db.execute(board_query(72, 28)).all()
+        assert [row.id for row in rows] == [8, 7, 6, 9, 4, 3, 1]
+        assert {row.id for row in rows if row.light_discovery} == {3, 7, 9}
+        rows = db.execute(board_query(72, 7)).all()
+        assert len(rows) == 9
+        assert not any(row.light_discovery for row in rows)
+
+
+@pytest.mark.parametrize(
+    "warning",
+    [
+        "resource_unavailable",
+        "robots_disallowed",
+        "structured_data_invalid",
+        "discovery_page_budget",
+        "discovery_depth_budget",
+    ],
+)
+def test_only_clean_empty_generic_passes_extend_backoff(warning):
+    db = Mock()
+    db.scalars.return_value = []
+    board = Company(id=1, name="A", ats_type="generic")
+    run = CrawlRun(id=1, company_id=1, scope="https://a.example")
+    result = CrawlResult(
+        [], complete=False, warnings=["generic_partial_discovery", "structured_data_incomplete"]
+    )
+    for _ in range(2):
+        persist(db, board, run, result)
+    assert board.empty_discoveries == 2
+    result.warnings.append(warning)
+    persist(db, board, run, result)
+    assert board.empty_discoveries == 0

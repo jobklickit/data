@@ -644,6 +644,7 @@ def retype() -> dict:
             taken.add(feed[1])
             board = db.get(Company, company_id)
             board.ats_type, board.board_url = feed
+            board.empty_discoveries = 0
             board.unchanged_crawls = 0
             board.last_crawled_at = None
             changed += 1
@@ -844,7 +845,8 @@ def main():
             def hourly():
                 # A full crawl runs for days and what it stores is live at once; a page
                 # stored only at its end stayed three weeks old (Nov 2026).
-                store_statistics()
+                # Leave startup capacity for expiry and board selection. Short runs
+                # still publish the final snapshot in the cleanup path.
                 while not finished.wait(3600):
                     store_statistics()
 

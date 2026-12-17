@@ -74,7 +74,9 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
 
     done, vendor_answers = [], asyncio.Event()
 
-    async def crawl_board(client, config, position, total, company):
+    async def crawl_board(client, config, position, total, company, timings):
+        timings["http"] = 1.5
+        timings["save"] = 0.125
         if company in own:
             done.append(company)
             if len(done) == len(own):
@@ -94,7 +96,10 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
         yield None
 
     config = SimpleNamespace(
-        crawl_stable_max_hours=72, crawl_db_concurrency=1, crawl_global_concurrency=1
+        crawl_empty_max_days=28,
+        crawl_stable_max_hours=72,
+        crawl_db_concurrency=1,
+        crawl_global_concurrency=1,
     )
     monkeypatch.setattr(module, "session", database)
     monkeypatch.setattr(module, "settings", lambda: config)
@@ -106,6 +111,8 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
     report = asyncio.run(asyncio.wait_for(module.crawl_all(), timeout=5))
     assert "Crawl limits: HTTP=1, DB=1" in caplog.text
     assert "boards/min" in caplog.text
+    assert "Mean seconds per board: HTTP 1.500" in caplog.text
+    assert "persistence 0.125" in caplog.text
     assert "Completed 100/120 boards" in caplog.text
     assert "Completed 120/120 boards, 160 jobs seen, 40 accepted" in caplog.text
     assert "'failed': 40" in caplog.text

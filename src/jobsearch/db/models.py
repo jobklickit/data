@@ -65,6 +65,7 @@ class Company(Base):
     board_url: Mapped[str] = mapped_column(Text, unique=True)
     discovery_source: Mapped[str] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+    empty_discoveries: Mapped[int] = mapped_column(server_default=text("0"))
     unchanged_crawls: Mapped[int] = mapped_column(server_default=text("0"))
     last_crawl_status: Mapped[str | None] = mapped_column(Text)
     last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
