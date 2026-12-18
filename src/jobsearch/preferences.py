@@ -35,7 +35,7 @@ def current_vectors(ids):
     )
 
 
-def personalize(db, ranking, votes: dict[UUID, int]):
+def personalize(db, ranking, votes: dict[UUID, int] | None):
     """Blend the original retrieval rank with centered preference similarity."""
     if not votes or len(ranking) < 2:
         return

@@ -245,15 +245,16 @@ def learn(documents, min_jobs=MIN_JOBS, min_employers=3):
             continue
         for source, target in ((x, y), (y, x)):
             name = key(source.removeprefix("title:"))
+            label = target.removeprefix("title:")
             item = dict(
-                term=target.removeprefix("title:"),
+                term=label,
                 jobs=n,
                 employers=diversity[i],
                 npmi=round(npmi, 5),
             )
             if target.startswith("title:"):
                 item["occupation"] = True
-            if key(item["term"]) != name:
+            if key(label) != name:
                 links[name].append(item)
     for name, related in links.items():
         related.sort(key=lambda x: rank_key(x, min_jobs))

@@ -189,6 +189,20 @@ make frontend-install
 make dev
 ```
 
+To search the live production database from the local UI, run `make dev-prod`
+in this directory and open [127.0.0.1:8002](http://127.0.0.1:8002). It runs
+alongside `make dev`. The [Vite link](http://127.0.0.1:5175/) forwards
+API requests to the same backend. Set `PROD_SSH` in `.env`
+and keep `POSTGRES_PASSWORD` in `.env.production`. The latter file also
+selects semantic search. Use `SEMANTIC_SEARCH=0 make dev-prod` without the
+local query model.
+
+This command opens a private SSH socket to the VPS's loopback PostgreSQL port.
+It checks that transactions default to read-only, keeps rate limits in the
+local process and never starts Compose or runs migrations. Queries and the
+initial index load use the live database. Ctrl+C closes both servers and the
+tunnel. A failed tunnel stops startup without falling back to local data.
+
 | Task | Command |
 | --- | --- |
 | Run Python tests | `make test` |

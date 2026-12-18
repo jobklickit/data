@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import secrets
+import threading
 import time
 from uuid import uuid4
 
@@ -31,16 +32,35 @@ def create_key(label: str) -> str:
     return key
 
 
+# Production-backed local development must not write rate counters to the VPS.
+_local_counts: dict[str, int] = {}
+_local_minute = -1
+_local_lock = threading.Lock()
+
+
+def local_count(identity: str, minute: int) -> int:
+    global _local_minute
+    with _local_lock:
+        if minute != _local_minute:
+            _local_counts.clear()
+            _local_minute = minute
+        _local_counts[identity] = _local_counts.get(identity, 0) + 1
+        return _local_counts[identity]
+
+
 def rate_limit(db: Session, identity: str, limit: int) -> None:
     minute = int(time.time()) // 60
-    statement = insert(RateLimitBucket).values(identity=identity, minute=minute, count=1)
-    count = db.scalar(
-        statement.on_conflict_do_update(
-            index_elements=[RateLimitBucket.identity, RateLimitBucket.minute],
-            set_={"count": RateLimitBucket.count + 1},
-        ).returning(RateLimitBucket.count)
-    )
-    db.execute(delete(RateLimitBucket).where(RateLimitBucket.minute < minute - 2))
+    if settings().dev_read_only:
+        count = local_count(identity, minute)
+    else:
+        statement = insert(RateLimitBucket).values(identity=identity, minute=minute, count=1)
+        count = db.scalar(
+            statement.on_conflict_do_update(
+                index_elements=[RateLimitBucket.identity, RateLimitBucket.minute],
+                set_={"count": RateLimitBucket.count + 1},
+            ).returning(RateLimitBucket.count)
+        )
+        db.execute(delete(RateLimitBucket).where(RateLimitBucket.minute < minute - 2))
     if count is None or count > limit:
         raise HTTPException(
             429,

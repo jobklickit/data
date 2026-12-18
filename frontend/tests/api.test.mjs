@@ -46,3 +46,19 @@ test("German validation messages and source cooldown are retained", async () => 
     globalThis.fetch = original;
   }
 });
+
+test("non-JSON errors identify the endpoint and status without disclosing query terms", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response("Internal Server Error", { status: 500 });
+  try {
+    await assert.rejects(
+      getJSON("/web/search?q=private"),
+      (error) =>
+        error.message.includes("/web/search") &&
+        error.message.includes("500") &&
+        !error.message.includes("private"),
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});

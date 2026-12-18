@@ -76,8 +76,7 @@ def test_related_excludes_existing_aliases_and_deduplicates():
 
 def test_titles_count_distinct_opportunities_and_keep_separate_skill_budget():
     rows = [
-        {**ad(str(i), group=str(i)), "title": "Senior Cloud Engineer (m/w/d)"}
-        for i in range(5)
+        {**ad(str(i), group=str(i)), "title": "Senior Cloud Engineer (m/w/d)"} for i in range(5)
     ]
     rows += [rows[0], ad("X", "Pflege")]
     links = learn(rows)["links"]

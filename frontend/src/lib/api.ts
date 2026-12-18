@@ -43,7 +43,7 @@ export async function getJSON<T>(url: string, signal?: AbortSignal, votes?: Vote
               .join(" ")
           : response.status === 429
             ? "Zu viele Anfragen. Bitte kurz warten."
-            : "Die Anfrage konnte nicht verarbeitet werden.";
+            : `Die Anfrage an ${url.split("?")[0]} ist fehlgeschlagen (HTTP ${response.status}).`;
     throw new RequestError(message, response.status, response.headers.get("Retry-After"));
   }
   if (data === null)
