@@ -522,10 +522,56 @@ def test_hints_name_what_a_client_cannot_see_and_stay_silent_otherwise():
 
 
 def test_oder_between_keywords_means_either_like_or():
-    assert search_module.ODER.sub("or", "Demenz oder Alzheimer ODER Parkinson") == (
+    assert search_module.OR_OPERATOR.sub(" or ", "Demenz oder Alzheimer ODER Parkinson") == (
         "Demenz or Alzheimer or Parkinson"
     )
-    assert search_module.ODER.sub("or", "Moderator Koder") == "Moderator Koder"
+    assert search_module.OR_OPERATOR.sub(" or ", "Moderator Koder") == "Moderator Koder"
+
+
+@pytest.mark.parametrize(
+    "query, terms",
+    [
+        (
+            "Elektrophysiologie oder Electrophysiology oder Multielectrode Array",
+            ["Elektrophysiologie", "Electrophysiology", "Multielectrode Array"],
+        ),
+        (
+            "neuroscience OR Neurowissenschaften OR Neurobiologie OR neurobiology",
+            ["neuroscience", "Neurowissenschaften", "Neurobiologie", "neurobiology"],
+        ),
+        ('"A oder B" or C', ['"A oder B"', "C"]),
+    ],
+)
+def test_alternatives_keep_semantic_results_after_direct_hits(monkeypatch, query, terms):
+    db, ix = an_index({}, {}, {})
+    encoder = MagicMock()
+    encoder.query.return_value = [1.0, 0.0]
+    monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1, 2]))
+    monkeypatch.setattr(search_module, "publisher_groups", lambda *_: {})
+    monkeypatch.setattr(
+        search_module,
+        "by_meaning",
+        MagicMock(return_value=(np.array([0]), np.array([0.84, np.nan, np.nan]))),
+    )
+    ranking = search_module.rank(db, encoder, SearchFilters(q=query), ix=ix)
+    assert [call.args[0] for call in encoder.query.call_args_list] == terms
+    assert ranking.rows.tolist() == [1, 2, 0]
+    assert ranking.explanation(0)["similarity"] == 0.84
+
+
+def test_mean_similarity_restores_vector_length_and_respects_floor():
+    db, ix = MagicMock(), MagicMock(count=1, id_rank=np.array([0]))
+    ix.nearest.return_value = np.array([0])
+    ix.ids.return_value = [uuid4()]
+    db.execute.return_value.all.return_value = [(1, 0.0)]
+    encoder = MagicMock()
+    encoder.query.side_effect = {"A": [1.0, 0.0], "B": [0.6, 0.8]}.__getitem__
+    args = (db, ix, encoder, ["A", "B"], np.array([True]))
+    rows, similarity = search_module.semantic_matches(*args, 0.82)
+    assert rows.tolist() == [0]
+    assert similarity[0] == pytest.approx(np.sqrt(0.8))
+    assert not len(search_module.semantic_matches(*args, 0.9)[0])
+    db.execute.assert_called_once()
 
 
 def test_plural_offer_and_hour_filters_trim_blanks_and_deduplicate_valid_choices():

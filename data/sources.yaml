@@ -68855,3 +68855,5 @@ boards:
 - {name: medtronic.wd1.myworkdayjobs.com, ats_type: generic, board_url: 'https://medtronic.wd1.myworkdayjobs.com/', discovery_source: 'txt:links'}
 - {name: ultrahuman.zohorecruit.in, ats_type: generic, board_url: 'https://ultrahuman.zohorecruit.in/jobs/Careers', discovery_source: 'txt:links'}
 - {name: lsmedcap.com, ats_type: generic, board_url: 'https://lsmedcap.com/career', discovery_source: 'txt:links'}
+- {name: jobs.tu-steuer.de, ats_type: generic, board_url: 'https://jobs.tu-steuer.de/', discovery_source: 'txt:links'}
+- {name: www.brainlab.com, ats_type: generic, board_url: 'https://www.brainlab.com/de/jobs-karriere/stellen/', discovery_source: 'txt:links'}

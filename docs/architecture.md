@@ -146,6 +146,16 @@ Search applies eligibility and user filters before both retrieval branches:
    equal weights and `k=60` over all matching jobs; pages hold 100 results. Missing-branch ranks
    contribute nothing. Ties use a stable job-ID order.
 
+For explicit alternatives separated by `oder` or `OR`, relevance sorting puts full-text
+matches ahead of semantic-only matches before publisher diversification. Full text
+accepts any alternative. For two to five distinct alternatives, semantic retrieval
+averages their unit query vectors and runs one nearest-neighbor search. Multiplying
+cosine by the mean vector's length gives the mean of the individual similarities,
+used both for the cutoff and the displayed score. This favors related alternatives
+such as translations. Unrelated alternatives can dilute a semantic match to just
+one term. Longer lists use one embedding of the terms without the operators to
+bound inference work.
+
 Responses retain branch ranks and fusion scores. The candidate count is the total
 number of matching jobs. Empty-query browsing uses observation recency. There
 is no paid boost, generative reranker or LLM call in a search request.

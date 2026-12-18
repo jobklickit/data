@@ -78,7 +78,8 @@ class SearchFilters(BaseModel):
         max_length=300,
         description="Free text, matched by keywords and by meaning. A keyword match needs "
         'every word; "or"/"oder" between words accepts either. Jobs close in meaning '
-        "(min_similarity) match too. Empty: filters alone, newest first.",
+        "(min_similarity) match too. Direct matches take priority for alternatives. "
+        "Empty: filters alone, newest first.",
     )
     location: str = Field(
         default="",
@@ -731,7 +732,7 @@ def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
     return notes
 
 
-def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float):
+def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float, *, scale=1.0):
     """The SPREAD_LIMIT passing jobs closest in meaning, nearest first, and each one's
     similarity. The index shortlists by sign bits; PostgreSQL compares the shortlist exactly."""
     similarity = np.full(ix.count, np.nan)
@@ -747,18 +748,35 @@ def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float
     found = db.execute(
         select(listed.c.position, distance)
         .join(JobEmbedding, JobEmbedding.job_id == listed.c.id)
-        .where(JobEmbedding.model_key == settings().model_key, distance <= 1 - floor)
+        .where(JobEmbedding.model_key == settings().model_key, distance <= 1 - floor / scale)
     ).all()
     if not found:
         return EMPTY, similarity
     rows = shortlist[np.array([position for position, _ in found]) - 1]
     distances = np.array([float(value) for _, value in found])
     nearest = np.lexsort((ix.id_rank[rows], distances))[:SPREAD_LIMIT]
-    similarity[rows[nearest]] = 1 - distances[nearest]
+    similarity[rows[nearest]] = scale * (1 - distances[nearest])
     return rows[nearest], similarity
 
 
-ODER = re.compile(r"\boder\b", re.I)
+# Only standalone operators outside double-quoted phrases.
+OR_OPERATOR = re.compile(r'\s+(?:oder|or)\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', re.I)
+MAX_SEMANTIC_TERMS = 5
+
+
+def semantic_matches(db, ix, encoder, terms, passing, floor):
+    # Bound inference work for long lists without dropping any terms.
+    if len(terms) > MAX_SEMANTIC_TERMS:
+        terms = [" ".join(terms)]
+    if len(terms) == 1:
+        return by_meaning(db, ix, encoder.query(terms[0]), passing, floor)
+    # Mean cosine equals the dot product with the mean of unit query vectors.
+    # pgvector normalizes that mean, so restore its length for threshold and display.
+    vector = np.mean([encoder.query(term) for term in terms], axis=0)
+    scale = float(np.linalg.norm(vector))
+    if scale < floor:
+        return EMPTY, None
+    return by_meaning(db, ix, (vector / scale).tolist(), passing, floor, scale=scale)
 
 
 def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndarray:
@@ -769,7 +787,7 @@ def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndar
     full rank's."""
     # "Demenz oder Alzheimer": websearch syntax knows only "or"; "oder" is a German stop
     # word, dropped, which left both words required.
-    query = ODER.sub("or", query)
+    query = OR_OPERATOR.sub(" or ", query)
     tsquery = func.websearch_to_tsquery("german", query)
 
     def match():
@@ -896,10 +914,11 @@ def rank(
     if not query:
         order = ix.order(db, filters.sort)
         return Ranking(ix, order[passing[order]])
+    terms = list(dict.fromkeys(OR_OPERATOR.split(query)))
     vectors, texts, similarity = EMPTY, EMPTY, None
     if mode != "keyword" and encoder is not None:  # None: semantic search is off
-        vectors, similarity = by_meaning(
-            db, ix, encoder.query(query), passing, filters.min_similarity
+        vectors, similarity = semantic_matches(
+            db, ix, encoder, terms, passing, filters.min_similarity
         )
     if mode != "vector":
         texts = by_words(db, ix, query, passing)
@@ -913,7 +932,10 @@ def rank(
         ranks[-1][rows] = positions
     if len(vectors) and len(texts):
         rows = np.union1d(vectors, texts)
-        rows = rows[np.lexsort((ix.id_rank[rows], -score[rows]))]
+        keys = (ix.id_rank[rows], -score[rows])
+        if len(terms) > 1:
+            keys += (ranks[1][rows] == 0,)
+        rows = rows[np.lexsort(keys)]
     else:
         rows = np.concatenate([vectors, texts])  # one branch: already in its order
     ranking = Ranking(ix, rows, score, *ranks)

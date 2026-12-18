@@ -10,6 +10,8 @@ without an account.
 
 - Try `DevOps` or `Neurobiologie oder Neurowissenschaften`. In the description
   text filters, `neuro*` matches words beginning with *neuro*.
+  Both `oder` and `OR` prioritize listings matching either alternative. Related jobs
+  can still appear based on semantic similarity.
 - When **Suche erweitern** appears, select a related term to broaden your search.
   For example, selecting SQL after searching for Python gives `Python oder SQL`.
   Your filters stay active. Hover over a suggestion to see how often the terms
