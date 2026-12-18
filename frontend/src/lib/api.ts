@@ -1,3 +1,4 @@
+import type { Votes } from "./preferences.svelte";
 import type { Config, Filters, JobDetailView, SearchView, StatsView } from "./types.ts";
 import { serializeFilters } from "./filters.ts";
 
@@ -10,10 +11,17 @@ export class RequestError extends Error {
     this.retryAfter = retryAfter;
   }
 }
-export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> {
+export async function getJSON<T>(url: string, signal?: AbortSignal, votes?: Votes): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, { signal, headers: { Accept: "application/json" } });
+    response = await fetch(url, {
+      signal,
+      headers: {
+        Accept: "application/json",
+        ...(votes ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(votes ? { method: "POST", body: JSON.stringify(votes) } : {}),
+    });
   } catch (error) {
     if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError"))
       throw error;
@@ -46,9 +54,16 @@ export async function getJSON<T>(url: string, signal?: AbortSignal): Promise<T> 
   return data as T;
 }
 export const getConfig = () => getJSON<Config>("/web/config");
-export function getSearch(filters: Filters, selected?: string | null, signal?: AbortSignal) {
+export function getSearch(
+  filters: Filters,
+  selected?: string | null,
+  signal?: AbortSignal,
+  votes?: Votes,
+) {
   const params = serializeFilters(filters);
   if (selected) params.set("selected", selected);
+  if (votes && Object.keys(votes).length && filters.sort === "relevance")
+    return getJSON<SearchView>("/web/personalized?" + params, signal, votes);
   return getJSON<SearchView>("/web/search?" + params, signal);
 }
 export function getJob(id: string, filters?: Filters, signal?: AbortSignal) {

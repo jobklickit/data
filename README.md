@@ -216,3 +216,18 @@ Keep the application port private and configure the trusted proxy for your netwo
 Location data comes from [GeoNames](https://www.geonames.org/) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Employer postings,
 model weights and third-party datasets retain their respective terms.
+
+### Optional personal ranking
+
+The browser remembers up to 30 ratings. Personalization is off by default.
+When enabled, relevance searches send the eligible votes in a JSON POST to
+`/web/personalized` with the usual query parameters. This endpoint uses the
+same search budget and returns `no-store`. Keep request bodies out of logs.
+A negative vote with a distance, experience, employer or contract reason stays local.
+
+The server builds a direction from mean unit vectors for positive votes minus
+0.6 times the negative mean. Only open jobs with current vectors contribute.
+Among the first 200 filtered results, each percentage point of similarity above
+or below the median contributes one rank point, capped at 20 in either direction.
+The publisher diversity pass and location grouping still apply. Explicit
+sorts, map eligibility, shared URLs and API clients are unchanged.

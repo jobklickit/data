@@ -26,6 +26,7 @@ from jobsearch.ingestion.geocode import (
     world_city,
 )
 from jobsearch.ingestion.opportunities import parse_title
+from jobsearch.preferences import personalize
 from jobsearch.similarity import adjustment, role
 
 Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
@@ -641,6 +642,7 @@ class Ranking:
         self.index, self.rows = ix, np.asarray(rows, np.int32)
         self.score, self.vector_rank, self.text_rank = score, vector_rank, text_rank
         self.similarity: np.ndarray | None = None
+        self.preference_moves: dict[int, int] = {}
         self.moved: dict[int, bool] = {}
         self.sources: list[np.ndarray] | None = None  # combined searches: who found a job
 
@@ -652,7 +654,7 @@ class Ranking:
 
     def explanation(self, row: int) -> dict:
         if self.score is None or self.vector_rank is None or self.text_rank is None:
-            return dict(UNRANKED)
+            return {**UNRANKED, "preference_move": self.preference_moves.get(row, 0)}
         out = {
             "score": float(self.score[row]),
             "vector_rank": int(self.vector_rank[row]) or None,
@@ -663,6 +665,8 @@ class Ranking:
             out["similarity"] = round(float(self.similarity[row]), 3)
         if self.sources is not None:
             out["sources"] = [i for i, found in enumerate(self.sources) if found[row]]
+        if row in self.preference_moves:
+            out["preference_move"] = self.preference_moves[row]
         if row in self.moved:
             out["moved_for_variety"] = self.moved[row]
         return out
@@ -841,6 +845,7 @@ def similar_jobs(
     passing: np.ndarray,
     *,
     semantic: bool,
+    votes=None,
 ) -> Ranking:
     source = int(ix.rows_of(*index.halves(source_id.bytes))[0])
     if source < 0:
@@ -884,6 +889,7 @@ def similar_jobs(
     ranking = Ranking(ix, ordered, score, vectors, texts)
     ranking.similarity = similarity
     if filters.sort == "relevance":
+        personalize(db, ranking, votes)
         ranking.spread(db)
     else:
         ranking.by(ix.order(db, filters.sort))
@@ -896,6 +902,7 @@ def rank(
     filters: SearchFilters,
     mode="hybrid",
     ix: Index | None = None,
+    votes=None,
 ) -> Ranking:
     """Every matching job in result order."""
     config = settings()
@@ -909,11 +916,15 @@ def rank(
             filters,
             filters.similar_to,
             passing,
+            votes=votes,
             semantic=encoder is not None and mode != "keyword",
         )
     if not query:
         order = ix.order(db, filters.sort)
-        return Ranking(ix, order[passing[order]])
+        ranking = Ranking(ix, order[passing[order]])
+        if filters.sort == "relevance":
+            personalize(db, ranking, votes)
+        return ranking
     terms = list(dict.fromkeys(OR_OPERATOR.split(query)))
     vectors, texts, similarity = EMPTY, EMPTY, None
     if mode != "keyword" and encoder is not None:  # None: semantic search is off
@@ -941,6 +952,7 @@ def rank(
     ranking = Ranking(ix, rows, score, *ranks)
     ranking.similarity = similarity
     if filters.sort == "relevance":
+        personalize(db, ranking, votes)
         ranking.spread(db)
     else:
         ranking.by(ix.order(db, filters.sort))
@@ -1028,7 +1040,11 @@ def saved_filters(saved: str, extra_text: str = "") -> SearchFilters:
 
 
 def rank_many(
-    db: Session, encoder: Encoder | None, filter_sets: list[SearchFilters], sort: SortOrder
+    db: Session,
+    encoder: Encoder | None,
+    filter_sets: list[SearchFilters],
+    sort: SortOrder,
+    votes=None,
 ) -> Ranking:
     """Saved searches combined with OR: jobs any of them finds, in one list. Each result's
     ranking names the searches (their indexes) that found it."""
@@ -1048,6 +1064,7 @@ def rank_many(
     merged = Ranking(ix, rows[np.lexsort((ix.id_rank[rows], -score[rows]))], score, none, none)
     merged.similarity, merged.sources = similarity, sources
     if sort == "relevance":
+        personalize(db, merged, votes)
         merged.spread(db)
     else:  # one order over the union; fused ranks are no date or salary order
         merged.by(ix.order(db, sort))

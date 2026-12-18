@@ -100,6 +100,7 @@ export interface JobView extends Bookmark {
   bookmark_data: Bookmark;
   ranking?: {
     score: number;
+    preference_move?: number;
     vector_rank: number | null;
     text_rank: number | null;
     similarity?: number | null; // semantic search hits only, 0–1

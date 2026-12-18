@@ -222,6 +222,7 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     responder = (parsed) => {
       if (parsed.pathname === "/web/config") return config;
       if (parsed.pathname === "/web/suggest") return [{ value: "70173", label: "Stuttgart" }];
+      if (parsed.pathname === "/web/personalized") return searchView(parsed);
       if (parsed.pathname === "/web/search") return searchError || searchView(parsed);
       if (parsed.pathname.startsWith("/web/jobs/"))
         return { status: 404, body: { detail: "Stelle nicht gefunden" } };
@@ -625,6 +626,32 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
       assert.match(find(".preview-pane").textContent, /Tübingen, 2 km/);
     },
   );
+
+  await t.test("ratings require opt-in and contextual rejections stay local", async () => {
+    await setup();
+    button("Interessant").click();
+    await runtime.tick();
+    assert.equal(requests.length, 2);
+    find(".preference-controls input").click();
+    await waitFor(() => requests.length === 3 && window.document.querySelector(".job-card"));
+    const request = requests.at(-1);
+    assert.equal(request.url.pathname, "/web/personalized");
+    assert.equal(request.init.method, "POST");
+    assert.deepEqual(JSON.parse(request.init.body), { [ids[0]]: 1 });
+    assert.ok(!window.location.href.includes(ids[0]));
+    button("Uninteressant").click();
+    await runtime.tick();
+    const reason = find('select[aria-label="Grund für Ablehnung"]');
+    reason.value = "distance";
+    reason.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await runtime.tick();
+    find("#q").form.requestSubmit();
+    await waitFor(() => requests.length === 4 && window.document.querySelector(".job-card"));
+    assert.equal(requests.at(-1).url.pathname, "/web/search");
+    button("Bewertungen löschen").click();
+    await runtime.tick();
+    assert.equal(window.localStorage.getItem("jobsearch.preferences.v1"), null);
+  });
 
   await t.test("mobile group members open their own detail page", async () => {
     await setup("/?q=Gruppe", { small: true });

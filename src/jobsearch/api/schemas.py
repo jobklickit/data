@@ -11,6 +11,7 @@ class Ranking(BaseModel):
     text_rank: int | None
     similarity: float | None = None
     # Moved down so one publisher doesn't fill the page (settings.publisher_cap).
+    preference_move: int = 0
     moved_for_variety: bool = False
     # Combined saved searches: which of them (by position) found this job.
     sources: list[int] = Field(default_factory=list)

@@ -29,6 +29,7 @@
 
 <script lang="ts">
   import { location } from "../lib/jobGroups";
+  import Rating from "./Rating.svelte";
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
   import { jobklickApp } from "../lib/jobklick";
@@ -98,6 +99,14 @@
       <a class="btn btn-soft" href={job.similar_url}>Mehr wie diese Stelle</a>
     {/if}
   </div>
+  <Rating id={job.id} />
+  {#if job.ranking?.preference_move}
+    <p class="small">
+      Deine Bewertungen haben diese Stelle in der Vorauswahl {job.ranking.preference_move > 0
+        ? "höher"
+        : "niedriger"} eingestuft.
+    </p>
+  {/if}
   <dl class="facts">
     {#each facts as [label, value] (label)}<div>
         <dt>{label}</dt>

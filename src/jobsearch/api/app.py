@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -45,6 +45,7 @@ from jobsearch.search import (
     REGION_LABELS,
     SearchFilters,
     UnknownLocation,
+    page_of,
     public_job,
     rank,
     rank_many,
@@ -380,6 +381,10 @@ PAGES = {
         "Keine Konten, keine Tracking-Skripte und keine Cookies. "
         "Für den Missbrauchsschutz verarbeiten wir kurzlebige, pseudonymisierte "
         "IP-Kennungen. Gemerkte Stellen liegen im localStorage dieses Browsers. "
+        "Auch deine letzten 30 Bewertungen und Ablehnungsgründe liegen in diesem Browser. "
+        "Nur bei aktivierter Personalisierung sendet die Suche Stellen-IDs mit positiver oder "
+        "negativer Wertung zur Sortierung nach Relevanz. Gründe bleiben lokal. "
+        "Unter Personalisierung kannst du die Bewertungen löschen. "
         "Der Browserstandort wird nur auf deinen Klick ermittelt und bei einer Standortsuche "
         "an unseren Server gesendet; Koordinaten stehen dann auch in der URL und können im "
         "Browserverlauf bleiben. Kartenkacheln laden erst nach „Karte öffnen“ von OpenStreetMap; "
@@ -509,6 +514,21 @@ def web_search(
     selected: UUID | None = None,
     combine: Combine = [],  # noqa: B006
 ):
+    return render_search(request, filters, selected, combine, {})
+
+
+@app.post("/web/personalized", response_model=SearchView, include_in_schema=False)
+def personalized_search(
+    request: Request,
+    filters: Annotated[SearchFilters, Query()],
+    votes: Annotated[dict[UUID, Literal[1, -1]], Body(max_length=30)],
+    selected: UUID | None = None,
+    combine: Combine = [],  # noqa: B006
+):
+    return render_search(request, filters, selected, combine, votes)
+
+
+def render_search(request, filters, selected, combine, votes):
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
     source_title = None
@@ -533,11 +553,18 @@ def web_search(
             if first_area is not None:
                 origin = {key: first_area[key] for key in ("lat", "lon")}
             # Validate before decoration: its dict expansion must never copy internal fields.
-            found = (
-                search_many(db, request.app.state.encoder, filter_sets, filters.page, filters.sort)
-                if filter_sets
-                else search(db, request.app.state.encoder, filters, grouped=True)
-            )
+            encoder = request.app.state.encoder
+            if votes and filters.sort == "relevance":
+                ranking = (
+                    rank_many(db, encoder, filter_sets, filters.sort, votes=votes)
+                    if filter_sets
+                    else rank(db, encoder, filters, votes=votes)
+                )
+                found = page_of(db, ranking, filters.page, grouped=True)
+            elif filter_sets:
+                found = search_many(db, encoder, filter_sets, filters.page, filters.sort)
+            else:
+                found = search(db, encoder, filters, grouped=True)
             payload = GroupedResponse.model_validate(found)
             if filters.q.strip() and not filter_sets and filters.page == 1:
                 related_skills = related(db, filters.q)

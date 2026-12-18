@@ -19,6 +19,13 @@
     searchURL,
     serializeFilters,
   } from "./lib/filters";
+  import {
+    preferences,
+    readPreferences,
+    setPersonalization,
+    votes,
+    type Votes,
+  } from "./lib/preferences.svelte";
   import { bookmarks, initializeBookmarks } from "./lib/bookmarks.svelte";
   import { jobklickApp } from "./lib/jobklick";
   import { registerWebMCP, type WebMCPState } from "./lib/webmcp";
@@ -33,6 +40,11 @@
   import DocsPage from "./components/DocsPage.svelte";
   import Icon from "./components/Icon.svelte";
 
+  let appliedVotes: Votes = {};
+  function personalize(enabled: boolean, clear = false) {
+    setPersonalization(enabled, clear);
+    if (view) navigate(searchURL(view.filters, { page: 1 }));
+  }
   const expanded = new SvelteSet<string>();
   let config = $state<Config | null>(null);
   let view = $state<SearchView | null>(null);
@@ -139,6 +151,8 @@
       url.pathname === "/" &&
       path === "/" &&
       view !== null &&
+      ((selected && preferences.enabled) ||
+        JSON.stringify(appliedVotes) === JSON.stringify(votes())) &&
       (parsed.page === view.filters.page || (selected && findVacancy(view.results, selected))) &&
       serializeFilters({ ...view.filters, page: parsed.page }).toString() ===
         serializeFilters(parsed).toString();
@@ -174,7 +188,8 @@
     try {
       if (url.pathname === "/") {
         view = null;
-        const next = await getSearch(parsed, selected, controller.signal);
+        appliedVotes = votes();
+        const next = await getSearch(parsed, selected, controller.signal, appliedVotes);
         if (disposed || request !== sequence) return;
         view = next;
         if (next.index_summary) summary = next.index_summary;
@@ -226,13 +241,22 @@
   async function loadMore() {
     if (!view?.has_more || loadingMore) return;
     const base = view;
+    const generation = appliedVotes;
     const key = serializeFilters(base.filters).toString();
     const current = () =>
-      view !== null && serializeFilters(view.filters).toString() === key && view.page === base.page;
+      appliedVotes === generation &&
+      view !== null &&
+      serializeFilters(view.filters).toString() === key &&
+      view.page === base.page;
     loadingMore = true;
     moreError = "";
     try {
-      const next = await getSearch({ ...base.filters, page: base.page + 1 });
+      const next = await getSearch(
+        { ...base.filters, page: base.page + 1 },
+        undefined,
+        undefined,
+        generation,
+      );
       if (disposed || !current() || !view) return;
       const seen = new Set(view.results.map((job) => job.id));
       view = {
@@ -340,7 +364,15 @@
   }
   onMount(() => {
     disposed = false;
+    readPreferences();
     const cleanupBookmarks = initializeBookmarks();
+    function syncPreferences(event: StorageEvent) {
+      if (event.key !== null && event.key !== "jobsearch.preferences.v1") return;
+      readPreferences();
+      if (!preferences.enabled && Object.keys(appliedVotes).length && path === "/")
+        void load(new URL(window.location.href), false);
+    }
+    window.addEventListener("storage", syncPreferences);
     // Below 900px the list has no detail pane: a row opens the job's own page.
     const smallMedia = window.matchMedia("(max-width: 900px)");
     const resize = () => {
@@ -358,6 +390,7 @@
       disposed = true;
       controller?.abort();
       cleanupBookmarks();
+      window.removeEventListener("storage", syncPreferences);
       cleanupBrowserTools();
       smallMedia.removeEventListener("change", resize);
       window.removeEventListener("click", rootClick);
@@ -435,6 +468,34 @@
               {countLine}
             </li>{/if}
         </ul>
+        <details class="small preference-controls">
+          <summary
+            >Personalisierung {preferences.enabled ? "an" : "aus"} · {Object.keys(
+              preferences.ratings,
+            ).length} Bewertungen</summary
+          >
+          <p>
+            Die letzten 30 Bewertungen bleiben in diesem Browser. Wenn du die Personalisierung
+            aktivierst, erhält die Suche Stellen-IDs mit positiver oder negativer Bewertung.
+            Ähnliche Aufgaben rücken bei Sortierung nach Relevanz nach oben oder unten. Filter
+            bleiben gleich. Ablehnungen wegen Entfernung, Erfahrung, Firma oder Vertrag bleiben
+            lokal.
+          </p>
+          <label
+            ><input
+              type="checkbox"
+              checked={preferences.enabled}
+              onchange={(e) => personalize(e.currentTarget.checked)}
+            /> Bewertungen für die Sortierung verwenden</label
+          >
+          {#if Object.keys(preferences.ratings).length}
+            <button
+              type="button"
+              class="btn btn-sm btn-soft"
+              onclick={() => personalize(false, true)}>Bewertungen löschen</button
+            >
+          {/if}
+        </details>
         {#if view?.related_skills?.length && draft.q === view.filters.q}
           <nav class="skill-suggestions" aria-label="Verwandte Suchbegriffe">
             <span>Suche erweitern</span>

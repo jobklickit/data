@@ -770,3 +770,21 @@ def test_group_member_is_selectable_with_its_own_distance_and_details(web):
     assert member["bookmark_data"]["id"] == str(other_id)
     assert str(other_id) in member["select_url"]
     assert "description_text" not in member
+
+
+def test_personalized_requests_are_bounded_and_uncached(web, monkeypatch):
+    ranked = MagicMock()
+    monkeypatch.setattr(app_module, "rank", ranked)
+    monkeypatch.setattr(
+        app_module, "page_of", lambda *a, **kw: dict(results=[], candidate_count=0, has_more=False)
+    )
+    path = "/web/personalized?q=Terraform&countries=DE"
+    response = web.client.post(path, json={str(JOB_ID): -1})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert ranked.call_args.kwargs["votes"] == {JOB_ID: -1}
+    assert ranked.call_args.args[2].countries == ["DE"]
+    assert str(JOB_ID) not in response.text
+    for invalid in [{"fake": 1}, {str(JOB_ID): 0}, {str(UUID(int=i)): 1 for i in range(31)}]:
+        assert web.client.post(path, json=invalid).status_code == 422
+    ranked.assert_called_once()

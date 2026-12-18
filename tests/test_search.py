@@ -869,3 +869,32 @@ def test_generic_title_and_year_do_not_imply_occupational_similarity():
     assert adjustment(care, sales) == search_module.settings().similar_offer_weight
     assert adjustment(care, care) > adjustment(care, sales)
     assert role("C++ Entwickler", "job") != role("C# Entwickler", "job")
+
+
+def test_personalization_only_reorders_filtered_results_with_vectors():
+    from jobsearch.preferences import personalize, preference_vector
+
+    liked, rejected = uuid4(), uuid4()
+    votes = {liked: 1, rejected: -1}
+    examples = [(liked, [2, 0]), (rejected, [0, 3])]
+    np.testing.assert_allclose(preference_vector(examples, votes), [1, -0.6])
+    assert preference_vector([(liked, [0, 0])], votes) is None
+    db, ix = an_index({}, {}, {}, {})
+    ranking = search_module.Ranking(ix, [0, 2, 3])
+    first, _, last = ranking.ids()
+    db.execute.side_effect = [examples, [(first, 1.2), (last, 0.1)]]
+    personalize(db, ranking, votes)
+    assert ranking.rows.tolist() == [3, 2, 0]
+    assert ranking.explanation(3)["preference_move"] == 2
+    assert ranking.explanation(0)["preference_move"] == -2
+    assert ranking.explanation(2)["preference_move"] == 0
+
+
+def test_preference_vectors_never_override_explicit_sort():
+    db, ix = an_index({}, {})
+    before = db.execute.call_count
+    ranking = search_module.rank(
+        db, None, SearchFilters(sort="last_seen"), ix=ix, votes={uuid4(): 1}
+    )
+    assert np.array_equal(ranking.rows, ix.newest)
+    assert db.execute.call_count == before
