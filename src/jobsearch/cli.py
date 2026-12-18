@@ -20,6 +20,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 
 from jobsearch.db import session
 from jobsearch.db.models import Company, Place, RegistryImport, VendorCheck
@@ -898,8 +899,16 @@ def main():
             finally:
                 finished.set()
                 store_statistics()  # also after a crawl that was stopped or failed
-                lock.execute(select(func.pg_advisory_unlock(714222)))
-                lock.commit()
+                # A disconnected Postgres session already lost its advisory lock.
+                # Preserve the crawl failure instead of masking it with a second traceback.
+                failed = sys.exception() is not None
+                try:
+                    lock.execute(select(func.pg_advisory_unlock(714222)))
+                    lock.commit()
+                except DBAPIError as exc:
+                    if not failed or not exc.connection_invalidated:
+                        raise
+                    logger.warning("Crawl lock connection lost during cleanup")
         logger.info(
             "%s finished in %.1f s", args.command.capitalize(), time.monotonic() - started_at
         )

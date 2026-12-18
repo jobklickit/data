@@ -275,12 +275,13 @@ def database_stats() -> dict:
 def save_snapshot() -> None:
     """Store the page once after a crawl; the data only changes while crawling."""
     data = database_stats()
+    # Bind the multi-megabyte JSON only once, including on updates.
+    snapshot = insert(StatsSnapshot).values(id=1, data=data)
     with session() as db:
         db.execute(
-            insert(StatsSnapshot)
-            .values(id=1, data=data)
-            .on_conflict_do_update(
-                index_elements=["id"], set_={"data": data, "computed_at": func.now()}
+            snapshot.on_conflict_do_update(
+                index_elements=["id"],
+                set_={"data": snapshot.excluded.data, "computed_at": func.now()},
             )
         )
 

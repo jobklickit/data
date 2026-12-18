@@ -151,6 +151,9 @@ def test_snapshot_is_served_without_recomputing(monkeypatch):
     monkeypatch.setattr(stats, "database_stats", live)
     assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}  # no snapshot yet: live
     stats.save_snapshot()
+    statement = db.execute.call_args.args[0]
+    assert list(statement.compile().params.values()).count(stored["data"]) == 1
+    assert "data = excluded.data" in str(statement.compile())
     assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}
     assert live.call_count == 2  # once for the fallback, once for the save; none after
 
@@ -171,3 +174,22 @@ def test_a_crawl_that_stops_early_still_stores_the_statistics_page(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         cli.main()
     assert stored == [True]
+
+
+def test_disconnect_during_unlock_preserves_original_crawl_failure(monkeypatch):
+    import sys
+
+    from sqlalchemy.exc import OperationalError
+
+    from jobsearch import cli, db
+
+    engine = MagicMock()
+    lock = engine.return_value.connect.return_value.__enter__.return_value
+    lock.execute.side_effect = OperationalError(None, None, OSError(), connection_invalidated=True)
+    monkeypatch.setattr(db, "engine", engine)
+    monkeypatch.setattr(stats, "save_snapshot", MagicMock())
+    monkeypatch.setattr(cli.command, "upgrade", MagicMock(side_effect=RuntimeError("crawl failed")))
+    monkeypatch.setattr(sys, "argv", ["jobdata", "crawl"])
+    with pytest.raises(RuntimeError, match="crawl failed"):
+        cli.main()
+    lock.execute.assert_called_once()

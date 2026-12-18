@@ -24,3 +24,6 @@ query-model/
 Makefile.local
 
 evaluation/runs/
+
+# Local production crawler output
+/jobklickit-crawler.log

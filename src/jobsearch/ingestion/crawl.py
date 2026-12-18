@@ -322,10 +322,14 @@ async def crawl_all() -> list[dict]:
         # ponytail: whole-board workers on top of the client's request limits; HTTP stays
         # capped by crawl_global_concurrency and per-origin intervals.
         own, *shared = lanes(companies)
-        await asyncio.gather(
-            *(worker(own) for _ in range(config.crawl_global_concurrency * 4)),
-            *(worker(queue) for queue in shared for _ in range(LANE)),
-        )
+        # If a database failure escapes a worker, stop its siblings before closing
+        # the shared client. Otherwise they can record shutdown errors against boards.
+        async with asyncio.TaskGroup() as workers:
+            for _ in range(config.crawl_global_concurrency * 4):
+                workers.create_task(worker(own))
+            for queue in shared:
+                for _ in range(LANE):
+                    workers.create_task(worker(queue))
     progress()
     return report
 
