@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeGroup, groupJobs } from "../src/lib/jobGroups.ts";
+import { describeGroup, groupJobs, titleKey } from "../src/lib/jobGroups.ts";
 
 const first = {
   title: "Servicetechniker Medizintechnik",
@@ -42,4 +42,17 @@ test("ambiguous roles and different offers remain separate", () => {
     groupJobs([first, second].map((job) => ({ ...job, title: "Techniker (m/w/d)" }))).length,
     2,
   );
+});
+
+test("titles group across firms despite gender markers, dates and filler words", () => {
+  const same = [
+    "Ausbildung zum Fachinformatiker für Systemintegration (m/w/d) 2027",
+    "Ausbildung - Fachinformatiker/in - Fachrichtung Systemintegration [m/w/d] 2027",
+    "Ausbildung zum Fachinformatiker Systemintegration (m/w/d) ab August 2027",
+    "Ausbildung zum/-r Fachinformatiker/-in | Fachrichtung Systemintegration",
+  ];
+  assert.equal(new Set(same.map(titleKey)).size, 1);
+  assert.notEqual(titleKey("SAP Berater (m/w/d)"), titleKey("Berater (m/w/d)"));
+  assert.notEqual(titleKey("Senior Software Engineer"), titleKey("Software Engineer"));
+  assert.notEqual(titleKey(same[0]), titleKey("Fachinformatiker Systemintegration (m/w/d)"));
 });

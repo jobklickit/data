@@ -9,8 +9,27 @@ export function findVacancy(results: JobView[], id: string | null) {
   }
 }
 
+// Words that only join, date or frame a title: "zum", "ab August 2027", "Fachrichtung".
+// ponytail: German filler only; an English title differing in "for"/"the" stays apart.
+const FILLER = new Set(
+  (
+    "zum zur für und der die das den dem des bei als mit von aus ein eine " +
+    "januar februar märz april mai juni juli august september oktober november dezember " +
+    "fachrichtung start beginn"
+  ).split(" "),
+);
+
+// The same posting written differently by each employer: word order, gender markers
+// ("m/w/d", "/in", "/-r"), years, dates and filler words do not matter.
+export function titleKey(title: string) {
+  const words = title.toLowerCase().match(/\p{L}+/gu) ?? [];
+  return [...new Set(words.filter((word) => word.length > 2 && !FILLER.has(word)))]
+    .sort()
+    .join(" ");
+}
+
 // Keep the server's location groups intact. Only combine additional results when
-// the full title and offer type agree and each vacancy can be distinguished.
+// the title's words and offer type agree and each vacancy can be distinguished.
 export function groupJobs(results: JobView[]) {
   const groups: JobView[][] = [];
   const byTitle = new Map<string, JobView[]>();
@@ -22,7 +41,7 @@ export function groupJobs(results: JobView[]) {
       groups.push(members);
       continue;
     }
-    const key = job.offer_type + ":" + title;
+    const key = job.offer_type + ":" + titleKey(title);
     const group = byTitle.get(key);
     if (!group) {
       byTitle.set(key, members);
