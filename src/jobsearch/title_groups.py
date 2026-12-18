@@ -122,16 +122,16 @@ def label_variants(members):
     if len(members) < 2:
         return
     titles = [" ".join(GENDER.sub(" ", item["title"]).split()) for item in members]
-    lower = [title.lower() for title in titles]
     shortest = min(map(len, titles))
     left = right = 0
-    while left < shortest and len({t[left] for t in lower}) == 1:
+    # Lowercase per character: whole strings can change length ("İ" becomes two characters).
+    while left < shortest and len({t[left].lower() for t in titles}) == 1:
         left += 1
     while left and any(left < len(t) and word(t[left - 1]) and word(t[left]) for t in titles):
         left -= 1
-    while right < shortest - left and len({t[-1 - right] for t in lower}) == 1:
+    while right < shortest - left and len({t[-1 - right].lower() for t in titles}) == 1:
         right += 1
-    while right and any(word(t[-1 - right]) and word(t[-right]) for t in titles):
+    while right and any(right < len(t) and word(t[-1 - right]) and word(t[-right]) for t in titles):
         right -= 1
     variants = [t[left : len(t) - right].strip(SEPARATORS) for t in titles]
     if not all(variants):

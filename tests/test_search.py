@@ -986,3 +986,13 @@ def test_title_patterns_are_employer_specific_and_need_advertisement_evidence():
     title_groups.label_variants(members)
     assert members[0]["family_title"] == "AI Trainers Network"
     assert [item["title_variant"] for item in members] == ["Georgian", "Lao"]
+
+
+def test_variant_labels_survive_characters_whose_lowercase_is_longer():
+    members = [dict(title="Mitarbeiter İzmir Büro"), dict(title="Mitarbeiter Berlin Büro")]
+    title_groups.label_variants(members)
+    assert [item["title_variant"] for item in members] == ["İzmir", "Berlin"]
+    # One title is the whole end of the other: nothing varies on its side, so no label.
+    members = [dict(title="Berlin Büro"), dict(title="Mitarbeiter Berlin Büro")]
+    title_groups.label_variants(members)
+    assert "title_variant" not in members[0]

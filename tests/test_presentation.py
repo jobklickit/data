@@ -427,9 +427,8 @@ def test_removing_similar_job_keeps_the_location():
     assert params["page"] == ["1"]
 
 
-def test_place_label_names_three_places_starting_with_the_chosen_one():
+def test_place_label_counts_several_places():
     from jobsearch.web.presentation import place_label
 
-    names = ["Norway", "Remote - Europe", "Germany", "Remote", "Thailand"]
-    assert place_label("Germany", names) == "Germany / Norway / Remote - Europe + 2 weitere"
-    assert place_label("Norway", names[:2]) == "Norway / Remote - Europe"
+    assert place_label("Germany", ["Norway", "Germany", "Remote"]) == "3 Orte"
+    assert place_label("Berlin", ["Berlin"]) == "Berlin"

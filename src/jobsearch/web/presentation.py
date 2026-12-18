@@ -111,10 +111,9 @@ def salary_label(job: dict) -> str:
 
 
 def place_label(first: str, names: list[str]) -> str:
-    """Name up to three places, starting with the nearest or searched one."""
-    shown = [first, *(name for name in names if name != first)]
-    rest = len(shown) - 3
-    return " / ".join(shown[:3]) + (f" + {rest} weitere" if rest > 0 else "")
+    """One place by name, several by their number."""
+    count = len({first, *names})
+    return f"{count} Orte" if count > 1 else first
 
 
 def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
