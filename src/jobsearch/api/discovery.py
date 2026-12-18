@@ -76,7 +76,15 @@ The index is incomplete. Source coverage, location precision and freshness vary.
 Results are snippets and metadata; full descriptions and embeddings are internal.
 No paid ranking, account registration or application submission is offered.
 
-## Interfaces
+## Searching with a Jobklick account
+
+If the user has connected the [Jobklick app MCP](https://app.jobklick.it/mcp),
+use `find_jobs` for current openings. With the user's permission, pass the
+returned `search_url` to `save_search_agent` to repeat the search.
+[Connection instructions](https://jobklick.it/docs/ki-assistenten/).
+Keep app credentials separate from this site's API keys.
+
+## Job database interfaces
 
 - [API guide]({absolute("/docs/api.md")}): Filters, keyed REST access and MCP.
 - [Authentication]({absolute("/auth.md")}): Operator-issued API keys; no self-service signup.

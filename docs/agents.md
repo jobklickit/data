@@ -149,6 +149,38 @@ requests, discovery bytes/digests, Markdown negotiation and browser-tool lifecyc
 They are not a public deployment/DNS/TLS check or a substitute for testing an actual
 MCP client against the hosted endpoint.
 
+## Cloudflare exception for public discovery documents
+
+Check Security Events for the exact hostname, path and time of the failed GET.
+Compare the status, content type and body with the origin. A tool refusal alone
+does not identify a Cloudflare action. If an event confirms a custom challenge
+or block, edit only that rule. Combine its existing expression with the following
+condition using `and`, enclosing the entire existing expression in parentheses.
+
+```text
+not (
+  http.host eq "data.jobklick.it"
+  and http.request.method eq "GET"
+  and http.request.uri.query eq ""
+  and http.request.uri.path in {
+    "/llms.txt" "/robots.txt" "/docs/api.md" "/auth.md"
+    "/openapi.json" "/mcp/server-card"
+  }
+)
+```
+
+If Super Bot Fight Mode is responsible, use the positive match inside the
+parentheses as a logged Skip rule targeting only Super Bot Fight Mode.
+[Cloudflare's Skip action](https://developers.cloudflare.com/waf/custom-rules/skip/)
+cannot exempt requests from basic Bot Fight Mode. Keep other protections,
+rate limits, the training policy and both authenticated MCP services unchanged.
+
+Save the previous rule expression before editing. Repeat the original client
+request and verify the document body is returned without an HTML challenge.
+Compare the six public responses with their expected types in
+`tests/test_discovery.py`. Restore the old expression or remove the new Skip
+rule if the change is ineffective.
+
 ## References checked 2026-10-26
 
 - [Official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)

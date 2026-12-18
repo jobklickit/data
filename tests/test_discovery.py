@@ -145,7 +145,10 @@ def test_ai_catalog_and_ard_alias_link_only_actual_mcp_artifact(site):
 
 
 def test_markdown_helpers_and_auth_do_not_copy_another_service_access_promises(site):
-    assert site.client.get("/llms.txt").text == discovery.markdown_home()
+    guide = site.client.get("/llms.txt").text
+    assert guide == discovery.markdown_home()
+    assert "https://app.jobklick.it/mcp" in guide
+    assert "`find_jobs`" in guide and "`save_search_agent`" in guide
     assert site.client.get("/docs/api.md").text == discovery.api_markdown()
     auth = site.client.get("/auth.md").text
     assert auth == discovery.auth_markdown()
