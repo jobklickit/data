@@ -2,10 +2,12 @@
 // ponytail: unknown names render nothing.
 export const ICON_PATHS: Record<string, string> = {
   down: "m5 9 7 7 7-7",
+  up: "M12 19V5M5 12l7-7 7 7",
   search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M20 20l-3.5-3.5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   x: "M18 6 6 18M6 6l12 12",
   plus: "M12 5v14M5 12h14",
+  minus: "M5 12h14",
   pin: "M12 21s-7-6-7-12a7 7 0 0 1 14 0c0 6-7 12-7 12zM9.5 9a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
   "arrow-left": "M19 12H5m6-6-6 6 6 6",

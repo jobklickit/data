@@ -663,6 +663,10 @@ main {
   background: transparent;
   font-weight: 400;
 }
+/* The group is already tinted; a hover fill would cover its inset ring. */
+.job-row.group-toggle:hover {
+  background: transparent;
+}
 .group-count {
   display: inline-flex;
   align-items: center;
@@ -718,6 +722,7 @@ main {
   margin: 8px 16px;
 }
 .link-button {
+  height: auto;
   min-height: 36px;
   padding: 0 12px;
   border: 0;
@@ -730,6 +735,11 @@ main {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+.link-button:hover {
+  background: transparent;
+  color: var(--text);
+  text-decoration-thickness: 2px;
+}
 dd .link-button {
   min-height: 0;
   padding: 0;
@@ -741,7 +751,7 @@ dd .link-button {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 11px 8px 11px 16px;
+  padding: 8px 8px 8px 16px;
   min-height: 44px;
   border-radius: 12px;
   font-size: 14px;
@@ -1402,14 +1412,55 @@ thead th {
   margin-top: 8px;
 }
 
-.compact-results,
-.preference-controls label {
-  display: inline-flex;
+.compact-results {
+  display: flex;
   align-items: center;
-  gap: 0.6rem;
-  min-height: 44px;
-  max-width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 8px 0 16px;
+  font-size: 14px;
+  color: var(--muted);
   cursor: pointer;
+}
+/* A native checkbox drawn as a switch: keyboard, label and checked state stay native. */
+input[type="checkbox"].switch {
+  flex: none;
+  appearance: none;
+  width: 50px;
+  height: 30px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 99px;
+  background: var(--line);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+input[type="checkbox"].switch::before {
+  content: "";
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 99px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(12 13 11 / 0.25);
+  transition: transform 0.15s;
+}
+input[type="checkbox"].switch:checked {
+  background: var(--ink);
+}
+input[type="checkbox"].switch:checked::before {
+  transform: translateX(20px);
+}
+input[type="checkbox"].switch:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"].switch,
+  input[type="checkbox"].switch::before {
+    transition: none;
+  }
 }
 input[type="checkbox"] {
   flex: none;
@@ -1422,16 +1473,226 @@ input[type="checkbox"] {
 input[type="checkbox"]:focus-visible {
   outline-offset: 3px;
 }
-.compact-results {
-  padding: 0.75rem 1rem;
+/* Recommendations: saved jobs lift similar ones, "Passt nicht" for the tasks lowers them. */
+.why {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
 }
-
-.preference-controls {
-  margin-block: 0.6rem;
+.why .icon {
+  width: 11px;
+  color: light-dark(#7c9c0b, #b5d93a);
 }
-.preference-controls summary {
+.job-card .why {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.rejected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  border-radius: 16px;
+  background: var(--row-active);
+}
+.rejected p {
+  flex: 1 1 180px;
+  margin: 0;
+  font-size: 14px;
+}
+.rejected .btn {
+  background: var(--surface);
+}
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--row-active);
+}
+.reasons p {
+  margin: 0;
+}
+.reasons-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reason-chips .chip {
+  height: 36px;
+  background: var(--surface);
+  color: var(--text);
+}
+.reason-chips .chip:hover {
+  background: var(--soft-hover);
+  color: var(--text);
+}
+.sort-menu {
+  position: relative;
+}
+.sort-menu summary {
+  list-style: none;
+  cursor: pointer;
+  font-weight: 600;
+}
+.sort-menu summary::-webkit-details-marker {
+  display: none;
+}
+.sort-menu summary .icon {
+  width: 12px;
+}
+.sort-menu[open] summary .icon {
+  transform: rotate(180deg);
+}
+.sort-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: light-dark(#c8cbc1, #4a4d45);
+}
+.sort-dot.on {
+  background: var(--marker);
+}
+.sort-popover {
+  position: absolute;
+  top: 42px;
+  left: 0;
+  z-index: 40;
+  width: 340px;
+  max-width: calc(100vw - 40px);
+  box-sizing: border-box;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 16px 48px rgb(12 13 11 / 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sort-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 600;
   cursor: pointer;
 }
-.preference-controls button {
+.sort-rules {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.sort-heading {
+  margin: 0 0 -12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.sort-ratings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.sort-ratings li {
   display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border-top: 1px solid var(--line-soft);
+}
+.sort-sign {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--soft);
+  color: var(--text);
+}
+.sort-sign .icon {
+  width: 12px;
+  height: 12px;
+}
+.sort-sign.positive {
+  background: var(--marker);
+  color: var(--marker-ink);
+}
+.sort-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+}
+.sort-text > span {
+  display: block;
+}
+.sort-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sort-text .small {
+  font-size: 12px;
+}
+button.sort-remove {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+}
+button.sort-remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.link-button.danger {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--danger);
+  text-decoration: none;
+}
+.link-button.danger:hover {
+  color: var(--danger);
+  text-decoration: underline;
+}
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 90;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 10px 10px 10px 20px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-size: 14px;
+  box-shadow: 0 8px 24px rgb(12 13 11 / 0.2);
+}
+.toast .link-button,
+.toast .link-button:hover {
+  color: var(--on-ink);
 }

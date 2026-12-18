@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { JobView } from "../lib/types";
+  import { bookmarks } from "../lib/bookmarks.svelte";
   const known = (label: string | null | undefined) => (label && label !== "k. A." ? label : "");
   // "heute", "gestern", "vor 3 Tagen": since the ad was posted, else since we first saw it.
   export function age(job: JobView, now = new Date()) {
@@ -16,6 +17,12 @@
     const value = job.ranking?.similarity;
     return typeof value === "number" ? `${Math.round(value * 100)} %` : "";
   }
+  // The search moved this job up because it resembles jobs saved in this browser.
+  export function boosted(job: JobView) {
+    if (!(job.ranking?.preference_move && job.ranking.preference_move > 0)) return "";
+    const saved = Math.min(bookmarks.items.length, 30);
+    return saved === 1 ? "Ähnlich wie 1 gemerkte Stelle" : `Ähnlich wie ${saved} gemerkte Stellen`;
+  }
   export function tags(job: JobView) {
     return [
       job.degree_label === "Nicht erforderlich" ? "Ohne Studium" : "",
@@ -29,7 +36,8 @@
 
 <script lang="ts">
   import { location } from "../lib/jobGroups";
-  import Rating from "./Rating.svelte";
+  import { removeBookmark } from "../lib/bookmarks.svelte";
+  import { bookmarked, preferences, reasons, reject, type Reason } from "../lib/preferences.svelte";
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
   import { jobklickApp } from "../lib/jobklick";
@@ -40,6 +48,9 @@
     standalone = false,
     onGroup,
   }: { job: JobView; group?: string; standalone?: boolean; onGroup?: () => void } = $props();
+  let asking = $state(false);
+  const rejection = $derived(preferences.ratings[job.id]);
+  const why = $derived(boosted(job));
   function date(value: string) {
     const parsed = new Date(value);
     return Number.isFinite(parsed.getTime())
@@ -53,7 +64,7 @@
       ["Ähnlichkeit zur Suche", match(job)],
       [job.posted_at ? "Veröffentlicht" : "Zuerst gesehen", age(job)],
       ["Studium", known(job.degree_label) === "Keine Angabe" ? "" : job.degree_label],
-      ["Ort", location(job)],
+      ["Ort", job.location_names.length > 1 ? job.location_names.join(", ") : location(job)],
       ["Gruppe", group],
       ["Arbeitsmodell", known(job.remote_label)],
       [
@@ -85,9 +96,9 @@
         <a href={job.canonical_url} target="_blank" rel="noopener noreferrer">{job.title}</a>
       </h3>{/if}
     <p class="company"><strong>{job.company_name}</strong>, {location(job)}</p>
+    {#if why}<p class="why"><Icon name="up" strokeWidth={3} />{why}</p>{/if}
   </div>
-  <div class="job-actions">
-    <BookmarkButton job={job.bookmark_data} /><a
+  {#snippet original()}<a
       class="btn btn-soft"
       href={job.canonical_url}
       target="_blank"
@@ -95,19 +106,51 @@
       >Originalanzeige<span class="sr-only">: {job.title} (öffnet neuen Tab)</span><Icon
         name="external"
       /></a
-    >
-    {#if job.similar_url}
-      <a class="btn btn-soft" href={job.similar_url}>Mehr wie diese Stelle</a>
+    >{/snippet}
+  {#if rejection}
+    <div class="rejected">
+      <p><strong>Als unpassend markiert:</strong> {reasons[rejection.reason]}</p>
+      <button type="button" class="btn btn-soft btn-sm" onclick={() => reject(job.id, job.title)}
+        >Rückgängig</button
+      >{@render original()}
+    </div>
+  {:else}
+    <div class="job-actions">
+      <BookmarkButton
+        job={job.bookmark_data}
+        onSave={() => bookmarked(() => removeBookmark(job.id))}
+      /><button
+        type="button"
+        class="btn btn-soft"
+        aria-expanded={asking}
+        aria-controls={`reasons-${job.id}`}
+        onclick={() => (asking = !asking)}>Passt nicht</button
+      >{@render original()}
+      {#if job.similar_url}
+        <a class="btn btn-soft" href={job.similar_url}>Mehr wie diese Stelle</a>
+      {/if}
+    </div>
+    {#if asking}
+      <div class="reasons" id={`reasons-${job.id}`}>
+        <p class="reasons-title">Was passt nicht?</p>
+        <div class="reason-chips">
+          {#each Object.entries(reasons) as [key, label] (key)}<button
+              type="button"
+              class="chip"
+              onclick={() => {
+                asking = false;
+                reject(job.id, job.title, key as Reason);
+              }}>{label}</button
+            >{/each}
+        </div>
+        <p class="small">
+          Nur „Aufgaben“ ändert die Sortierung. Die anderen Gründe filtern lokal in diesem
+          Browser.
+        </p>
+      </div>
     {/if}
-  </div>
-  <Rating id={job.id} />
-  {#if job.ranking?.preference_move}
-    <p class="small">
-      Deine Bewertungen haben diese Stelle in der Vorauswahl {job.ranking.preference_move > 0
-        ? "höher"
-        : "niedriger"} eingestuft.
-    </p>
   {/if}
+  {#if preferences.warning}<p role="alert">{preferences.warning}</p>{/if}
   <dl class="facts">
     {#each facts as [label, value] (label)}<div>
         <dt>{label}</dt>

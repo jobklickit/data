@@ -55,7 +55,7 @@ export function describeGroup(jobs: JobView[]) {
   const label =
     variants.length > 1
       ? jobs[0].company_name +
-        " · " +
+        ", " +
         variants.slice(0, 3).join(", ") +
         (variants.length > 3 ? " +" + (variants.length - 3) + " weitere" : "")
       : multi

@@ -11,14 +11,14 @@ for (const width of [320, 390, 1280]) {
     const document = window.document;
     try {
       document.head.innerHTML = `<style>${css}</style>`;
-      document.body.innerHTML = `<details class="preference-controls" open><summary>Personalisierung</summary>
-        <label><input type="checkbox"> Bewertungen für die Sortierung verwenden</label></details>
-        <label class="compact-results small"><input type="checkbox"> Gleiche Titel auch über Firmen hinweg bündeln</label>`;
+      document.body.innerHTML = `<label class="sort-switch">Bewertungen für die Sortierung nutzen<input type="checkbox" role="switch" class="switch"></label>
+        <label class="compact-results">Gleiche Stellen auch über Firmen hinweg bündeln<input type="checkbox" role="switch" class="switch"></label>`;
       for (const input of document.querySelectorAll("input")) {
         const style = window.getComputedStyle(input);
-        assert.equal(style.width, "18px");
-        assert.equal(style.height, "18px");
-        assert.equal(window.getComputedStyle(input.parentElement).display, "inline-flex");
+        const sw = input.classList.contains("switch");
+        assert.equal(style.width, sw ? "50px" : "18px");
+        assert.equal(style.height, sw ? "30px" : "18px");
+        assert.equal(window.getComputedStyle(input.parentElement).display, "flex");
         input.parentElement.click();
         assert.equal(input.checked, true);
       }

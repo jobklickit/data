@@ -2,7 +2,8 @@
   import { groupJobs, describeGroup, location } from "../lib/jobGroups";
   import type { JobView, SearchView } from "../lib/types";
   import { compactParams } from "../lib/filters";
-  import JobPreview, { age, match, tags } from "./JobPreview.svelte";
+  import JobPreview, { age, boosted, match, tags } from "./JobPreview.svelte";
+  import { hidden } from "../lib/preferences.svelte";
   import Icon from "./Icon.svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   let {
@@ -37,9 +38,16 @@
   }
   const number = (value: number) => value.toLocaleString("de-DE");
   let compact = $state(true);
-  const byTitle = $derived(groupJobs(view.results));
+  // Jobs rejected for distance, experience, employer or contract stay out of this browser's list.
+  const results = $derived(
+    view.results.flatMap((job) => {
+      const [head, ...rest] = [job, ...(job.alternatives ?? [])].filter((j) => !hidden(j.id));
+      return head ? [{ ...head, alternatives: rest }] : [];
+    }),
+  );
+  const byTitle = $derived(groupJobs(results));
   const groups = $derived(
-    compact ? byTitle : view.results.map((job) => [job, ...(job.alternatives ?? [])]),
+    compact ? byTitle : results.map((job) => [job, ...(job.alternatives ?? [])]),
   );
   const active = $derived(
     groups.find((group) => group.some((job) => job.id === view.selected_job?.id)),
@@ -85,10 +93,11 @@
   });
 </script>
 
-{#snippet heading(title: string, subtitle: string, labels: string[])}
+{#snippet heading(title: string, subtitle: string, labels: string[], why = "")}
   <span class="job-main">
     <span class="job-title">{title}</span>
     <span class="job-sub">{subtitle}</span>
+    {#if why}<span class="why"><Icon name="up" strokeWidth={3} />{why}</span>{/if}
     {#if labels.length}<span class="tags"
         >{#each labels as tag}<span class="tag">{tag}</span>{/each}</span
       >{/if}
@@ -107,14 +116,18 @@
     onclick={(event) => navigate(event, href)}
   >
     {#if common}
-      {@const extras = tags(job).filter((tag) => !common.includes(tag))}
+      {@const place = (multi ? job.company_name + ", " : "") + location(job)}
+      {@const extras = [
+        job.title_variant ? place : "",
+        ...tags(job).filter((tag) => !common.includes(tag)),
+      ].filter(Boolean)}
       <span class="job-main"
-        ><span class="sr-only">{job.title}, </span>{#if job.title_variant}<strong>{job.title_variant}</strong>{" · "}{/if}{multi ? job.company_name + ", " : ""}{location(job)}{#if extras.length}<span
+        ><span class="sr-only">{job.title}, </span>{job.title_variant || place}{#if extras.length}<span
             class="vacancy-extra">, {extras.join(", ")}</span
           >{/if}</span
       >
     {:else}
-      {@render heading(job.title, job.company_name + ", " + location(job), tags(job))}
+      {@render heading(job.title, job.company_name + ", " + location(job), tags(job), boosted(job))}
     {/if}
     {#if score || date}
       <span class="job-side">
@@ -133,9 +146,14 @@
   </h2>
   <div class="card results-list">
     {#if view.error}<p class="search-error" role="alert">{view.error}</p>{/if}
-    {#if byTitle.length < view.results.length}
-      <label class="compact-results small"
-        ><input type="checkbox" bind:checked={compact} /> Gleiche Stellen auch über Firmen hinweg bündeln</label
+    {#if byTitle.length < results.length}
+      <label class="compact-results"
+        >Gleiche Stellen auch über Firmen hinweg bündeln<input
+          type="checkbox"
+          role="switch"
+          class="switch"
+          bind:checked={compact}
+        /></label
       >
     {/if}
     <ol class="job-list">
@@ -157,7 +175,12 @@
               aria-controls={`group-${first.id}`}
               onclick={() => toggle(first, open)}
             >
-              {@render heading(first.family_title || first.title, summary.label, common)}
+              {@render heading(
+                first.family_title || first.title,
+                summary.label,
+                common,
+                group.map(boosted).find(Boolean),
+              )}
               <span class="job-side">
                 {#if summary.score}<span class="job-match" title="Ähnlichkeit zur Suche"
                     >{summary.score}</span

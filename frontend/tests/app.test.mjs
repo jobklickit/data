@@ -662,30 +662,51 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     },
   );
 
-  await t.test("ratings require opt-in and contextual rejections stay local", async () => {
+  await t.test("saved jobs and task rejections sort, other rejections hide locally", async () => {
     await setup();
-    button("Interessant").click();
+    assert.equal(window.document.querySelector(".sort-menu"), null);
+    button("Stelle merken: Ausbildung Netzwerke").click();
     await runtime.tick();
+    assert.match(find(".toast").textContent, /Gemerkt\. Ähnliche Stellen rücken/);
+    assert.match(find(".sort-menu summary").textContent, /Für dich sortiert, 1/);
     assert.equal(requests.length, 2);
-    find(".preference-controls input").click();
+    find("#q").form.requestSubmit();
     await waitFor(() => requests.length === 3 && window.document.querySelector(".job-card"));
-    const request = requests.at(-1);
+    let request = requests.at(-1);
     assert.equal(request.url.pathname, "/web/personalized");
     assert.equal(request.init.method, "POST");
     assert.deepEqual(JSON.parse(request.init.body), { [ids[0]]: 1 });
-    assert.ok(!window.location.href.includes(ids[0]));
-    button("Uninteressant").click();
+
+    button("Passt nicht").click();
     await runtime.tick();
-    const reason = find('select[aria-label="Grund für Ablehnung"]');
-    reason.value = "distance";
-    reason.dispatchEvent(new window.Event("change", { bubbles: true }));
+    button("Entfernung").click();
     await runtime.tick();
+    assert.equal(window.document.querySelector("#job-" + ids[0]), null);
+    assert.match(find(".toast").textContent, /Ausgeblendet wegen Entfernung/);
+    find(".toast button").click();
+    await runtime.tick();
+    assert.ok(find("#job-" + ids[0]));
+
+    button("Passt nicht").click();
+    await runtime.tick();
+    button("Aufgaben").click();
+    await runtime.tick();
+    assert.match(find(".rejected").textContent, /Als unpassend markiert: Aufgaben/);
+    assert.ok(find("#job-" + ids[0]));
     find("#q").form.requestSubmit();
     await waitFor(() => requests.length === 4 && window.document.querySelector(".job-card"));
-    assert.equal(requests.at(-1).url.pathname, "/web/search");
-    button("Bewertungen löschen").click();
+    request = requests.at(-1);
+    assert.deepEqual(JSON.parse(request.init.body), { [ids[0]]: -1 });
+
+    find(".sort-menu summary").click();
     await runtime.tick();
-    assert.equal(window.localStorage.getItem("jobsearch.preferences.v1"), null);
+    find(".sort-popover .switch").click();
+    await waitFor(() => requests.length === 5 && window.document.querySelector(".job-card"));
+    assert.equal(requests.at(-1).url.pathname, "/web/search");
+    assert.match(find(".sort-menu summary").textContent, /Neutral sortiert/);
+    button("Alle „Passt nicht“ löschen").click();
+    await runtime.tick();
+    assert.equal(window.document.querySelector(".rejected"), null);
   });
 
   await t.test("title variants stay visible and select their own vacancy", async () => {
@@ -696,7 +717,9 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     toggle.click();
     await runtime.tick();
     const row = find("#job-" + ids[2]);
-    assert.equal(row.querySelector("strong").textContent, "Traditional Chinese (Taiwan)");
+    const main = row.querySelector(".job-main");
+    assert.equal(main.querySelector(".sr-only").nextSibling.textContent, "Traditional Chinese (Taiwan)");
+    assert.ok(!main.querySelector("strong") && !main.textContent.includes("·"));
     row.click();
     await runtime.tick();
     assert.equal(

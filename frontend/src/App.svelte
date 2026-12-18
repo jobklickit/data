@@ -22,11 +22,13 @@
   import {
     preferences,
     readPreferences,
+    reasons,
+    reject,
     setPersonalization,
     votes,
     type Votes,
   } from "./lib/preferences.svelte";
-  import { bookmarks, initializeBookmarks } from "./lib/bookmarks.svelte";
+  import { bookmarks, initializeBookmarks, removeBookmark } from "./lib/bookmarks.svelte";
   import { jobklickApp } from "./lib/jobklick";
   import { registerWebMCP, type WebMCPState } from "./lib/webmcp";
   import FilterSheet from "./components/FilterSheet.svelte";
@@ -41,6 +43,28 @@
   import Icon from "./components/Icon.svelte";
 
   let appliedVotes: Votes = {};
+  let sortMenu = $state<HTMLDetailsElement>();
+  const rated = $derived([
+    ...bookmarks.items.slice(0, 30).map((item) => ({
+      id: item.id,
+      title: item.title,
+      why: "Gemerkt",
+      positive: true,
+      remove: () => removeBookmark(item.id),
+    })),
+    ...Object.entries(preferences.ratings).map(([id, rating]) => ({
+      id,
+      title: rating.title || "Stelle",
+      why: "Passt nicht: " + reasons[rating.reason],
+      positive: false,
+      remove: () => reject(id, rating.title),
+    })),
+  ]);
+  $effect(() => {
+    if (!preferences.notice) return;
+    const timer = setTimeout(() => (preferences.notice = null), 6000);
+    return () => clearTimeout(timer);
+  });
   function personalize(enabled: boolean, clear = false) {
     setPersonalization(enabled, clear);
     if (view) navigate(searchURL(view.filters, { page: 1 }));
@@ -399,6 +423,19 @@
   });
 </script>
 
+<!-- The sort menu closes with Escape or a click elsewhere, like the other popovers. -->
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === "Escape" && sortMenu?.open) {
+      sortMenu.open = false;
+      sortMenu.querySelector("summary")?.focus();
+    }
+  }}
+  onclick={(event) => {
+    if (sortMenu?.open && !sortMenu.contains(event.target as Node)) sortMenu.open = false;
+  }}
+/>
+
 <svelte:head
   ><title>{title ? `${title} – Offene Jobsuche` : "Offene Jobsuche – jobklick.it"}</title
   ></svelte:head
@@ -462,40 +499,64 @@
               onclick={() => (sheetOpen = true)}><Icon name="plus" />Filter</button
             >
           </li>
+          {#if rated.length}<li>
+              <details
+                class="sort-menu"
+                bind:this={sortMenu}
+              >
+                <summary class="chip"
+                  ><span class="sort-dot" class:on={preferences.enabled} aria-hidden="true"
+                  ></span>{preferences.enabled
+                    ? `Für dich sortiert, ${rated.length}`
+                    : "Neutral sortiert"}<Icon name="down" /></summary
+                >
+                <div class="sort-popover" role="group" aria-label="Sortierung für dich">
+                  <label class="sort-switch"
+                    >Bewertungen für die Sortierung nutzen<input
+                      type="checkbox"
+                      role="switch"
+                      class="switch"
+                      checked={preferences.enabled}
+                      onchange={(e) => personalize(e.currentTarget.checked)}
+                    /></label
+                  >
+                  <ul class="sort-rules">
+                    <li>Gemerkte Stellen ziehen Ähnliches nach oben.</li>
+                    <li>„Passt nicht“ wegen der Aufgaben schiebt Ähnliches nach unten.</li>
+                    <li>Gespeichert nur in diesem Browser.</li>
+                  </ul>
+                  <p class="sort-heading">Deine Bewertungen</p>
+                  <ul class="sort-ratings">
+                    {#each rated as rating (rating.id + rating.why)}<li>
+                        <span class="sort-sign" class:positive={rating.positive} aria-hidden="true"
+                          ><Icon name={rating.positive ? "plus" : "minus"} strokeWidth={3} /></span
+                        ><span class="sort-text"
+                          ><span class="sort-title">{rating.title}</span><span class="small"
+                            >{rating.why}</span
+                          ></span
+                        ><button
+                          type="button"
+                          class="sort-remove"
+                          aria-label={`Bewertung entfernen: ${rating.title}`}
+                          onclick={rating.remove}><Icon name="x" /></button
+                        >
+                      </li>{/each}
+                  </ul>
+                  {#if Object.keys(preferences.ratings).length}<button
+                      type="button"
+                      class="link-button danger"
+                      onclick={() => personalize(preferences.enabled, true)}
+                      >Alle „Passt nicht“ löschen</button
+                    >{/if}
+                </div>
+              </details>
+            </li>{/if}
           <li class="spacer" aria-hidden="true"></li>
           {#if view}<li class="small result-count" role="status">
               <strong>{number(view.candidate_count)} Stellen</strong>
               {countLine}
             </li>{/if}
         </ul>
-        <details class="small preference-controls">
-          <summary
-            >Personalisierung {preferences.enabled ? "an" : "aus"} · {Object.keys(
-              preferences.ratings,
-            ).length} Bewertungen</summary
-          >
-          <p>
-            Die letzten 30 Bewertungen bleiben in diesem Browser. Wenn du die Personalisierung
-            aktivierst, erhält die Suche Stellen-IDs mit positiver oder negativer Bewertung.
-            Ähnliche Aufgaben rücken bei Sortierung nach Relevanz nach oben oder unten. Filter
-            bleiben gleich. Ablehnungen wegen Entfernung, Erfahrung, Firma oder Vertrag bleiben
-            lokal.
-          </p>
-          <label
-            ><input
-              type="checkbox"
-              checked={preferences.enabled}
-              onchange={(e) => personalize(e.currentTarget.checked)}
-            /> Bewertungen für die Sortierung verwenden</label
-          >
-          {#if Object.keys(preferences.ratings).length}
-            <button
-              type="button"
-              class="btn btn-sm btn-soft"
-              onclick={() => personalize(false, true)}>Bewertungen löschen</button
-            >
-          {/if}
-        </details>
         {#if view && draft.q === view.filters.q}
           {#each [{ label: "Suche erweitern", terms: view.related_skills }, { label: "Verwandte Berufsbezeichnungen", terms: view.related_titles }] as section}
             {#if section.terms?.length}
@@ -559,6 +620,17 @@
       {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
     {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}
   </main>
+  {#if preferences.notice}<div class="toast" role="status">
+      <span>{preferences.notice.text}</span>
+      {#if preferences.notice.undo}<button
+          type="button"
+          class="link-button"
+          onclick={() => {
+            preferences.notice?.undo?.();
+            preferences.notice = null;
+          }}>Rückgängig</button
+        >{/if}
+    </div>{/if}
   <footer class="pw site-footer" id="seitenuebersicht" tabindex="-1">
     <nav aria-label="Seitenübersicht">
       <a href="/info/ueber">Über das Projekt</a><a href="/info/datenquellen">Datenquellen</a><a
