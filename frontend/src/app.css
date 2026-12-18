@@ -169,7 +169,7 @@ button {
   font: inherit;
   color: inherit;
 }
-input,
+input:where(:not([type="checkbox"], [type="radio"])),
 select,
 textarea {
   width: 100%;
@@ -1356,8 +1356,27 @@ thead th {
   margin-top: 8px;
 }
 
+.compact-results,
+.preference-controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  max-width: 100%;
+  cursor: pointer;
+}
+input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+input[type="checkbox"]:focus-visible {
+  outline-offset: 3px;
+}
 .compact-results {
-  display: block;
   padding: 0.75rem 1rem;
 }
 
@@ -1367,6 +1386,6 @@ thead th {
 .preference-controls summary {
   cursor: pointer;
 }
-.preference-controls label {
-  margin-right: 1rem;
+.preference-controls button {
+  display: flex;
 }
