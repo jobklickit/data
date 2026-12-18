@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from jobsearch.config import settings
 from jobsearch.ingestion.opportunities import parse_title
+from jobsearch.skills import extract, key
 
 # Preserve C++, C# and .NET. Generic connectors add no occupational evidence.
 WORDS = re.compile(r"\.?\w+(?:\+\+|#)?")
@@ -45,4 +46,21 @@ def adjustment(source: Role, candidate: Role) -> float:
         config.similar_title_weight * overlap
         + config.similar_offer_weight * (source.offer == candidate.offer)
         + config.similar_seniority_weight * level
+    )
+
+
+SKILL_WINDOW = 50
+SKILL_CHARS = 8000
+
+
+def skill_set(title: str, description: str, company: str) -> frozenset[str]:
+    return frozenset(key(term) for term in extract(title, description[:SKILL_CHARS], company))
+
+
+def skill_bonus(source: frozenset[str], candidate: frozenset[str]) -> float:
+    return (
+        settings().similar_skill_weight
+        * 2
+        * len(source & candidate)
+        / max(1, len(source) + len(candidate))
     )

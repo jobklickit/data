@@ -11,6 +11,8 @@ from sqlalchemy.dialects.postgresql import insert
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.models import EmbeddingModel, Job, JobEmbedding
+from jobsearch.description_sections import sections
+from jobsearch.ingestion.opportunities import parse_title
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +117,15 @@ class QueryEncoder(Encoder):
             self.lock.release()
 
 
-def passage(job: Job) -> str:
+def focused_passage(job: Job, extractor=sections) -> str:
+    title = parse_title(job.title)
+    body = "\n".join(filter(None, extractor(job.description_text))) or job.description_text
+    return "\n".join(filter(None, (title.core, title.seniority, job.offer_type, body)))
+
+
+def passage(job: Job, variant: str = "current") -> str:
+    if variant == "focused":
+        return focused_passage(job)
     return "\n".join(
         (job.title, job.company_name, job.location_text, job.offer_type, job.description_text)
     )
@@ -157,7 +167,9 @@ def embed_pending(encoder: Encoder) -> int:
                     .limit(config.embedding_batch_size)
                 )
             )
-            batch = [(job.id, job.content_hash, passage(job)) for job in rows]
+            batch = [
+                (job.id, job.content_hash, passage(job, config.embedding_input)) for job in rows
+            ]
         if not batch:
             logger.info("Embedding complete: %d jobs updated", count)
             return count

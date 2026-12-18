@@ -17,14 +17,15 @@ from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.models import Job
 from jobsearch.description_sections import sections
-from jobsearch.embeddings import Encoder, QueryEncoder, passage
+from jobsearch.embeddings import Encoder, QueryEncoder, focused_passage, passage
 from jobsearch.evaluation import ranking_metrics
 from jobsearch.ingestion.opportunities import derive_opportunity, parse_title
 from jobsearch.search import SPREAD_LIMIT
-from jobsearch.similarity import adjustment, role
+from jobsearch.similarity import SKILL_WINDOW, adjustment, role, skill_bonus, skill_set
+from jobsearch.skills import extract
 
 PAIRS = Path("evaluation/embedding-pairs.psv")
-VARIANTS = ("current", "role", "focused", "requirements_first")
+VARIANTS = ("current", "role", "focused", "requirements_first", "skills_first")
 FIELDS = ("title", "company_name", "location_text", "offer_type", "description_text")
 
 
@@ -33,11 +34,13 @@ def inputs(job: Job, extractor=sections) -> dict[str, str]:
     role = "\n".join(filter(None, (title.core, title.seniority, job.offer_type)))
     tasks, requirements = extractor(job.description_text)
     focused = "\n".join(filter(None, (tasks, requirements))) or job.description_text
+    skills = ", ".join(extract(job.title, job.description_text, job.company_name))
     first = "\n".join(filter(None, (requirements, tasks))) or job.description_text
     return {
         "current": passage(job),
+        "skills_first": "\n".join(filter(None, (role, skills, focused))),
         "role": role + "\n" + job.description_text,
-        "focused": role + "\n" + focused,
+        "focused": focused_passage(job, lambda _: (tasks, requirements)),
         "requirements_first": role + "\n" + first,
     }
 
@@ -171,6 +174,10 @@ def benchmark(
     bonuses = {}
     if rerank:
         roles = [role(docs[key]["title"], docs[key]["offer_type"]) for key in ids]
+        skills = [
+            skill_set(docs[k]["title"], docs[k]["description_text"], docs[k]["company_name"])
+            for k in ids
+        ]
         for pos in positions:
             bonuses[ids[pos]] = np.array([adjustment(roles[pos], other) for other in roles])
     metadata = {}
@@ -194,6 +201,8 @@ def benchmark(
             if rerank and "anchor" in case:
                 shortlist = order[: min(SPREAD_LIMIT, len(ids) - 1)]
                 adjusted = values[shortlist] + bonuses[case["anchor"]][shortlist]
+                for j, i in enumerate(shortlist[:SKILL_WINDOW]):
+                    adjusted[j] += skill_bonus(skills[ids.index(case["anchor"])], skills[i])
                 best = shortlist[np.argsort(-adjusted, kind="stable")[:10]]
                 case["runs"][variant + "_reranked"] = [ids[i] for i in best]
     config = settings()
@@ -401,7 +410,12 @@ def main():
             ).hexdigest()
         if args.rerank:
             report["rerank_weights"] = settings().model_dump(
-                include={"similar_title_weight", "similar_offer_weight", "similar_seniority_weight"}
+                include={
+                    "similar_skill_weight",
+                    "similar_title_weight",
+                    "similar_offer_weight",
+                    "similar_seniority_weight",
+                }
             )
         write_json(directory / "report.json", report)
         summary = summarize(report)

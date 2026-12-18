@@ -27,7 +27,7 @@ from jobsearch.ingestion.geocode import (
 )
 from jobsearch.ingestion.opportunities import parse_title
 from jobsearch.preferences import personalize
-from jobsearch.similarity import adjustment, role
+from jobsearch.similarity import SKILL_CHARS, SKILL_WINDOW, adjustment, role, skill_bonus, skill_set
 
 Offer = Literal["job", "ausbildung", "dual", "praktikum", "werkstudent", "trainee"]
 RemoteMode = Literal["remote", "hybrid", "onsite"]
@@ -884,6 +884,24 @@ def similar_jobs(
     for row in rows:
         candidate = ix.title_at(int(row))
         score[row] += adjustment(anchor, role(candidate, int(ix.offer[row])))
+    if settings().similar_skill_weight and filters.sort == "relevance" and len(rows) > 1:
+        head = rows[:SKILL_WINDOW]
+        ids = ix.ids(head)
+        skills = {
+            job_id: skill_set(name, description, company)
+            for job_id, name, description, company in db.execute(
+                select(
+                    Job.id,
+                    Job.title,
+                    func.left(Job.description_text, SKILL_CHARS),
+                    Job.company_name,
+                ).where(Job.id.in_([source_id, *ids]), Job.closed_at.is_(None))
+            )
+        }
+        if source_id in skills:
+            for row, job_id in zip(head, ids, strict=True):
+                if job_id in skills:
+                    score[row] += skill_bonus(skills[source_id], skills[job_id])
     # Preserve the retrieval order for equal adjusted scores.
     ordered = rows[np.argsort(-score[rows], kind="stable")]
     ranking = Ranking(ix, ordered, score, vectors, texts)

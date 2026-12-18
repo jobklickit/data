@@ -136,3 +136,24 @@ def test_rerank_adds_comparisons_only_for_job_cases():
     assert job["runs"]["current_reranked"][0] == last
     assert all(len(run) == 10 and "cloud-a" not in run for run in job["runs"].values())
     assert bench.summarize(report)["job"]["metrics"]["current_reranked"]["hit@1"] == 1
+
+
+def test_focused_passage_is_versioned_and_matches_review_input():
+    from jobsearch.config import Settings
+
+    job = Job(**bench.fixtures()[0]["cloud-a"])
+    assert passage(job, "focused") == bench.inputs(job)["focused"]
+    assert (
+        Settings(embedding_input="focused").model_key
+        != Settings(embedding_input="current").model_key
+    )
+    assert "Jobticket" not in bench.inputs(job)["skills_first"]
+
+
+def test_skill_overlap_uses_aliases_and_ignores_benefits(monkeypatch):
+    from jobsearch.similarity import skill_bonus, skill_set
+
+    monkeypatch.setattr(bench.settings(), "similar_skill_weight", 0.02)
+    source = skill_set("Engineer", "Profil\nK8s\nWir bieten\nPython", "Firma")
+    assert skill_bonus(source, skill_set("Engineer", "Kubernetes", "Firma")) == 0.02
+    assert skill_bonus(source, skill_set("Engineer", "Python", "Firma")) == 0

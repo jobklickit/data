@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     semantic_search: bool = False
     # The API's int8 query model (scripts/quantize_query_model.py); /app/query-model in the image.
     query_model_dir: str = "query-model"
+    embedding_input: Literal["current", "focused"] = "current"
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_revision: str = "97e13e802c05f5dbe5a86832df6d6f68b252e885"
     embedding_dimensions: int = Field(384, ge=1, le=2000)
@@ -60,6 +61,7 @@ class Settings(BaseSettings):
     index_refresh_seconds: int = Field(600, ge=0, le=86400)
     rrf_vector_weight: float = Field(1, ge=0)
     rrf_text_weight: float = Field(1, ge=0)
+    similar_skill_weight: float = Field(0.0, ge=0, le=1)
     similar_title_weight: float = Field(0.045, ge=0, le=1)
     similar_offer_weight: float = Field(0.015, ge=0, le=1)
     similar_seniority_weight: float = Field(0.01, ge=0, le=1)
@@ -111,8 +113,9 @@ class Settings(BaseSettings):
 
     @property
     def model_key(self) -> str:
+        version = "v1" if self.embedding_input == "current" else "focused-v1"
         preprocessing = hashlib.sha256(
-            f"v1:512:{self.embedding_query_prefix}:{self.embedding_passage_prefix}".encode()
+            f"{version}:512:{self.embedding_query_prefix}:{self.embedding_passage_prefix}".encode()
         ).hexdigest()[:12]
         return f"{self.embedding_model}@{self.embedding_revision}:{preprocessing}"
 

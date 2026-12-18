@@ -374,3 +374,28 @@ after whitespace and case normalization. It skips descriptions under 200 charact
 staffing agencies, missing location text, groups above 100 and groups with a
 repeated location label. Titles that embed a city retain it, so some repeated
 postings will remain visible.
+
+### Comparing skill overlap and focused input
+
+On 2026-12-18 the 50 synthetic job pairs gave the following results with
+`--onnx-queries --rerank`. Each cell counts anchors whose known partner was in
+the first ten. The same stored fixture and encoder were used for both runs.
+
+| Passage | Default reranker | SIMILAR_SKILL_WEIGHT=0.02 |
+| --- | ---: | ---: |
+| Current | 8/50 | 8/50 |
+| Focused | 39/50 | 39/50 |
+| Skills before focused text | 38/50 | 38/50 |
+
+The overlap bonus uses the Dice coefficient over extracted skills from the
+first 8,000 characters for the first 50 candidates. It stays off by default
+because this comparison showed no gain in top-ten retrieval. The focused
+variant keeps the normalized role, level, offer type, tasks and requirements.
+It falls back to the full description when no section is recognized.
+
+These paired examples do not measure relevance of all ten recommendations.
+Review a frozen real sample before changing production. For an isolated trial,
+set `EMBEDDING_INPUT=focused` for both worker and search. This uses a separate
+model key and requires new vectors. The default `current` keeps the original
+key. Do not mix input variants across services or run near-duplicate merging
+on experimental vectors without validating its threshold.
