@@ -798,7 +798,7 @@ def test_grouping_keeps_rank_and_paginates_after_filters(monkeypatch):
     ranked = search_module.rank(db, None, filters, ix=ix)
     assert sorted(ranked.rows) == [1, 2, 3]
     ranking = search_module.Ranking(ix, [2, 3, 1])
-    assert search_module.grouped_page(ranking, 0) == ([2], {2: ix.ids([1])}, 2, 2)
+    assert search_module.grouped_page(ranking, 0) == ([2], {2: [1]}, 2, 2)
     assert search_module.grouped_page(ranking, 1) == ([3], {}, 2, 2)
     assert search_module.grouped_page(ranking, 2) == ([], {}, 2, 2)
     assert search_module.grouped_page(search_module.Ranking(ix, []), 0) == ([], {}, 0, 0)

@@ -28,11 +28,16 @@
 </script>
 
 <script lang="ts">
+  import { location } from "../lib/jobGroups";
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
   import { jobklickApp } from "../lib/jobklick";
   import { CONTACT } from "./EmployerMailPage.svelte";
-  let { job, standalone = false }: { job: JobView; standalone?: boolean } = $props();
+  let {
+    job,
+    group = "",
+    standalone = false,
+  }: { job: JobView; group?: string; standalone?: boolean } = $props();
   function date(value: string) {
     const parsed = new Date(value);
     return Number.isFinite(parsed.getTime())
@@ -46,7 +51,8 @@
       ["Ähnlichkeit zur Suche", match(job)],
       [job.posted_at ? "Veröffentlicht" : "Zuerst gesehen", age(job)],
       ["Studium", known(job.degree_label) === "Keine Angabe" ? "" : job.degree_label],
-      ["Ort", job.location_label],
+      ["Ort", location(job)],
+      ["Gruppe", group],
       ["Arbeitsmodell", known(job.remote_label)],
       [
         "Anstellung",
@@ -76,7 +82,7 @@
       >
         <a href={job.canonical_url} target="_blank" rel="noopener noreferrer">{job.title}</a>
       </h3>{/if}
-    <p class="company"><strong>{job.company_name}</strong>, {job.location_label}</p>
+    <p class="company"><strong>{job.company_name}</strong>, {location(job)}</p>
   </div>
   <div class="job-actions">
     <BookmarkButton job={job.bookmark_data} /><a

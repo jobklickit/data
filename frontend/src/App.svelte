@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { findVacancy } from "./lib/jobGroups";
+  import { SvelteSet } from "svelte/reactivity";
   import { onMount, tick } from "svelte";
   import type {
     Config,
@@ -31,6 +33,7 @@
   import DocsPage from "./components/DocsPage.svelte";
   import Icon from "./components/Icon.svelte";
 
+  const expanded = new SvelteSet<string>();
   let config = $state<Config | null>(null);
   let view = $state<SearchView | null>(null);
   let jobDetail = $state<JobDetailView | null>(null);
@@ -136,8 +139,7 @@
       url.pathname === "/" &&
       path === "/" &&
       view !== null &&
-      (parsed.page === view.filters.page ||
-        (selected && view.results.some((job) => job.id === selected))) &&
+      (parsed.page === view.filters.page || (selected && findVacancy(view.results, selected))) &&
       serializeFilters({ ...view.filters, page: parsed.page }).toString() ===
         serializeFilters(parsed).toString();
     controller?.abort();
@@ -151,7 +153,7 @@
       error = "";
       view = {
         ...view,
-        selected_job: view.results.find((job) => job.id === selected) || view.results[0] || null,
+        selected_job: findVacancy(view.results, selected) || view.results[0] || null,
       };
       return;
     }
@@ -456,6 +458,8 @@
         {/if}
         {#if view}<Results
             {view}
+            {expanded}
+            selected={currentURL.searchParams.get("selected")}
             onNavigate={navigate}
             onMore={loadMore}
             {loadingMore}

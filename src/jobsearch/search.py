@@ -958,8 +958,8 @@ def grouped_page(ranking: Ranking, start: int) -> tuple[list, dict, int, int]:
     selected = ix.flag(ix.opportunity[page])
     others = rows[selected[groups] & ~ix.flag(page)[rows]]
     members: dict[int, list] = {}
-    for row, job_id in zip(others, ix.ids(others), strict=True):
-        members.setdefault(int(rows[first[ix.opportunity[row]]]), []).append(job_id)
+    for row in others:
+        members.setdefault(int(rows[first[ix.opportunity[row]]]), []).append(int(row))
     return page.tolist(), members, len(representatives), len(np.unique(groups[:20]))
 
 
@@ -967,24 +967,15 @@ def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
     """One page of a ranking, with the public fields of its jobs."""
     start = (page - 1) * PAGE_SIZE
     members: dict[int, list] = {}
-    locations = {}
     count = len(ranking)
     diagnostics = {}
     if grouped:
         selected, members, count, distinct = grouped_page(ranking, start)
         diagnostics = {"distinct_before_grouping_at_20": distinct, "raw_count": len(ranking)}
-        if members:
-            extra = [job_id for values in members.values() for job_id in values]
-            locations = dict(
-                db.execute(
-                    select(Job.id, Job.location_text).where(
-                        Job.id.in_(extra), Job.closed_at.is_(None)
-                    )
-                ).all()
-            )
     else:
         selected = ranking.rows[start : start + PAGE_SIZE].tolist()
-    ids = ranking.index.ids(selected)
+    page_rows = selected + [row for group in members.values() for row in group]
+    ids = ranking.index.ids(page_rows)
     rows = {
         job.id: job
         for job in db.scalars(
@@ -994,18 +985,19 @@ def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
             .where(Job.id.in_(ids), Job.closed_at.is_(None))
         )
     }
+    hits = {
+        row: {**public_job(rows[job_id]), "ranking": ranking.explanation(row)}
+        for row, job_id in zip(page_rows, ids, strict=True)
+        if job_id in rows
+    }
     results = []
-    for row, job_id in zip(selected, ids, strict=True):
-        if job_id not in rows:
-            continue
-        hit = {**public_job(rows[job_id]), "ranking": ranking.explanation(row)}
-        if grouped:
-            hit["alternatives"] = [
-                {"id": other, "location_text": locations[other]}
-                for other in members.get(row, [])
-                if other in locations
-            ]
-        results.append(hit)
+    for row in selected:
+        # A vacancy may have closed since the index was built.
+        group = [hits[i] for i in [row, *members.get(row, [])] if i in hits]
+        if group:
+            if grouped:
+                group[0]["alternatives"] = group[1:]
+            results.append(group[0])
     return {
         "results": results,
         "page": page,

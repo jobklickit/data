@@ -645,16 +645,94 @@ main {
   padding: 0;
   list-style: none;
 }
-.other-locations {
-  padding: 0 16px 14px;
-  font-size: 0.9rem;
+.job-list > li + li {
+  margin-top: 6px;
 }
-.other-locations summary {
-  cursor: pointer;
+.job-group {
+  background: var(--row-active);
+  border-radius: 16px;
 }
-.other-locations a {
-  display: block;
-  padding: 6px 0;
+.job-group.current {
+  box-shadow: inset 0 0 0 1.5px light-dark(#d5d8ce, #52564d);
+}
+.job-row.group-toggle {
+  width: 100%;
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  background: transparent;
+  font-weight: 400;
+}
+.group-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 99px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.group-toggle:hover .group-count {
+  border-color: var(--muted);
+}
+.group-count .icon {
+  width: 13px;
+}
+.group-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.vacancies {
+  list-style: none;
+  padding: 0 8px 8px;
+  margin: 0;
+}
+.vacancies li + li {
+  margin-top: 2px;
+}
+.vacancy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 8px 11px 16px;
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  text-decoration: none;
+}
+.vacancy:hover,
+.vacancy[aria-current="true"] {
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  color: var(--text);
+}
+.vacancy-extra,
+.vacancy .job-age {
+  color: var(--muted);
+  font-weight: 400;
+}
+.vacancy .job-side {
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 12px;
+}
+.vacancy .job-match {
+  min-width: 40px;
+  text-align: right;
+}
+@media (max-width: 520px) {
+  .vacancy .job-side {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  .vacancy {
+    padding-left: 10px;
+    gap: 8px;
+  }
 }
 .job-row {
   display: flex;
@@ -674,6 +752,7 @@ main {
   background: var(--row-active);
 }
 .job-main {
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
 }
@@ -704,6 +783,7 @@ main {
   font-weight: 500;
 }
 .job-side {
+  white-space: nowrap;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1231,6 +1311,8 @@ thead th {
   }
 }
 @media (forced-colors: active) {
+  .job-group.current,
+  .vacancy[aria-current="true"],
   .job-row[aria-current="true"] {
     outline: 2px solid Highlight;
   }
@@ -1272,4 +1354,9 @@ thead th {
 .employer-mail button {
   justify-self: start;
   margin-top: 8px;
+}
+
+.compact-results {
+  display: block;
+  padding: 0.75rem 1rem;
 }

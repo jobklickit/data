@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { describeGroup, groupJobs } from "../src/lib/jobGroups.ts";
+
+const first = {
+  title: "Servicetechniker Medizintechnik",
+  offer_type: "job",
+  company_name: "MedTec Süd",
+  location_names: ["Stuttgart"],
+  location_label: "Stuttgart",
+  distance_km: 24,
+  ranking: { similarity: 0.86 },
+};
+const second = {
+  ...first,
+  company_name: "Klinikservice Neckar",
+  location_names: ["Tübingen"],
+  location_label: "Tübingen",
+  distance_km: 4,
+  ranking: { similarity: 0.83 },
+};
+
+test("a cross-employer group keeps rank order and summarizes the nearest and best separately", () => {
+  const groups = groupJobs([first, second]);
+  assert.deepEqual(groups, [[first, second]]);
+  assert.deepEqual(describeGroup(groups[0]), {
+    multi: true,
+    label: "2 Firmen, ab 4 km",
+    score: "bis 86 %",
+  });
+});
+
+test("ambiguous roles and different offers remain separate", () => {
+  for (const other of [
+    { ...second, offer_type: "praktikum" },
+    { ...second, is_staffing_agency: true },
+    { ...second, title: first.title + " Senior" },
+    { ...first },
+  ])
+    assert.equal(groupJobs([first, other]).length, 2);
+  assert.equal(
+    groupJobs([first, second].map((job) => ({ ...job, title: "Techniker (m/w/d)" }))).length,
+    2,
+  );
+});

@@ -1,3 +1,4 @@
+import math
 import threading
 import time
 from collections.abc import Mapping
@@ -456,6 +457,31 @@ def degree_status(db, jobs: list[dict]) -> None:
             job["degree_label"] = "Widersprüchliche Angaben"
 
 
+def add_distances(db, jobs: list[dict], origin: dict) -> None:
+    """Straight-line km to the nearest workplace, only for a single search origin."""
+    lat, lon = math.radians(origin["lat"]), origin["lon"]
+    by_id = {job["id"]: job for job in jobs}
+    points = db.execute(
+        select(JobLocation.job_id, JobLocation.city, JobLocation.lat, JobLocation.lon).where(
+            JobLocation.job_id.in_(by_id.keys()),
+            JobLocation.lat.is_not(None),
+            JobLocation.lon.is_not(None),
+        )
+    )
+    for job_id, city, latitude, longitude in points:
+        other = math.radians(latitude)
+        a = (
+            math.sin((other - lat) / 2) ** 2
+            + math.cos(lat) * math.cos(other) * math.sin(math.radians(longitude - lon) / 2) ** 2
+        )
+        km = round(12742 * math.asin(math.sqrt(min(1, a))))
+        job = by_id[job_id]
+        if km < job.get("distance_km", math.inf):
+            job["distance_km"] = km
+            if len(job["location_names"]) > 1 and city in job["location_names"]:
+                job["location_label"] = f"{city} + {len(job['location_names']) - 1} weitere Orte"
+
+
 class InvalidSavedSearch(ValueError):
     pass
 
@@ -515,14 +541,23 @@ def web_search(
             payload = GroupedResponse.model_validate(found)
             if filters.q.strip() and not filter_sets and filters.page == 1:
                 related_skills = related(db, filters.q)
-            results = [
-                decorate_job(hit.model_dump(), filters, (filters.page - 1) * PAGE_SIZE + position)
-                for position, hit in enumerate(payload.results, start=1)
-            ]
+            vacancies = []
+            for position, hit in enumerate(
+                payload.results, start=(filters.page - 1) * PAGE_SIZE + 1
+            ):
+                job = decorate_job(hit.model_dump(exclude={"alternatives"}), filters, position)
+                job["alternatives"] = [
+                    decorate_job(other.model_dump(), filters, position)
+                    for other in hit.alternatives
+                ]
+                results.append(job)
+                vacancies.extend([job, *job["alternatives"]])
             has_more, candidate_count = payload.has_more, payload.candidate_count
             if results:
-                degree_status(db, results)
-                selected_job = next((job for job in results if job["id"] == selected), results[0])
+                degree_status(db, vacancies)
+                if origin and sum(not area["excluded"] for area in areas) == 1:
+                    add_distances(db, vacancies, origin)
+                selected_job = next((job for job in vacancies if job["id"] == selected), results[0])
         except (UnknownLocation, InvalidSavedSearch) as exc:
             error = str(exc)
             areas, origin = [], None

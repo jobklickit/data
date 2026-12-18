@@ -68,6 +68,20 @@ function job(id, filters) {
 function searchView(url) {
   const filters = parseFilters(url.search),
     results = (filters.page === 2 ? ids.slice(2) : ids.slice(0, 2)).map((id) => job(id, filters));
+  if (filters.q === "Gruppe") {
+    results[0].distance_km = 14;
+    results[0].ranking = { similarity: 0.88 };
+    results[0].alternatives = [
+      {
+        ...job(ids[2], filters),
+        location_label: "Tübingen",
+        location_names: ["Tübingen"],
+        distance_km: 2,
+        salary_label: "44–50 Tsd. €",
+        ranking: { similarity: 0.91 },
+      },
+    ];
+  }
   return {
     filters,
     results,
@@ -583,6 +597,40 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(JSON.parse(window.localStorage.getItem("jobsearch.bookmarks.v1")).length, 0);
     assert.ok(window.document.querySelector(".bookmarks-empty"));
     await cleanup();
+  });
+
+  await t.test(
+    "grouped vacancies expand, select locally and keep their preview when collapsed",
+    async () => {
+      await setup("/?q=Gruppe");
+      const toggle = find(".group-toggle");
+      assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      assert.match(toggle.textContent, /2 Standorte, ab 2 km/);
+      assert.match(toggle.textContent, /bis 91 %/);
+      assert.doesNotMatch(toggle.textContent, /Tsd/);
+      toggle.click();
+      await runtime.tick();
+      const row = find("#job-" + ids[2]);
+      assert.match(row.textContent, /Tübingen, 2 km, 44–50 Tsd/);
+      const count = requests.length;
+      row.click();
+      await runtime.tick();
+      assert.equal(requests.length, count);
+      assert.equal(row.getAttribute("aria-current"), "true");
+      assert.match(find(".preview-pane").textContent, /2 von 2 ähnlichen Stellen/);
+      toggle.click();
+      await runtime.tick();
+      assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      assert.ok(find(".job-group.current"));
+      assert.match(find(".preview-pane").textContent, /Tübingen, 2 km/);
+    },
+  );
+
+  await t.test("mobile group members open their own detail page", async () => {
+    await setup("/?q=Gruppe", { small: true });
+    find(".group-toggle").click();
+    await runtime.tick();
+    assert.equal(find("#job-" + ids[2]).pathname, "/jobs/" + ids[2]);
   });
 
   await t.test(

@@ -18,13 +18,8 @@ class BookmarkPublic(BaseModel):
     last_seen_at: datetime
 
 
-class Alternative(BaseModel):
-    id: UUID
-    location_text: str
-
-
 class GroupedHit(SearchHit):
-    alternatives: list[Alternative] = Field(default_factory=list)
+    alternatives: list[SearchHit] = Field(default_factory=list)
 
 
 class GroupedResponse(BaseModel):
@@ -33,8 +28,8 @@ class GroupedResponse(BaseModel):
     has_more: bool
 
 
-class JobView(JobPublic):
-    alternatives: list[Alternative] = Field(default_factory=list)
+class VacancyView(JobPublic):
+    distance_km: int | None = None
     ranking: Ranking | None = None
     offer_label: str
     employment_label: str
@@ -49,6 +44,10 @@ class JobView(JobPublic):
     select_url: str
     similar_url: str
     bookmark_data: BookmarkPublic
+
+
+class JobView(VacancyView):
+    alternatives: list[VacancyView] = Field(default_factory=list)
 
 
 class IndexSummary(BaseModel):
@@ -117,7 +116,7 @@ class SearchView(BaseModel):
     related_skills: list[RelatedSkill] = Field(default_factory=list)
     filters: SearchFilters
     results: list[JobView]
-    selected_job: JobView | None
+    selected_job: VacancyView | None
     index_summary: IndexSummary | None
     active_filters: list[FilterChip]
     table_sort: dict[str, SortControl]

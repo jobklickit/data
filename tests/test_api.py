@@ -746,3 +746,27 @@ def test_related_skills_do_not_change_query_or_expose_internal_scores(web):
     assert result["related_skills"] == [dict(term="SQL", jobs=8, employers=4)]
     assert result["filters"]["q"] == "Python"
     assert web.client.get("/web/search?q=Python&page=2").json()["related_skills"] == []
+
+
+def test_group_member_is_selectable_with_its_own_distance_and_details(web):
+    other_id = UUID("00000000-0000-0000-0000-000000000002")
+    other = public_hit(id=other_id, location_text="Tübingen", description_text="private")
+    web.retrieval.side_effect = None
+    web.retrieval.return_value = {
+        "results": [public_hit(alternatives=[other])],
+        "has_more": False,
+        "candidate_count": 1,
+    }
+    web.areas.return_value = [
+        {"lat": 48.5, "lon": 9.0, "radius_km": 50, "label": "Tübingen", "excluded": False}
+    ]
+    web.db.execute.return_value = [(other_id, "Tübingen", 48.52, 9.0)]
+    web.db.scalars.return_value = [SimpleNamespace(job_id=other_id, status="absent")]
+    view = web.client.get("/web/search", params={"selected": str(other_id)}).json()
+    member = view["results"][0]["alternatives"][0]
+    assert view["selected_job"] == member
+    assert member["distance_km"] == 2
+    assert member["degree_label"] == "Nicht erforderlich"
+    assert member["bookmark_data"]["id"] == str(other_id)
+    assert str(other_id) in member["select_url"]
+    assert "description_text" not in member
