@@ -89,6 +89,8 @@ function searchView(url) {
       results.find((item) => item.id === url.searchParams.get("selected")) || results[0],
     index_summary: summary,
     active_filters: [],
+    related_titles:
+      filters.q === "Python" ? [{ term: "Data Engineer", jobs: 9, employers: 5 }] : [],
     related_skills:
       filters.q === "Python" ? [{ term: "Machine Learning", jobs: 12, employers: 5 }] : [],
     result_count: 2,
@@ -470,6 +472,9 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
 
   await t.test("related skills expand on demand and preserve explicit filters", async () => {
     await setup("/?q=Python&location=Berlin&radius_km=50&exclude_staffing=true");
+    const title = new URL(find('nav[aria-label="Verwandte Berufsbezeichnungen"] a').href);
+    assert.equal(title.searchParams.get("q"), 'Python oder "Data Engineer"');
+    assert.equal(title.searchParams.get("location"), "Berlin");
     const link = find(".skill-suggestions a");
     assert.match(link.title, /12 Stellen bei 5 Arbeitgebern/);
     assert.equal(find("#q").value, "Python");

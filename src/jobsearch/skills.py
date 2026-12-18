@@ -9,6 +9,7 @@ from itertools import combinations, groupby
 
 from jobsearch.description_sections import sections
 from jobsearch.heading_discovery import possible_search_page
+from jobsearch.ingestion.opportunities import parse_title
 
 # Recognize common terms even outside explicit skill lists. These are synonyms,
 # never associations between different skills. Unknown terms can enter via cues.
@@ -172,6 +173,7 @@ def learn(documents, min_jobs=MIN_JOBS, min_employers=3):
         raise ValueError("Skill links need at least two jobs and two employers")
     seen = set()
     counts = Counter()
+    occupations = Counter()
     spellings = {}
     employers = {}
     postings = []
@@ -188,14 +190,36 @@ def learn(documents, min_jobs=MIN_JOBS, min_employers=3):
         total += 1
         terms_found = extract(doc["title"], doc["description_text"], company)
         labels = [spellings.setdefault(normalize(t), t) for t in terms_found]
+        # A separate vocabulary keeps titles from displacing useful skill terms.
+        title = parse_title(doc["title"]).core
+        occupation = None
+        if (
+            len(title) <= 64
+            and re.fullmatch(r"[a-zäöüß][a-zäöüß+#.-]+(?: [a-zäöüß][a-zäöüß+#.-]+){1,4}", title)
+            and not {"oder", "or", "in", "bei", "für"}.intersection(title.split())
+            and title not in KNOWN
+        ):
+            original = " ".join(doc["title"].split())
+            start = original.lower().find(title)
+            label = original[start : start + len(title)] if start >= 0 else title
+            occupation = spellings.setdefault("title:" + title, "title:" + label)
+            occupations[occupation] += 1
         if labels:
             counts.update(labels)
+            if occupation:
+                labels.append(occupation)
             postings.append((employers.setdefault(company, len(employers)), labels))
     del seen, employers, spellings
     # Bound pair memory independently of the vocabulary and number of postings.
     terms = sorted(
         (term for term, n in counts.items() if n >= min_jobs), key=lambda t: (-counts[t], t)
     )[:1536]
+    titles = sorted(
+        (term for term, n in occupations.items() if n >= min_jobs),
+        key=lambda t: (-occupations[t], t),
+    )[:512]
+    counts.update(occupations)
+    terms.extend(titles)
     lookup = {term: i for i, term in enumerate(terms)}
     width = len(terms)
     pairs = array("I", [0]) * (width * width)
@@ -220,10 +244,20 @@ def learn(documents, min_jobs=MIN_JOBS, min_employers=3):
         if npmi <= 0:
             continue
         for source, target in ((x, y), (y, x)):
-            links[key(source)].append(
-                dict(term=target, jobs=n, employers=diversity[i], npmi=round(npmi, 5))
+            name = key(source.removeprefix("title:"))
+            item = dict(
+                term=target.removeprefix("title:"),
+                jobs=n,
+                employers=diversity[i],
+                npmi=round(npmi, 5),
             )
+            if target.startswith("title:"):
+                item["occupation"] = True
+            if key(item["term"]) != name:
+                links[name].append(item)
     for name, related in links.items():
         related.sort(key=lambda x: rank_key(x, min_jobs))
-        links[name] = related[:6]
+        links[name] = [x for x in related if not x.get("occupation")][:6] + [
+            x for x in related if x.get("occupation")
+        ][:3]
     return {"opportunities": total, "vocabulary": width, "links": dict(links)}

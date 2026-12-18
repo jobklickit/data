@@ -150,6 +150,7 @@ export interface SortControl {
   direction: string;
 }
 export interface SearchView {
+  related_titles?: { term: string; jobs: number; employers: number }[];
   related_skills: { term: string; jobs: number; employers: number }[];
   filters: Filters;
   results: JobView[];

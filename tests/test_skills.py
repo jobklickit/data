@@ -72,3 +72,17 @@ def test_related_excludes_existing_aliases_and_deduplicates():
     assert related(db, '"Python') == []
     assert related(db, "SQL oder -Python") == []
     db.scalars.assert_called_once()
+
+
+def test_titles_count_distinct_opportunities_and_keep_separate_skill_budget():
+    rows = [
+        {**ad(str(i), group=str(i)), "title": "Senior Cloud Engineer (m/w/d)"}
+        for i in range(5)
+    ]
+    rows += [rows[0], ad("X", "Pflege")]
+    links = learn(rows)["links"]
+    assert [item for item in links["terraform"] if item.get("occupation")] == [
+        dict(term="Cloud Engineer", jobs=5, employers=5, npmi=1, occupation=True)
+    ]
+    assert links["cloud engineer"][0]["term"] in ("Kubernetes", "Terraform")
+    assert links["terraform"][0]["term"] == "Kubernetes"

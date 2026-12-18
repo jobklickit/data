@@ -49,8 +49,11 @@ def related(db: Session, query: str) -> list[dict]:
                 continue
             if term not in suggestions or item["jobs"] > suggestions[term]["jobs"]:
                 suggestions[term] = item
-    return [
+    ranked = [
         item
         for item in sorted(suggestions.values(), key=rank_key)
         if len(query) + len(item["term"]) + 8 <= 300
-    ][:5]
+    ]
+    return [x for x in ranked if not x.get("occupation")][:5] + [
+        x for x in ranked if x.get("occupation")
+    ][:3]

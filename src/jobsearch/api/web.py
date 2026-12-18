@@ -113,6 +113,7 @@ class RelatedSkill(BaseModel):
 
 
 class SearchView(BaseModel):
+    related_titles: list[RelatedSkill] = Field(default_factory=list)
     related_skills: list[RelatedSkill] = Field(default_factory=list)
     filters: SearchFilters
     results: list[JobView]

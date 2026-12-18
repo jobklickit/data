@@ -532,7 +532,7 @@ def render_search(request, filters, selected, combine, votes):
     results: list[dict] = []
     summary, selected_job, origin, error = None, None, None, None
     source_title = None
-    related_skills = []
+    suggestions = []
     areas: list[dict] = []
     has_more, candidate_count = False, 0
     with session() as db:
@@ -567,7 +567,7 @@ def render_search(request, filters, selected, combine, votes):
                 found = search(db, encoder, filters, grouped=True)
             payload = GroupedResponse.model_validate(found)
             if filters.q.strip() and not filter_sets and filters.page == 1:
-                related_skills = related(db, filters.q)
+                suggestions = related(db, filters.q)
             vacancies = []
             for position, hit in enumerate(
                 payload.results, start=(filters.page - 1) * PAGE_SIZE + 1
@@ -593,7 +593,8 @@ def render_search(request, filters, selected, combine, votes):
         "results": results,
         "selected_job": selected_job,
         "index_summary": summary,
-        "related_skills": related_skills,
+        "related_skills": [x for x in suggestions if not x.get("occupation")],
+        "related_titles": [x for x in suggestions if x.get("occupation")],
         "active_filters": filter_chips(filters, source_title),
         "table_sort": table_sort_controls(filters),
         "next_url": search_url(filters, page=filters.page + 1),

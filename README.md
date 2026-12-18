@@ -231,3 +231,9 @@ Among the first 200 filtered results, each percentage point of similarity above
 or below the median contributes one rank point, capped at 20 in either direction.
 The publisher diversity pass and location grouping still apply. Explicit
 sorts, map eligibility, shared URLs and API clients are unchanged.
+
+The next `discover-skills` refresh also learns associations between skills
+and the 512 most frequent eligible multiword job titles. It uses the same
+distinct opportunity, employer and NPMI thresholds. Up to three titles are
+shown separately. Selecting a title adds a quoted alternative to the query
+and keeps the active filters. Existing skill graphs remain readable.
