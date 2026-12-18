@@ -18,7 +18,7 @@ export function groupJobs(results: JobView[]) {
     const members = [job, ...(job.alternatives ?? [])];
     const title = job.title.trim().toLowerCase().replace(/\s+/g, " ");
     const specific = /\p{L}{3,}.*\s+\p{L}{3,}/u.test(title);
-    if (!specific || job.is_staffing_agency || !job.location_names.length) {
+    if (job.family_title || !specific || job.is_staffing_agency || !job.location_names.length) {
       groups.push(members);
       continue;
     }
@@ -51,9 +51,16 @@ export function describeGroup(jobs: JobView[]) {
   const places = new Set(jobs.flatMap((job) => job.location_names));
   const nearest = Math.min(...jobs.map((job) => job.distance_km ?? Infinity));
   const multi = companies.size > 1;
-  const label = multi
-    ? `${companies.size} Firmen`
-    : `${jobs[0].company_name}, ${places.size} ${places.size === 1 ? "Standort" : "Standorte"}`;
+  const variants = [...new Set(jobs.map((j) => j.title_variant).filter(Boolean))];
+  const label =
+    variants.length > 1
+      ? jobs[0].company_name +
+        " · " +
+        variants.slice(0, 3).join(", ") +
+        (variants.length > 3 ? " +" + (variants.length - 3) + " weitere" : "")
+      : multi
+        ? `${companies.size} Firmen`
+        : `${jobs[0].company_name}, ${places.size} ${places.size === 1 ? "Standort" : "Standorte"}`;
   const best = Math.max(...jobs.map((job) => job.ranking?.similarity ?? -Infinity));
   return {
     multi,

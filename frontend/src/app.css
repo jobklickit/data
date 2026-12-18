@@ -684,9 +684,55 @@ main {
   transform: rotate(180deg);
 }
 .vacancies {
-  list-style: none;
   padding: 0 8px 8px;
+}
+.vacancies ol {
+  list-style: none;
+  padding: 0;
   margin: 0;
+}
+.group-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-bottom: 6px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.group-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+}
+.group-search:focus-within {
+  box-shadow: inset 0 0 0 2px var(--text);
+}
+.group-empty {
+  margin: 8px 16px;
+}
+.link-button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+dd .link-button {
+  min-height: 0;
+  padding: 0;
 }
 .vacancies li + li {
   margin-top: 2px;

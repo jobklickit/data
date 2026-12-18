@@ -70,6 +70,8 @@ export interface Bookmark {
 }
 export interface JobView extends Bookmark {
   alternatives?: JobView[];
+  title_variant?: string | null;
+  family_title?: string | null;
   distance_km?: number | null;
   apply_url: string | null;
   snippet: string;

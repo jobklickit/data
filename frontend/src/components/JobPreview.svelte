@@ -38,7 +38,8 @@
     job,
     group = "",
     standalone = false,
-  }: { job: JobView; group?: string; standalone?: boolean } = $props();
+    onGroup,
+  }: { job: JobView; group?: string; standalone?: boolean; onGroup?: () => void } = $props();
   function date(value: string) {
     const parsed = new Date(value);
     return Number.isFinite(parsed.getTime())
@@ -110,7 +111,13 @@
   <dl class="facts">
     {#each facts as [label, value] (label)}<div>
         <dt>{label}</dt>
-        <dd>{value}</dd>
+        <dd>
+          {#if label === "Gruppe" && onGroup}<button
+              type="button"
+              class="link-button"
+              onclick={onGroup}>{value}</button
+            >{:else}{value}{/if}
+        </dd>
       </div>{/each}
   </dl>
   {#if job.snippet}<section class="job-text">

@@ -29,6 +29,8 @@ class GroupedResponse(BaseModel):
 
 
 class VacancyView(JobPublic):
+    title_variant: str | None = None
+    family_title: str | None = None
     distance_km: int | None = None
     ranking: Ranking | None = None
     offer_label: str

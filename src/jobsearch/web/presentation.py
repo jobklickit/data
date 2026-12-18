@@ -110,6 +110,13 @@ def salary_label(job: dict) -> str:
     return " ".join(value for value in [text, currency, "/ " + period if period else ""] if value)
 
 
+def place_label(first: str, names: list[str]) -> str:
+    """Name up to three places, starting with the nearest or searched one."""
+    shown = [first, *(name for name in names if name != first)]
+    rest = len(shown) - 3
+    return " / ".join(shown[:3]) + (f" + {rest} weitere" if rest > 0 else "")
+
+
 def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
     locations = list(
         dict.fromkeys(city.strip() for city in job["location_text"].split(";") if city.strip())
@@ -120,9 +127,7 @@ def decorate_job(job: dict, filters: SearchFilters, position: int) -> dict:
             (city for city in locations if city.casefold() == filters.location.strip().casefold()),
             first_location,
         )
-    location_label = first_location + (
-        f" + {len(locations) - 1} weitere Orte" if len(locations) > 1 else ""
-    )
+    location_label = place_label(first_location, locations)
     ranks = job.get("ranking", {})
     explanations = []
     if ranks.get("vector_rank") is not None:

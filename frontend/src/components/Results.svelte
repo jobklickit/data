@@ -4,6 +4,7 @@
   import { compactParams } from "../lib/filters";
   import JobPreview, { age, match, tags } from "./JobPreview.svelte";
   import Icon from "./Icon.svelte";
+  import { SvelteMap, SvelteSet } from "svelte/reactivity";
   let {
     view,
     expanded,
@@ -35,7 +36,7 @@
     onNavigate(url);
   }
   const number = (value: number) => value.toLocaleString("de-DE");
-  let compact = $state(false);
+  let compact = $state(true);
   const byTitle = $derived(groupJobs(view.results));
   const groups = $derived(
     compact ? byTitle : view.results.map((job) => [job, ...(job.alternatives ?? [])]),
@@ -49,6 +50,34 @@
       : "",
   );
 
+  // Long groups show five vacancies, the selected one and a search field.
+  const everything = new SvelteSet<string>();
+  const queries = new SvelteMap<string, string>();
+  function visible(group: JobView[], key: string) {
+    const query = queries.get(key)?.trim().toLowerCase();
+    if (query)
+      return group.filter((job) =>
+        [job.title_variant, job.title, job.company_name, ...job.location_names]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+      );
+    if (group.length <= 5 || everything.has(key)) return group;
+    return group.filter((job, i) => i < 5 || job.id === view.selected_job?.id);
+  }
+  function openGroup() {
+    if (!active) return;
+    expanded.add(active[0].id);
+    everything.add(active[0].id);
+  }
+
+  // Opening a group on a wide screen also previews its first vacancy.
+  function toggle(first: JobView, open: boolean) {
+    if (open) return expanded.delete(first.id);
+    expanded.add(first.id);
+    if (!small) onNavigate(jobLink(first.select_url));
+  }
+
   // Reveal deep links and browser history selections, but allow a manual collapse.
   $effect(() => {
     if (selected && active && active.length > 1 && active.some((job) => job.id === selected))
@@ -56,9 +85,9 @@
   });
 </script>
 
-{#snippet heading(job: JobView, subtitle: string, labels: string[])}
+{#snippet heading(title: string, subtitle: string, labels: string[])}
   <span class="job-main">
-    <span class="job-title">{job.title}</span>
+    <span class="job-title">{title}</span>
     <span class="job-sub">{subtitle}</span>
     {#if labels.length}<span class="tags"
         >{#each labels as tag}<span class="tag">{tag}</span>{/each}</span
@@ -80,12 +109,12 @@
     {#if common}
       {@const extras = tags(job).filter((tag) => !common.includes(tag))}
       <span class="job-main"
-        ><span class="sr-only">{job.title}, </span>{multi ? job.company_name + ", " : ""}{location(
-          job,
-        )}{#if extras.length}<span class="vacancy-extra">, {extras.join(", ")}</span>{/if}</span
+        ><span class="sr-only">{job.title}, </span>{#if job.title_variant}<strong>{job.title_variant}</strong>{" · "}{/if}{multi ? job.company_name + ", " : ""}{location(job)}{#if extras.length}<span
+            class="vacancy-extra">, {extras.join(", ")}</span
+          >{/if}</span
       >
     {:else}
-      {@render heading(job, job.company_name + ", " + location(job), tags(job))}
+      {@render heading(job.title, job.company_name + ", " + location(job), tags(job))}
     {/if}
     {#if score || date}
       <span class="job-side">
@@ -106,7 +135,7 @@
     {#if view.error}<p class="search-error" role="alert">{view.error}</p>{/if}
     {#if byTitle.length < view.results.length}
       <label class="compact-results small"
-        ><input type="checkbox" bind:checked={compact} /> Gleiche Titel auch über Firmen hinweg bündeln</label
+        ><input type="checkbox" bind:checked={compact} /> Gleiche Stellen auch über Firmen hinweg bündeln</label
       >
     {/if}
     <ol class="job-list">
@@ -126,9 +155,9 @@
               class="job-row group-toggle"
               aria-expanded={open}
               aria-controls={`group-${first.id}`}
-              onclick={() => (open ? expanded.delete(first.id) : expanded.add(first.id))}
+              onclick={() => toggle(first, open)}
             >
-              {@render heading(first, summary.label, common)}
+              {@render heading(first.family_title || first.title, summary.label, common)}
               <span class="job-side">
                 {#if summary.score}<span class="job-match" title="Ähnlichkeit zur Suche"
                     >{summary.score}</span
@@ -136,11 +165,33 @@
                 <span class="group-count">{group.length} Stellen <Icon name="down" /></span>
               </span>
             </button>
-            <ol class="vacancies" id={`group-${first.id}`} hidden={!open}>
-              {#if open}{#each group as job (job.id)}
-                  <li>{@render vacancy(job, common, summary.multi)}</li>
-                {/each}{/if}
-            </ol>
+            <div class="vacancies" id={`group-${first.id}`} hidden={!open}>
+              {#if open}
+                {@const shown = visible(group, first.id)}
+                {#if group.length > 10}<label class="group-search"
+                    ><Icon name="search" /><span class="sr-only">In {group.length} Stellen suchen</span
+                    ><input
+                      type="search"
+                      placeholder={`In ${group.length} Stellen suchen`}
+                      value={queries.get(first.id) ?? ""}
+                      oninput={(event) => queries.set(first.id, event.currentTarget.value)}
+                    /></label
+                  >{/if}
+                <ol>
+                  {#each shown as job (job.id)}
+                    <li>{@render vacancy(job, common, summary.multi)}</li>
+                  {/each}
+                </ol>
+                {#if !shown.length}<p class="small group-empty">
+                    Keine Stelle in dieser Gruppe passt zur Suche.
+                  </p>{/if}
+                {#if shown.length < group.length && !queries.get(first.id)}<button
+                    type="button"
+                    class="link-button"
+                    onclick={() => everything.add(first.id)}>Alle {group.length} anzeigen</button
+                  >{/if}
+              {/if}
+            </div>
           </li>
         {/if}
       {:else}<li class="empty">
@@ -167,7 +218,7 @@
       </div>{/if}
   </div>
   <section class="preview-pane" aria-label="Vorschau">
-    {#if view.selected_job}<JobPreview job={view.selected_job} group={position} />{:else}<p
+    {#if view.selected_job}<JobPreview job={view.selected_job} group={position} onGroup={openGroup} />{:else}<p
         class="card preview-empty"
       >
         Wähle eine Stelle aus der Liste, um Details zu sehen.

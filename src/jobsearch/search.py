@@ -980,16 +980,16 @@ def rank(
 def grouped_page(ranking: Ranking, start: int) -> tuple[list, dict, int, int]:
     """Choose the first passing member of each group in final sort order."""
     rows, ix = ranking.rows, ranking.index
-    groups = ix.opportunity[rows]
+    groups = ix.display_group[rows]
     first = np.full(ix.count, len(rows), np.int32)
     np.minimum.at(first, groups, np.arange(len(rows), dtype=np.int32))
     representatives = rows[first[groups] == np.arange(len(rows))]
     page = representatives[start : start + PAGE_SIZE]
-    selected = ix.flag(ix.opportunity[page])
+    selected = ix.flag(ix.display_group[page])
     others = rows[selected[groups] & ~ix.flag(page)[rows]]
     members: dict[int, list] = {}
     for row in others:
-        members.setdefault(int(rows[first[ix.opportunity[row]]]), []).append(int(row))
+        members.setdefault(int(rows[first[ix.display_group[row]]]), []).append(int(row))
     return page.tolist(), members, len(representatives), len(np.unique(groups[:20]))
 
 

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from jobsearch import embeddings, index
+from jobsearch import embeddings, index, title_groups
 from jobsearch import search as search_module
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import Settings
@@ -70,8 +70,15 @@ def an_index(*jobs, described=None):
         index.ATTRIBUTES: observed,
     }
 
+    snippets = {uid: job.get("snippet", "") for (uid, *_), job in zip(rows, jobs, strict=True)}
+
     def execute(statement, parameters=None, execution_options=None):
         result = MagicMock()
+        if statement is title_groups.SNIPPETS:
+            result.all.return_value = [
+                (uid, snippets[uid.bytes]) for uid in (parameters or {})["ids"]
+            ]
+            return result
         result.partitions.return_value = [tables[statement]] if tables.get(statement) else []
         result.scalar.return_value = (
             (described or {}).get((parameters or {}).get("term"), [])
@@ -898,3 +905,84 @@ def test_preference_vectors_never_override_explicit_sort():
     )
     assert np.array_equal(ranking.rows, ix.newest)
     assert db.execute.call_count == before
+
+
+def test_recurring_titles_are_grouped_before_paging_without_merging_opportunities(monkeypatch):
+    monkeypatch.setattr(search_module, "PAGE_SIZE", 2)
+    body = (
+        "Evaluate the quality of generated responses and provide "
+        "structured feedback to improve our models in "
+    )
+
+    def trainer(language, **kwargs):
+        return dict(title="AI Trainers Network - " + language, snippet=body + language, **kwargs)
+
+    db, ix = an_index(
+        trainer("Georgian", countries=["GE"]),
+        trainer("Kannada"),
+        {"title": "Another role"},
+        trainer("Traditional Chinese (Taiwan)"),
+        trainer("German"),
+        trainer("French", company="Another employer"),
+        trainer("Russian", remote="remote"),
+        trainer("Malay", staffing=True),
+        trainer("Serbian", offer="praktikum"),
+        {
+            "title": "AI Trainers Network - English",
+            "snippet": "Teach employees how to handle industrial machines "
+            "in a regulated factory setting without supervision.",
+        },
+    )
+    assert ix.opportunity.tolist() == list(range(10))
+    assert len(set(ix.display_group[:5])) == 2
+    assert ix.display_group[5:].tolist() == list(range(5, 10))
+    passing = matching(db, ix, SearchFilters(countries=["DE"]))
+    ranking = search_module.Ranking(ix, np.flatnonzero(passing))
+    assert search_module.grouped_page(ranking, 0) == ([1, 2], {1: [3, 4]}, 7, 7)
+    assert search_module.grouped_page(ranking, 2)[0] == [5, 6]
+
+
+def test_title_patterns_are_employer_specific_and_need_advertisement_evidence():
+    body = (
+        "Design novel optical instruments with our international team "
+        "and validate the equipment in clinical trials."
+    )
+    titles = [
+        "Orbital Sensing Fellow – Photon",
+        "Orbital Sensing Fellow – Radar",
+        "English to Serbian (Cyrillic) Review Lead for UI, Marketing & Product Content",
+        "English to Ukrainian Review Lead for UI, Marketing & Product Content",
+        "Junior Orbital Sensing Fellow",
+        "Senior Orbital Sensing Fellow",
+        "AI Trainers Network - Kannada",
+        "AI Trainers Network - Ukrainian",
+    ]
+    _, ix = an_index(
+        *(
+            dict(title=title, snippet=body if i < 6 else "Too short")
+            for i, title in enumerate(titles)
+        )
+    )
+    assert ix.display_group[0] == ix.display_group[1]
+    assert ix.display_group[2] == ix.display_group[3]
+    assert ix.display_group[4:].tolist() == [4, 5, 6, 7]
+    members = [dict(title=t) for t in titles[2:4]]
+    title_groups.label_variants(members)
+    assert (
+        members[0]["family_title"] == "English to … Review Lead for UI, Marketing & Product Content"
+    )
+    assert [item["title_variant"] for item in members] == ["Serbian (Cyrillic)", "Ukrainian"]
+    members = [
+        dict(title="Speaker Booking Assistant (US-based, Remote)"),
+        dict(title="Speaker Booking Assistant (Toronto-based, Remote)"),
+    ]
+    title_groups.label_variants(members)
+    assert members[0]["family_title"] == "Speaker Booking Assistant (…, Remote)"
+    assert [item["title_variant"] for item in members] == ["US-based", "Toronto-based"]
+    members = [
+        dict(title="AI Trainers Network - Georgian"),
+        dict(title="AI Trainers Network - Lao"),
+    ]
+    title_groups.label_variants(members)
+    assert members[0]["family_title"] == "AI Trainers Network"
+    assert [item["title_variant"] for item in members] == ["Georgian", "Lao"]

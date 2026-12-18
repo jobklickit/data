@@ -56,6 +56,7 @@ from jobsearch.search import (
     search_many,
 )
 from jobsearch.stats import stats_snapshot, stored_summary
+from jobsearch.title_groups import label_variants
 from jobsearch.web.presentation import (
     EMPLOYMENT,
     OFFERS,
@@ -63,6 +64,7 @@ from jobsearch.web.presentation import (
     SORT_OPTIONS,
     decorate_job,
     filter_chips,
+    place_label,
     search_url,
     table_sort_controls,
 )
@@ -484,7 +486,7 @@ def add_distances(db, jobs: list[dict], origin: dict) -> None:
         if km < job.get("distance_km", math.inf):
             job["distance_km"] = km
             if len(job["location_names"]) > 1 and city in job["location_names"]:
-                job["location_label"] = f"{city} + {len(job['location_names']) - 1} weitere Orte"
+                job["location_label"] = place_label(city, job["location_names"])
 
 
 class InvalidSavedSearch(ValueError):
@@ -577,8 +579,10 @@ def render_search(request, filters, selected, combine, votes):
                     decorate_job(other.model_dump(), filters, position)
                     for other in hit.alternatives
                 ]
+                members = [job, *job["alternatives"]]
+                label_variants(members)
                 results.append(job)
-                vacancies.extend([job, *job["alternatives"]])
+                vacancies.extend(members)
             has_more, candidate_count = payload.has_more, payload.candidate_count
             if results:
                 degree_status(db, vacancies)

@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from jobsearch.config import settings
 from jobsearch.ingestion.geocode import region_code
+from jobsearch.title_groups import display_groups
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ class Index:
     company: np.ndarray  # lowercased name
     place: np.ndarray  # lowercased location_text
     opportunity: np.ndarray  # representative row per group, independent of rank
+    display_group: np.ndarray  # website only, including recurring title patterns
     content: np.ndarray  # hash of content_hash: has the job changed since its vector bits?
     offers: Codes
     remotes: Codes
@@ -437,6 +439,8 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.countries = grouped(country, country_codes, country_rows)
     ix.orders, ix.origins, ix.matches = {}, {}, {}
     del ids, columns, titles, country_codes, country_rows, stateless
+
+    ix.display_group = display_groups(db, ix)
 
     parts: list[tuple] = []
 

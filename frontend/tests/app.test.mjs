@@ -68,6 +68,30 @@ function job(id, filters) {
 function searchView(url) {
   const filters = parseFilters(url.search),
     results = (filters.page === 2 ? ids.slice(2) : ids.slice(0, 2)).map((id) => job(id, filters));
+  if (filters.q === "Training") {
+    const member = (id, variant) => ({
+      ...job(id, filters),
+      title: "AI Trainers Network - " + variant,
+      family_title: "AI Trainers Network",
+      title_variant: variant,
+    });
+    results[0] = {
+      ...member(ids[0], "Georgian"),
+      alternatives: [member(ids[2], "Traditional Chinese (Taiwan)"), member(ids[3], "German")],
+    };
+  }
+  if (filters.q === "Lang") {
+    const languages = "Lao English Norwegian Tagalog Igbo Punjabi Bengali Bulgarian Hindi Malay Czech Danish".split(" ");
+    const member = (variant, n) => ({
+      ...job(ids[0], filters),
+      id: `00000000-0000-0000-0001-${String(n).padStart(12, "0")}`,
+      title: "AI Trainers Network - " + variant,
+      family_title: "AI Trainers Network",
+      title_variant: variant,
+    });
+    const [head, ...rest] = languages.map(member);
+    results[0] = { ...head, alternatives: rest };
+  }
   if (filters.q === "Gruppe") {
     results[0].distance_km = 14;
     results[0].ranking = { similarity: 0.88 };
@@ -614,8 +638,11 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
       assert.match(toggle.textContent, /2 Standorte, ab 2 km/);
       assert.match(toggle.textContent, /bis 91 %/);
       assert.doesNotMatch(toggle.textContent, /Tsd/);
+      assert.equal(new URL(window.location.href).searchParams.get("selected"), null);
       toggle.click();
       await runtime.tick();
+      assert.equal(new URL(window.location.href).searchParams.get("selected"), ids[0]);
+      assert.equal(find("#job-" + ids[0]).getAttribute("aria-current"), "true");
       const row = find("#job-" + ids[2]);
       assert.match(row.textContent, /Tübingen, 2 km, 44–50 Tsd/);
       const count = requests.length;
@@ -629,6 +656,9 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
       assert.equal(toggle.getAttribute("aria-expanded"), "false");
       assert.ok(find(".job-group.current"));
       assert.match(find(".preview-pane").textContent, /Tübingen, 2 km/);
+      button("2 von 2 ähnlichen Stellen").click();
+      await runtime.tick();
+      assert.equal(toggle.getAttribute("aria-expanded"), "true");
     },
   );
 
@@ -656,6 +686,44 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     button("Bewertungen löschen").click();
     await runtime.tick();
     assert.equal(window.localStorage.getItem("jobsearch.preferences.v1"), null);
+  });
+
+  await t.test("title variants stay visible and select their own vacancy", async () => {
+    await setup("/?q=Training");
+    const toggle = find(".group-toggle");
+    assert.equal(toggle.querySelector(".job-title").textContent, "AI Trainers Network");
+    assert.match(toggle.textContent, /Georgian, Traditional Chinese \(Taiwan\), German/);
+    toggle.click();
+    await runtime.tick();
+    const row = find("#job-" + ids[2]);
+    assert.equal(row.querySelector("strong").textContent, "Traditional Chinese (Taiwan)");
+    row.click();
+    await runtime.tick();
+    assert.equal(
+      find(".preview-pane .job-card-title a").textContent,
+      "AI Trainers Network - Traditional Chinese (Taiwan)",
+    );
+    assert.equal(
+      find(".preview-pane .job-card-title a").href,
+      "https://jobs.example.org/" + ids[2],
+    );
+  });
+
+  await t.test("long groups show five vacancies, then all or a search", async () => {
+    await setup("/?q=Lang");
+    find(".group-toggle").click();
+    await runtime.tick();
+    const rows = () => window.document.querySelectorAll(".vacancies li").length;
+    assert.equal(rows(), 5);
+    button("Alle 12 anzeigen").click();
+    await runtime.tick();
+    assert.equal(rows(), 12);
+    const search = find('.group-search input');
+    search.value = "dan";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await runtime.tick();
+    assert.equal(rows(), 1);
+    assert.match(find(".vacancies li").textContent, /Danish/);
   });
 
   await t.test("mobile group members open their own detail page", async () => {

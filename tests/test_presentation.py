@@ -425,3 +425,11 @@ def test_removing_similar_job_keeps_the_location():
     assert "similar_to" not in params
     assert params["location"] == ["Hamburg"] and params["radius_km"] == ["50"]
     assert params["page"] == ["1"]
+
+
+def test_place_label_names_three_places_starting_with_the_chosen_one():
+    from jobsearch.web.presentation import place_label
+
+    names = ["Norway", "Remote - Europe", "Germany", "Remote", "Thailand"]
+    assert place_label("Germany", names) == "Germany / Norway / Remote - Europe + 2 weitere"
+    assert place_label("Norway", names[:2]) == "Norway / Remote - Europe"
