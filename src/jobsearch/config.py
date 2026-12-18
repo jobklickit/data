@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     public_base_url: str = "https://data.jobklick.it"
     frontend_dev_url: str = ""
     dev_read_only: bool = False
+    # Development only: reuse the last search index across API restarts.
+    dev_index_cache: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     database_url: str = "postgresql://jobsearch:local-development-only@localhost:5432/jobsearch"
     crawler_contact_url: str = ""

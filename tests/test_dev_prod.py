@@ -40,3 +40,22 @@ def test_read_only_connections_and_rate_limits(monkeypatch):
     monkeypatch.setattr(auth.time, "time", lambda: 120)
     auth.rate_limit(session, "test", 1)
     assert not session.mock_calls
+
+
+def test_dev_index_cache_round_trips_and_rejects_other_code(monkeypatch, tmp_path):
+    from jobsearch import index
+
+    path = tmp_path / "index.pickle"
+    monkeypatch.setattr(settings(), "dev_index_cache", str(path))
+    ix = index.Index()
+    ix.count = 3
+    index.to_cache(ix)
+    cached = index.from_cache()
+    assert cached is not None and cached.count == 3
+    path.chmod(0o666)
+    assert index.from_cache() is None
+    path.chmod(0o600)
+    monkeypatch.setattr(index, "cache_key", lambda: b"other code")
+    assert index.from_cache() is None
+    monkeypatch.setattr(settings(), "dev_index_cache", "")
+    assert index.from_cache() is None

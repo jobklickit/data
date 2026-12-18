@@ -30,6 +30,10 @@ def api_environment(directory: str, password: str, semantic: str) -> dict[str, s
         "SEMANTIC_SEARCH": os.getenv("SEMANTIC_SEARCH", semantic),
         "FRONTEND_DEV_URL": VITE,
         "PUBLIC_BASE_URL": "http://127.0.0.1:8002",
+        # Restarts reuse the last index instead of a 2-minute scan; it refreshes in the background.
+        "DEV_INDEX_CACHE": os.getenv(
+            "DEV_INDEX_CACHE", str(Path.home() / ".cache/jobklick/dev-index.pickle")
+        ),
     }
 
 

@@ -11,13 +11,18 @@ one if that gets too slow.
 
 import ctypes
 import gc
+import hashlib
 import logging
 import math
+import os
+import pickle
+import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from heapq import nsmallest
+from pathlib import Path
 from uuid import UUID
 
 import numpy as np
@@ -576,11 +581,50 @@ def refresh() -> None:
     try:
         with session() as db:
             now = fingerprint(db)
-            if _serving is None or now != _seen:
+            if _serving is None and (cached := from_cache()) is not None:
+                _serving, _seen = cached, now
+            elif _serving is None or now != _seen:
                 _serving, _seen = load(db, _serving), now
+                to_cache(_serving)
         release()
     except Exception:
         logger.exception("Search index refresh failed; serving the previous one")
+
+
+def cache_key() -> bytes:
+    """A cached index is only valid for the code that built it."""
+    here = Path(__file__).parent
+    return hashlib.sha256(
+        b"".join(p.read_bytes() for p in (here / "index.py", here / "title_groups.py"))
+    ).digest()
+
+
+def from_cache() -> "Index | None":
+    # ponytail: dev only (make dev-prod), serves possibly stale jobs until the next refresh.
+    path = settings().dev_index_cache
+    if not path:
+        return None
+    try:
+        # Unpickling runs code: only a file that this user wrote and no one else can change.
+        info = os.stat(path, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            return None
+        key, ix = pickle.loads(Path(path).read_bytes())
+    except (OSError, pickle.UnpicklingError, ValueError):
+        return None
+    if key != cache_key():
+        return None
+    logger.info("Search index: %d jobs from %s", ix.count, path)
+    return ix
+
+
+def to_cache(ix: Index) -> None:
+    if path := settings().dev_index_cache:
+        Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = f"{path}.{os.getpid()}"
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+            pickle.dump((cache_key(), ix), f, protocol=5)
+        os.replace(temporary, path)
 
 
 def release() -> None:
