@@ -986,6 +986,12 @@ def test_title_patterns_are_employer_specific_and_need_advertisement_evidence():
     title_groups.label_variants(members)
     assert members[0]["family_title"] == "AI Trainers Network"
     assert [item["title_variant"] for item in members] == ["Georgian", "Lao"]
+    members = [
+        dict(title="Ausbildung: Fachinformatiker für Systemintegration (m/w/d)"),
+        dict(title="Ausbildung: Fachinformatiker für Digitale Vernetzung (m/w/d)"),
+    ]
+    title_groups.label_variants(members)
+    assert members[0]["family_title"] == "Ausbildung: Fachinformatiker für …"
 
 
 def test_variant_labels_survive_characters_whose_lowercase_is_longer():

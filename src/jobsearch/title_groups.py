@@ -138,13 +138,21 @@ def label_variants(members):
         return
     before = titles[0][:left].rstrip()
     after = titles[0][len(titles[0]) - right :].lstrip()
-    if not before.endswith(("(", "[")):
-        before = before.rstrip(SEPARATORS) + " " if before.rstrip(SEPARATORS) else ""
-    if not after.startswith((")", "]", ",")):
-        after = " " + after.lstrip(SEPARATORS) if after.lstrip(SEPARATORS) else ""
-    if not before.strip() and not after.strip():
+    # Brackets and a comma after the gap stay attached; other separators go.
+    head = before if before.endswith(("(", "[")) else before.rstrip(SEPARATORS)
+    tail = after if after.startswith((")", "]", ",")) else after.lstrip(SEPARATORS)
+    if not head.strip() and not tail.strip():
         return
-    heading = (before + "…" + after) if before.strip() and after.strip() else (before or after)
+    # "…" marks the gap. One side alone shows it only when that side ends mid-phrase
+    # ("Fachinformatiker für …"), not after a separator ("AI Trainers Network").
+    gap_before = "" if head.endswith(("(", "[")) else " "
+    gap_after = "" if tail.startswith((")", "]", ",")) else " "
+    if head and tail:
+        heading = head + gap_before + "…" + gap_after + tail
+    elif head:
+        heading = head + (gap_before + "…" if head == before else "")
+    else:
+        heading = ("…" + gap_after if tail == after else "") + tail
     for item, variant in zip(members, variants, strict=True):
         item["family_title"] = heading.strip()
         item["title_variant"] = variant
