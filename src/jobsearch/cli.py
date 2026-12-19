@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import socket
 import sys
@@ -20,7 +21,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 from jobsearch.db import session
 from jobsearch.db.models import Company, Place, RegistryImport, VendorCheck
@@ -793,7 +794,23 @@ def main():
     elif args.command == "embed":
         from jobsearch.embeddings import Encoder, embed_pending
 
-        print(embed_pending(Encoder()))
+        try:
+            print(embed_pending(Encoder()))
+        except DBAPIError as exc:
+            # Keep bulk SQL and job parameters out of terminal logs.
+            state = getattr(exc.orig, "sqlstate", None)
+            transient = (
+                exc.connection_invalidated
+                or (isinstance(exc, OperationalError) and state is None)
+                or (state or "").startswith("08")
+                or state in {"40001", "40P01", "57P01", "57P02", "57P03"}
+            )
+            logger.error(
+                "Embedding database error: %s (SQLSTATE %s). Committed pages are preserved.",
+                type(exc.orig).__name__,
+                state or "unknown",
+            )
+            sys.exit(os.EX_TEMPFAIL if transient else 1)
     elif args.command == "prepare":
         from jobsearch.db import engine
         from jobsearch.ingestion.prepare import prepare

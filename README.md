@@ -146,9 +146,15 @@ To compute only missing and stale vectors on a Mac after a NAS crawl, run
 a private SSH tunnel using `PROD_SSH` from the shell or `.env` and
 `POSTGRES_PASSWORD` from `.env.production`. The model and text format come
 from `.env.production` with project defaults. The model must be cached locally.
-The command uses Apple MPS when available and otherwise uses CPU. Override
-the device or inference batch size with e.g.
-`EMBEDDING_DEVICE=cpu EMBEDDING_BATCH_SIZE=8 make embed-prod`.
+The command uses Apple MPS with batches of 32 when available and otherwise
+uses CPU with batches of 16. To reduce GPU memory use, run
+`EMBEDDING_BATCH_SIZE=16 make embed-prod`.
+
+On macOS, `caffeinate -i` prevents idle sleep during the run, including retries.
+The display can sleep. Keep the lid open. If SSH disconnects or PostgreSQL
+reports a temporary failure, the launcher reopens the tunnel and starts a fresh
+pass over pending jobs. It retries six times after 5, 10, 20, 40, 80 and 160
+seconds. Ctrl+C stops the launcher and its children.
 
 Progress includes jobs per second and an ETA based on the initial backlog.
 Each page of up to 256 jobs commits independently. Run the same command

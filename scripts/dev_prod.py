@@ -37,7 +37,7 @@ def embedding_environment(directory, password, production, mps_available):
         default = Settings.model_fields[f"embedding_{field}"].default
         env[name] = production.get(name) or str(default)
     env.setdefault("EMBEDDING_DEVICE", "mps" if mps_available else "cpu")
-    env.setdefault("EMBEDDING_BATCH_SIZE", "16")
+    env.setdefault("EMBEDDING_BATCH_SIZE", "32" if env["EMBEDDING_DEVICE"] == "mps" else "16")
     return env
 
 
@@ -71,15 +71,12 @@ def process(args, **options):
                 child.wait()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--embed", action="store_true", help="Write pending production embeddings")
-    args = parser.parse_args()
-    host = os.getenv("PROD_SSH") or dotenv_values(".env").get("PROD_SSH")
-    production = dotenv_values(".env.production", interpolate=False)
-    password = production.get("POSTGRES_PASSWORD")
-    if not host or host.startswith("-") or not password:
-        sys.exit("Set PROD_SSH in .env and POSTGRES_PASSWORD in .env.production.")
+class TunnelError(Exception):
+    pass
+
+
+@contextmanager
+def tunnel(host):
     with TemporaryDirectory(dir="/tmp", prefix="jk-") as directory, ExitStack() as stack:
         socket = Path(directory) / ".s.PGSQL.5432"
         ssh = stack.enter_context(
@@ -103,21 +100,67 @@ def main():
         )
         for _ in range(300):
             if ssh.poll() is not None:
-                sys.exit("Production SSH tunnel failed. No database was started or migrated.")
+                raise TunnelError("Production SSH tunnel failed.")
             if socket.is_socket():
                 break
             time.sleep(0.1)
         else:
-            sys.exit("Timed out opening the production SSH tunnel.")
-        if args.embed:
-            import torch
+            raise TunnelError("Timed out opening the production SSH tunnel.")
+        yield directory, ssh
 
-            env = embedding_environment(
-                directory, password, production, torch.backends.mps.is_available()
+
+def run_embeddings(host, password, production, mps_available):
+    # Restart with a fresh socket and connection pool. Committed content hashes
+    # are the checkpoint, including when a commit acknowledgement was lost.
+    delays = (5, 10, 20, 40, 80, 160)
+    for attempt in range(len(delays) + 1):
+        try:
+            with tunnel(host) as (directory, ssh):
+                env = embedding_environment(directory, password, production, mps_available)
+                print(f"Writing production embeddings on {env['EMBEDDING_DEVICE']}", flush=True)
+                with process([sys.executable, "-m", "jobsearch.cli", "embed"], env=env) as worker:
+                    while True:
+                        try:
+                            status = worker.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            if ssh.poll() is not None:
+                                raise TunnelError("SSH tunnel disconnected.") from None
+                            continue
+                        if status == 0:
+                            return
+                        if status != os.EX_TEMPFAIL:
+                            sys.exit(status)
+                        raise TunnelError("Temporary database failure.")
+        except TunnelError as exc:
+            if attempt == len(delays):
+                sys.exit(f"{exc} Retry limit reached. Run make embed-prod to resume.")
+            delay = delays[attempt]
+            print(
+                f"{exc} Reconnecting in {delay}s (retry {attempt + 1}/{len(delays)}).",
+                file=sys.stderr,
             )
-            print(f"Writing production embeddings on {env['EMBEDDING_DEVICE']}", flush=True)
-            with process([sys.executable, "-m", "jobsearch.cli", "embed"], env=env) as worker:
-                sys.exit(worker.wait())
+            time.sleep(delay)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--embed", action="store_true", help="Write pending production embeddings")
+    args = parser.parse_args()
+    host = os.getenv("PROD_SSH") or dotenv_values(".env").get("PROD_SSH")
+    production = dotenv_values(".env.production", interpolate=False)
+    password = production.get("POSTGRES_PASSWORD")
+    if not host or host.startswith("-") or not password:
+        sys.exit("Set PROD_SSH in .env and POSTGRES_PASSWORD in .env.production.")
+    if args.embed:
+        import torch
+
+        with ExitStack() as stack:
+            if sys.platform == "darwin":
+                stack.enter_context(process(["caffeinate", "-i", "-w", str(os.getpid())]))
+            run_embeddings(host, password, production, torch.backends.mps.is_available())
+        return
+
+    with tunnel(host) as (directory, ssh), ExitStack() as stack:
         env = api_environment(directory, password, production.get("SEMANTIC_SEARCH") or "0")
         # Verify the actual database session before starting either development server.
         subprocess.run(
@@ -167,5 +210,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         main()
+    except TunnelError as exc:
+        sys.exit(str(exc))
     except KeyboardInterrupt:
-        pass
+        sys.exit(130)
