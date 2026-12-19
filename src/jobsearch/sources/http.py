@@ -145,6 +145,8 @@ class PoliteClient:
             transport=transport,
         )
         self.validators = validators
+        self.requests_timed = 0
+        self.request_wait = self.dns_time = self.transfer_time = 0.0
         self.global_limit = asyncio.Semaphore(config.crawl_global_concurrency)
         self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.next_request: dict[str, float] = defaultdict(float)
@@ -179,13 +181,21 @@ class PoliteClient:
         slot = politeness_slot(origin)
         if slot in self.blocked:
             raise PlatformBlocked(f"{slot} answered 403 earlier in this crawl")
+        queued = time.monotonic()
         async with self.locks[slot]:
             if slot in self.blocked:
                 raise PlatformBlocked(f"{slot} answered 403 earlier in this crawl")
             delay = max(0, self.next_request[slot] - time.monotonic())
             await asyncio.sleep(delay)
             async with self.global_limit:
-                await resolve(url)
+                resolving = time.monotonic()
+                self.requests_timed += 1
+                self.request_wait += resolving - queued
+                try:
+                    await resolve(url)
+                finally:
+                    fetching = time.monotonic()
+                    self.dns_time += fetching - resolving
                 try:
                     async with self.client.stream("GET", url, headers=headers) as response:
                         body = bytearray()
@@ -208,7 +218,9 @@ class PoliteClient:
                             request=response.request,
                         )
                 finally:
-                    self.next_request[slot] = time.monotonic() + self.delays.get(
+                    finished = time.monotonic()
+                    self.transfer_time += finished - fetching
+                    self.next_request[slot] = finished + self.delays.get(
                         origin, self.config.crawl_interval_seconds
                     )
 

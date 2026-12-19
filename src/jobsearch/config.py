@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # this (x4 = boards in flight) is what bounds the many single-host career sites.
     # At 96 slots the crawler can run 384 independent boards plus shared platforms.
     crawl_global_concurrency: int = Field(64, ge=1, le=96)
+    crawl_parse_processes: int = Field(0, ge=0, le=16)
+    crawl_parse_queue_size: int = Field(8, ge=0, le=128)
     # Boards saving to the database at once. 1 keeps writes serialized (no two boards race
     # on a shared canonical job); raise it when the database is remote. A write conflict
     # fails one board's save, retried next crawl.

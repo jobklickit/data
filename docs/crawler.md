@@ -19,6 +19,8 @@ runs Docker. Replace both example values.
 DATABASE_URL=postgresql://USER:PASSWORD@db.example.org:5432/jobsearch
 CRAWLER_CONTACT_URL=https://example.org/contact
 CRAWL_GLOBAL_CONCURRENCY=96
+CRAWL_PARSE_PROCESSES=2
+CRAWL_PARSE_QUEUE_SIZE=8
 CRAWL_DB_CONCURRENCY=1
 CRAWL_VENDOR_CACHE_HOURS=168
 CRAWL_STABLE_MAX_HOURS=72
@@ -43,6 +45,27 @@ The crawl updates the database, including closing expired listings. Check the
 target database and [source policy](sources.md) before starting.
 
 ## HTML parsing
+
+The standalone Compose file starts two HTML parser processes per crawler.
+Update the Compose file along with the image so it forwards both variables.
+The pool handles generic discovery, sitemap posting text, SuccessFactors and
+detail HTML for JOIN, Ashby and Softgarden. HTTP requests, robots policies,
+per-host limits and database writes stay in the main process.
+
+`CRAWL_PARSE_QUEUE_SIZE=8` allows eight additional tasks beyond the two
+worker slots. Boards wait before submitting more work and still hold their
+downloaded pages while waiting. The limit counts tasks, not bytes.
+Set the queue size to zero to allow only one submission per worker.
+Set `CRAWL_PARSE_PROCESSES=0` to parse inline, the default outside Compose.
+
+Compare boards/min and jobs seen on similar sources. The progress logs report
+cumulative mean parser wait (including dispatch), execution time, and HTTP
+wait (host lock, delay and global slot), DNS safety check and transfer times.
+Transfer includes connection setup and HTTP client DNS. The main and parser
+CPU figures use 100% per core. Parser CPU covers completed parsing calls.
+Peak RSS is reported separately for the main process and the largest parser
+worker. Watch container memory for total usage. The maximum event loop lag
+is sampled every second.
 
 The standalone image installs selectolax and runs the HTML extraction tests
 during the build. Look for `HTML=Lexbor + BeautifulSoup` in the crawl limits log.

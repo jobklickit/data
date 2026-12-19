@@ -14,6 +14,7 @@ import httpx
 
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, SourceJob
 from jobsearch.sources.http import bare_url
+from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import parse_job_postings
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,10 @@ class Join:
         for item in items[:MAX_JOBS]:
             try:
                 page = await fetcher.get(f"{base}/{item['idParam']}")
-                posting = parse_job_postings(page.content, str(page.url), company)[0]
+                postings = await parse_html(
+                    parse_job_postings, page.content, str(page.url), company
+                )
+                posting = postings[0]
             except (httpx.HTTPError, ValueError, IndexError, KeyError):
                 logger.info("%s: no usable posting for JOIN job %s", company, item.get("id"))
                 complete = False

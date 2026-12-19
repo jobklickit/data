@@ -13,6 +13,7 @@ import httpx
 
 from jobsearch.ingestion.geocode import country_code, country_in_text
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
+from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import parse_job_postings
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,10 @@ class Ashby:
         for post in wanted[:MAX_JOBS]:
             try:
                 page = await fetcher.get(f"{base}/{post['id']}")
-                posting = parse_job_postings(page.content, f"{base}/{post['id']}", company)[0]
+                postings = await parse_html(
+                    parse_job_postings, page.content, f"{base}/{post['id']}", company
+                )
+                posting = postings[0]
             except (httpx.HTTPError, ValueError, IndexError, KeyError):
                 logger.info("%s: no usable posting for Ashby job %s", company, post.get("id"))
                 complete = False

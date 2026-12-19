@@ -13,7 +13,7 @@ RUN uv export --frozen --no-emit-project --no-hashes -o constraints.txt \
 RUN uv pip install --target /tmp/check -c constraints.txt pytest
 COPY src/jobsearch src/jobsearch
 COPY tests/fixtures tests/fixtures
-COPY tests/test_generic.py tests/test_schemaorg.py tests/test_successfactors.py tests/test_join.py tests/
+COPY tests/test_generic.py tests/test_schemaorg.py tests/test_successfactors.py tests/test_join.py tests/test_parser_pool.py tests/
 RUN .venv/bin/python -c "from selectolax.lexbor import LexborHTMLParser" \
     && PYTHONPATH=/app/src:/tmp/check .venv/bin/python -m pytest -q tests
 

@@ -19,6 +19,7 @@ from jobsearch.ingestion.privacy import clean_text
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 from jobsearch.sources.http import CrawlDenied
 from jobsearch.sources.identity import PostingIdentities
+from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import PostingDocument, parse_soup
 from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
@@ -301,7 +302,7 @@ class SuccessFactors:
                         complete = False
                         warnings.add("no_job_links")
                     continue
-                document = self.parse(response.content, actual, company)
+                document = await parse_html(self.parse, response.content, actual, company)
                 closed.update(document.expired_source_ids)
                 if (
                     document.expired_count

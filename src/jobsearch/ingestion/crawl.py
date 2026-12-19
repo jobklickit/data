@@ -4,6 +4,7 @@ import logging
 import time
 from collections import Counter, defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
@@ -30,6 +31,7 @@ from jobsearch.sources.http import (
 )
 from jobsearch.sources.join import Join
 from jobsearch.sources.lever import Lever
+from jobsearch.sources.parsing import parser_pool, peak_mib
 from jobsearch.sources.personio import Personio
 from jobsearch.sources.recruitee import Recruitee
 from jobsearch.sources.schemaorg import LexborHTMLParser
@@ -268,6 +270,17 @@ async def crawl_all() -> list[dict]:
     totals = defaultdict(float)
     seen = accepted = 0
 
+    processes = getattr(config, "crawl_parse_processes", 0)
+    queue_size = getattr(config, "crawl_parse_queue_size", 8)
+    max_lag = 0.0
+    loop = asyncio.get_running_loop()
+
+    def sample_lag(due):
+        nonlocal max_lag, timer
+        now = loop.time()
+        max_lag = max(max_lag, now - due)
+        timer = loop.call_at(now + 1, sample_lag, now + 1)
+
     def progress():
         elapsed = time.monotonic() - started
         logger.info(
@@ -289,6 +302,31 @@ async def crawl_all() -> list[dict]:
                 ),
             )
 
+        logger.info(
+            "Main CPU %.1f%%, peak RSS %.0f MiB, max event loop lag %.3fs",
+            100 * (time.process_time() - cpu_start) / max(elapsed, 0.001),
+            peak_mib(),
+            max_lag,
+        )
+        if parsers and parsers.pages:
+            logger.info(
+                "HTML pool: %d pages, mean wait %.3fs, mean parse %.3fs, "
+                "parser CPU %.1f%%, peak per worker %.0f MiB",
+                parsers.pages,
+                parsers.wait / parsers.pages,
+                parsers.elapsed / parsers.pages,
+                100 * parsers.cpu / max(elapsed, 0.001),
+                parsers.peak,
+            )
+        if client and client.requests_timed:
+            logger.info(
+                "HTTP: %d requests, mean wait %.3fs, DNS %.3fs, transfer %.3fs",
+                client.requests_timed,
+                client.request_wait / client.requests_timed,
+                client.dns_time / client.requests_timed,
+                client.transfer_time / client.requests_timed,
+            )
+
     logger.info("Crawling %d enabled company boards", len(companies))
     async with PoliteClient(config, validators=validators) as client:
         # DNS checks (two per request), httpx's own lookups and DB saves all run in the default
@@ -296,12 +334,15 @@ async def crawl_all() -> list[dict]:
         threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
         logger.info(
-            "Crawl limits: HTTP=%d, DB=%d, HTML=%s",
+            "Crawl limits: HTTP=%d, DB=%d, HTML=%s, parse processes=%d, queue=%d",
             config.crawl_global_concurrency,
             config.crawl_db_concurrency,
             "Lexbor + BeautifulSoup" if LexborHTMLParser else "BeautifulSoup",
+            processes,
+            queue_size,
         )
         started = time.monotonic()
+        cpu_start = time.process_time()
         position = itertools.count(1)
 
         async def worker(queue: deque):
@@ -326,12 +367,17 @@ async def crawl_all() -> list[dict]:
         own, *shared = lanes(companies)
         # If a database failure escapes a worker, stop its siblings before closing
         # the shared client. Otherwise they can record shutdown errors against boards.
-        async with asyncio.TaskGroup() as workers:
-            for _ in range(config.crawl_global_concurrency * 4):
-                workers.create_task(worker(own))
-            for queue in shared:
-                for _ in range(LANE):
-                    workers.create_task(worker(queue))
+        with parser_pool(processes, queue_size) as parsers:
+            timer = loop.call_later(1, sample_lag, loop.time() + 1)
+            try:
+                async with asyncio.TaskGroup() as workers:
+                    for _ in range(config.crawl_global_concurrency * 4):
+                        workers.create_task(worker(own))
+                    for queue in shared:
+                        for _ in range(LANE):
+                            workers.create_task(worker(queue))
+            finally:
+                timer.cancel()
     progress()
     return report
 
@@ -452,6 +498,9 @@ async def crawl_board(
             f" ({', '.join(sorted(result.warnings))})" if result.warnings else "",
         )
         return summary
+    except BrokenProcessPool:
+        # A crashed worker invalidates the entire pool, not the source.
+        raise
     except Exception as exc:
         # A removed board answers 404/410 or sends robots.txt to its vendor (TenantGone);
         # disable it instead of requesting it every crawl. crawl_runs.error_code keeps which.

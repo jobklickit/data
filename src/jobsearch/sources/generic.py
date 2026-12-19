@@ -30,6 +30,7 @@ from jobsearch.sources.http import (
 )
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.pagetext import text_posting
+from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import parse_page
 from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
@@ -162,7 +163,7 @@ def _key(url: str) -> tuple:
 async def _text_job(content: bytes, url: str, company: str) -> SourceJob | None:
     if b"JobPosting" in content:
         return None  # Broken structured data is not silently replaced by page text.
-    job = text_posting(content, url, company)
+    job = await parse_html(text_posting, content, url, company)
     if job is None:
         return None
     try:
@@ -340,7 +341,8 @@ class Generic:
                 data = _json(content)
                 job_sitemap = _job_sitemap(content, final_url)
                 if not _is_sitemap(content) and data is None:
-                    document, hrefs = parse_page(
+                    document, hrefs = await parse_html(
+                        parse_page,
                         content,
                         final_url,
                         company,

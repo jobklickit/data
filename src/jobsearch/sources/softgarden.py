@@ -6,6 +6,7 @@ import httpx
 
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, SourceJob
 from jobsearch.sources.http import bare_url
+from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import _posting, parse_job_postings
 
 logger = logging.getLogger(__name__)
@@ -28,9 +29,12 @@ def _nodes(data: dict) -> list[dict]:
         raise FeedError("Unexpected softgarden feed")
     if data.get("numberOfItems", len(items)) != len(items):
         raise FeedError("Incomplete softgarden feed")
-    nodes = [item.get("item") if isinstance(item, dict) else None for item in items]
-    if not all(isinstance(node, dict) and node.get("@type") == "JobPosting" for node in nodes):
-        raise FeedError("Unexpected softgarden feed item")
+    nodes = []
+    for item in items:
+        node = item.get("item") if isinstance(item, dict) else None
+        if not isinstance(node, dict) or node.get("@type") != "JobPosting":
+            raise FeedError("Unexpected softgarden feed item")
+        nodes.append(node)
     return nodes
 
 
@@ -98,7 +102,10 @@ class Softgarden:
             # The feed omits some descriptions that the posting's own page still carries.
             try:
                 response = await fetcher.get(page)
-                jobs.extend(parse_job_postings(response.content, str(response.url), company)[:1])
+                postings = await parse_html(
+                    parse_job_postings, response.content, str(response.url), company
+                )
+                jobs.extend(postings[:1])
             except (httpx.HTTPError, ValueError, IndexError, TypeError):
                 logger.info("%s: no usable posting at %s", company, bare_url(page))
                 warnings.append("posting_incomplete")
