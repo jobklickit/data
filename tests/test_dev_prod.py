@@ -59,3 +59,19 @@ def test_dev_index_cache_round_trips_and_rejects_other_code(monkeypatch, tmp_pat
     assert index.from_cache() is None
     monkeypatch.setattr(settings(), "dev_index_cache", "")
     assert index.from_cache() is None
+
+
+@pytest.mark.parametrize("available,device", [(True, "mps"), (False, "cpu")])
+def test_embedding_worker_uses_production_model_and_socket(monkeypatch, available, device):
+    launcher = runpy.run_path("scripts/dev_prod.py")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://localhost/other")
+    monkeypatch.setenv("EMBEDDING_INPUT", "focused")
+    monkeypatch.setenv("EMBEDDING_MODEL", "local")
+    monkeypatch.delenv("EMBEDDING_DEVICE", raising=False)
+    env = launcher["embedding_environment"](
+        "/tmp/private", "p@ss#", {"EMBEDDING_MODEL": "production"}, available
+    )
+    assert env["EMBEDDING_DEVICE"] == device and env["DEV_READ_ONLY"] == "0"
+    assert env["EMBEDDING_MODEL"] == "production" and env["EMBEDDING_INPUT"] == "current"
+    url = make_url(env["DATABASE_URL"])
+    assert url.password == "p@ss#" and url.query["host"] == "/tmp/private"

@@ -1,5 +1,6 @@
-"""Run local search against production over a private Unix socket, without migrations."""
+"""Run read-only search or write embeddings through a private production SSH tunnel."""
 
+import argparse
 import os
 import signal
 import subprocess
@@ -15,7 +16,7 @@ from sqlalchemy.engine import URL
 VITE = "http://127.0.0.1:5175"
 
 
-def api_environment(directory: str, password: str, semantic: str) -> dict[str, str]:
+def database_url(directory: str, password: str) -> str:
     url = URL.create(
         "postgresql",
         username="jobsearch",
@@ -23,9 +24,27 @@ def api_environment(directory: str, password: str, semantic: str) -> dict[str, s
         database="jobsearch",
         query={"host": directory, "port": "5432"},
     )
+    return url.render_as_string(hide_password=False)
+
+
+def embedding_environment(directory, password, production, mps_available):
+    from jobsearch.config import Settings
+
+    env = {**os.environ, "DATABASE_URL": database_url(directory, password), "DEV_READ_ONLY": "0"}
+    # A local experiment must never select the production model or passage format.
+    for field in ("model", "revision", "dimensions", "input", "query_prefix", "passage_prefix"):
+        name = f"EMBEDDING_{field.upper()}"
+        default = Settings.model_fields[f"embedding_{field}"].default
+        env[name] = production.get(name) or str(default)
+    env.setdefault("EMBEDDING_DEVICE", "mps" if mps_available else "cpu")
+    env.setdefault("EMBEDDING_BATCH_SIZE", "16")
+    return env
+
+
+def api_environment(directory: str, password: str, semantic: str) -> dict[str, str]:
     return {
         **os.environ,
-        "DATABASE_URL": url.render_as_string(hide_password=False),
+        "DATABASE_URL": database_url(directory, password),
         "DEV_READ_ONLY": "1",
         "SEMANTIC_SEARCH": os.getenv("SEMANTIC_SEARCH", semantic),
         "FRONTEND_DEV_URL": VITE,
@@ -53,6 +72,9 @@ def process(args, **options):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--embed", action="store_true", help="Write pending production embeddings")
+    args = parser.parse_args()
     host = os.getenv("PROD_SSH") or dotenv_values(".env").get("PROD_SSH")
     production = dotenv_values(".env.production", interpolate=False)
     password = production.get("POSTGRES_PASSWORD")
@@ -87,6 +109,15 @@ def main():
             time.sleep(0.1)
         else:
             sys.exit("Timed out opening the production SSH tunnel.")
+        if args.embed:
+            import torch
+
+            env = embedding_environment(
+                directory, password, production, torch.backends.mps.is_available()
+            )
+            print(f"Writing production embeddings on {env['EMBEDDING_DEVICE']}", flush=True)
+            with process([sys.executable, "-m", "jobsearch.cli", "embed"], env=env) as worker:
+                sys.exit(worker.wait())
         env = api_environment(directory, password, production.get("SEMANTIC_SEARCH") or "0")
         # Verify the actual database session before starting either development server.
         subprocess.run(

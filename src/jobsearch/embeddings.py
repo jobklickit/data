@@ -1,12 +1,15 @@
 import importlib
 import logging
 import threading
+import time
 import unicodedata
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import load_only
 
 from jobsearch.config import settings
 from jobsearch.db import session
@@ -131,65 +134,113 @@ def passage(job: Job, variant: str = "current") -> str:
     )
 
 
+# One database page spans several inference batches. SentenceTransformer sorts
+# those texts by length before batching, so shorter inputs need less padding.
+EMBED_PAGE_SIZE = 256
+
+
 def embed_pending(encoder: Encoder) -> int:
     config = settings()
-    count = 0
+    key = config.model_key
+    pending = (
+        select(Job)
+        .outerjoin(
+            JobEmbedding,
+            (JobEmbedding.job_id == Job.id) & (JobEmbedding.model_key == key),
+        )
+        .where(
+            Job.closed_at.is_(None),
+            or_(JobEmbedding.job_id.is_(None), JobEmbedding.content_hash != Job.content_hash),
+        )
+    )
     with session() as db:
-        model = db.get(EmbeddingModel, config.model_key)
+        model = db.get(EmbeddingModel, key)
         if model is None:
-            db.add(
-                EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions)
-            )
+            db.add(EmbeddingModel(model_key=key, dimensions=config.embedding_dimensions))
         elif model.dimensions != config.embedding_dimensions:
             raise ValueError(
                 "Embedding model dimension mismatch; generate a schema migration first"
             )
+        total = db.scalar(pending.with_only_columns(func.count(Job.id))) or 0
+    logger.info(
+        "Embedding %d pending jobs on %s, batch size %d",
+        total,
+        config.embedding_device,
+        config.embedding_batch_size,
+    )
+    page = (
+        pending.options(
+            load_only(
+                Job.id,
+                Job.content_hash,
+                Job.title,
+                Job.company_name,
+                Job.location_text,
+                Job.offer_type,
+                Job.description_text,
+                raiseload=True,
+            )
+        )
+        .order_by(Job.id)
+        .limit(EMBED_PAGE_SIZE)
+    )
+    started = time.monotonic()
+    count = processed = 0
+    cursor = None
     while True:
         with session() as db:
-            rows = list(
-                db.scalars(
-                    select(Job)
-                    .outerjoin(
-                        JobEmbedding,
-                        (
-                            (JobEmbedding.job_id == Job.id)
-                            & (JobEmbedding.model_key == config.model_key)
-                        ),
-                    )
-                    .where(
-                        Job.closed_at.is_(None),
-                        or_(
-                            JobEmbedding.job_id.is_(None),
-                            JobEmbedding.content_hash != Job.content_hash,
-                        ),
-                    )
-                    .order_by(Job.id)
-                    .limit(config.embedding_batch_size)
-                )
-            )
+            query = page if cursor is None else page.where(Job.id > cursor)
             batch = [
-                (job.id, job.content_hash, passage(job, config.embedding_input)) for job in rows
+                (job.id, job.content_hash, passage(job, config.embedding_input))
+                for job in db.scalars(query)
             ]
         if not batch:
-            logger.info("Embedding complete: %d jobs updated", count)
-            return count
-        logger.info("Embedding batch of %d jobs (%d updated so far)", len(batch), count)
+            break
+
+        # No open transaction during inference. A later run picks up concurrent
+        # changes behind the cursor and resumes from committed content hashes.
         vectors = encoder.encode([row[2] for row in batch], config.embedding_passage_prefix)
         with session() as db:
-            for (job_id, content_hash, _), vector in zip(batch, vectors, strict=True):
-                current = db.get(Job, job_id)
-                if current is None or current.content_hash != content_hash or current.closed_at:
-                    continue
-                statement = insert(JobEmbedding).values(
-                    job_id=job_id,
-                    model_key=config.model_key,
-                    content_hash=content_hash,
-                    embedding=vector,
-                )
+            # Lock only for the short write transaction. A crawler update must
+            # not slip between the hash check and the upsert.
+            current = dict(
                 db.execute(
-                    statement.on_conflict_do_update(
+                    select(Job.id, Job.content_hash)
+                    .where(Job.id.in_([row[0] for row in batch]), Job.closed_at.is_(None))
+                    .order_by(Job.id)
+                    .with_for_update(read=True)
+                ).all()
+            )
+            rows = [
+                dict(job_id=job_id, model_key=key, content_hash=content_hash, embedding=vector)
+                for (job_id, content_hash, _), vector in zip(batch, vectors, strict=True)
+                if current.get(job_id) == content_hash
+            ]
+            if rows:
+                stmt = insert(JobEmbedding).values(rows)
+                db.execute(
+                    stmt.on_conflict_do_update(
                         index_elements=[JobEmbedding.job_id, JobEmbedding.model_key],
-                        set_={"content_hash": content_hash, "embedding": vector},
+                        set_={
+                            "content_hash": stmt.excluded.content_hash,
+                            "embedding": stmt.excluded.embedding,
+                        },
                     )
                 )
-                count += 1
+        count += len(rows)
+        processed += len(batch)
+        cursor = batch[-1][0]
+        rate = processed / max(time.monotonic() - started, 0.001)
+        eta = timedelta(seconds=round(max(0, total - processed) / rate))
+        logger.info(
+            "Embedding %d/%d processed, %d saved, %.1f jobs/s, ETA %s",
+            processed,
+            total,
+            count,
+            rate,
+            eta,
+        )
+        if len(batch) < EMBED_PAGE_SIZE:
+            break
+    logger.info("Embedding complete: %d saved, %d changed or closed", count, processed - count)
+    return count

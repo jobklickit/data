@@ -141,6 +141,21 @@ SEMANTIC_SEARCH=1 uv run --extra embeddings jobdata prepare-model
 uv run --extra embeddings jobdata postprocess
 ```
 
+To compute only missing and stale vectors on a Mac after a NAS crawl, run
+`make embed-prod` from this directory. This writes to production through
+a private SSH tunnel using `PROD_SSH` from the shell or `.env` and
+`POSTGRES_PASSWORD` from `.env.production`. The model and text format come
+from `.env.production` with project defaults. The model must be cached locally.
+The command uses Apple MPS when available and otherwise uses CPU. Override
+the device or inference batch size with e.g.
+`EMBEDDING_DEVICE=cpu EMBEDDING_BATCH_SIZE=8 make embed-prod`.
+
+Progress includes jobs per second and an ETA based on the initial backlog.
+Each page of up to 256 jobs commits independently. Run the same command
+again after an interruption or to pick up concurrent edits. It skips
+current vectors and leaves deduplication, enrichment and statistics
+snapshots to the regular pipeline. `make dev-prod` remains read-only.
+
 For future full crawls, `make crawl` refreshes the registry and runs both stages.
 
 Set `SEMANTIC_SEARCH=1` in `.env` and run `docker compose up -d` to enable the query
