@@ -230,3 +230,57 @@ def test_json_ld_with_raw_control_characters_still_parses():
     )
     document = parse_document(page, "https://a.example/job/mechaniker/", "Altenberend")
     assert [job.title for job in document.jobs] == ["Mechaniker (m/w/d)"]
+
+
+def test_navigation_reuses_one_tree_and_limits_links(monkeypatch):
+    from jobsearch.sources import schemaorg
+
+    original = schemaorg.BeautifulSoup
+    calls = []
+
+    def parse(*args):
+        calls.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(schemaorg, "LexborHTMLParser", None)
+    monkeypatch.setattr(schemaorg, "BeautifulSoup", parse)
+    body = b'<a href="/jobs/1">One</a>' * 5002
+    parsed, links = schemaorg.parse_page(body, URL, "Registry", links=True)
+    assert not parsed.recognized and len(links) == 5001
+    assert calls == [1]
+
+
+def test_legacy_html_and_microdata_keep_original_parser(monkeypatch):
+    from jobsearch.sources import schemaorg
+
+    def unexpected(content):
+        pytest.fail("Legacy or microdata page reached Lexbor")
+
+    monkeypatch.setattr(schemaorg, "LexborHTMLParser", unexpected)
+    legacy = b'<meta charset="windows-1252"><a href="/jobs/b\xfcro">Office</a>'
+    assert schemaorg.parse_page(legacy, URL, "R", links=True)[1] == ["/jobs/büro"]
+    assert parse_document((FIXTURES / "microdata.html").read_bytes(), URL, "R").recognized
+
+
+def test_lexbor_matches_original_extraction(monkeypatch):
+    from jobsearch.sources import schemaorg
+
+    if schemaorg.LexborHTMLParser is None:
+        pytest.skip("Lexbor is installed in the standalone crawler build")
+    pages = [
+        (FIXTURES / "graph.html").read_bytes(),
+        (FIXTURES.parent / "generic/careers.html").read_bytes(),
+        b'<meta charset="utf-8"><a href="/jobs?x=1&amp;y=2">Job</a>',
+        b'<link rel="canonical" href="/jobs/42">' + document(posting(url=None)),
+        b'<script type="application/ld+json">{</script><a href="/jobs">Jobs</a>',
+        b'<a href="/jobs/1">One</a>' * 5002,
+    ]
+    with monkeypatch.context() as fallback:
+        fallback.setattr(schemaorg, "LexborHTMLParser", None)
+        expected = [schemaorg.parse_page(p, URL, "R", links=True, now=NOW) for p in pages]
+
+    def unexpected(*args):
+        pytest.fail("Eligible HTML fell back to BeautifulSoup")
+
+    monkeypatch.setattr(schemaorg, "BeautifulSoup", unexpected)
+    assert [schemaorg.parse_page(p, URL, "R", links=True, now=NOW) for p in pages] == expected

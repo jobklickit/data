@@ -1,7 +1,9 @@
 """Extract employer-provided JobPosting data without fetching linked JSON-LD contexts."""
 
+import importlib
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time
 from decimal import Decimal, InvalidOperation
@@ -11,6 +13,11 @@ from bs4 import BeautifulSoup, Tag
 
 from jobsearch.sources.base import FeedError, Location, SourceJob
 from jobsearch.sources.urls import safe_url
+
+try:
+    LexborHTMLParser = importlib.import_module("selectolax.lexbor").LexborHTMLParser
+except ModuleNotFoundError:  # Only the standalone crawler image installs selectolax.
+    LexborHTMLParser = None
 
 
 @dataclass
@@ -269,20 +276,85 @@ def _microdata(scope: Tag, depth: int = 0) -> dict:
 
 
 def parse_document(
-    content: bytes, url: str, company: str, *, now: datetime | None = None
+    content: bytes | str, url: str, company: str, *, now: datetime | None = None
 ) -> PostingDocument:
     """Invalid records make completeness uncertain; expired jobs are intentionally omitted."""
+    if isinstance(content, str):
+        content = content.encode()
+    return parse_page(content, url, company, now=now)[0]
+
+
+def parse_page(
+    content: bytes, url: str, company: str, *, links: bool = False, now: datetime | None = None
+) -> tuple[PostingDocument, list[str]]:
+    """Extract navigation links only for non-postings. Never retain a DOM across requests."""
+    # Keep the existing microdata walker and encoding detection for legacy HTML.
+    # Bound the input to Lexbor's eager CSS result lists on unusually large pages.
+    if (
+        LexborHTMLParser is not None
+        and 0 < len(content) <= 2_097_152
+        and b"\x00" not in content
+        and not re.search(rb"itemscope|charset\s*=(?!\s*['\"]?utf-?8)", content, re.I)
+    ):
+        try:
+            tree = LexborHTMLParser(content.decode("utf-8-sig"))
+        except ValueError:
+            pass
+        else:
+            scripts = tree.css('script[type="application/ld+json"]')[:501]
+            canonical = tree.css_first('link[rel="canonical"][href]')
+            document = _extract(
+                [node.text() for node in scripts],
+                canonical.attributes["href"] if canonical is not None else None,
+                url,
+                company,
+                now,
+            )
+            hrefs = []
+            if links and not document.recognized:
+                hrefs = [node.attributes["href"] or "" for node in tree.css("a[href]")[:5001]]
+            return document, hrefs
+
     soup = BeautifulSoup(content, "html.parser")
+    document = parse_soup(soup, url, company, now=now)
+    hrefs = []
+    if links and not document.recognized:
+        hrefs = [str(a.get("href", "")) for a in soup.find_all("a", href=True, limit=5001)]
+    return document, hrefs
+
+
+def parse_soup(
+    soup: BeautifulSoup, url: str, company: str, *, now: datetime | None = None
+) -> PostingDocument:
+    scripts = soup.find_all("script", attrs={"type": "application/ld+json"}, limit=501)
+    canonical = soup.select_one('link[rel="canonical"][href]')
+    return _extract(
+        [script.string or script.get_text() for script in scripts],
+        str(canonical["href"]) if canonical else None,
+        url,
+        company,
+        now,
+        soup,
+    )
+
+
+def _extract(
+    scripts: list[str],
+    canonical: str | None,
+    url: str,
+    company: str,
+    now: datetime | None,
+    soup: BeautifulSoup | None = None,
+) -> PostingDocument:
     result = PostingDocument()
     objects: list[dict] = []
-    scripts = soup.find_all("script", attrs={"type": "application/ld+json"}, limit=501)
     if len(scripts) > 500:
         result.complete = False
         result.warnings.append("structured_script_budget")
     for script in scripts[:500]:
         try:
             # strict=False: CMS output often has raw control characters inside strings.
-            for node in _objects(json.loads(script.string or script.get_text(), strict=False)):
+            for node in _objects(json.loads(script, strict=False)):
                 objects.append(node)
                 if len(objects) >= 20_000:
                     raise FeedError("Structured-data object budget exceeded")
@@ -295,7 +367,7 @@ def parse_document(
         node["@id"]: node for node in objects if isinstance(node.get("@id"), str) and len(node) > 1
     }
     postings = [node for node in objects if _type(node.get("@type"), "JobPosting")]
-    if not postings:
+    if not postings and soup is not None:
         try:
             scopes = soup.find_all(True, attrs={"itemscope": True, "itemtype": True}, limit=2001)
             if len(scopes) > 2000:
@@ -314,10 +386,9 @@ def parse_document(
         postings = postings[:2000]
     result.recognized = bool(postings)
     fallback = url
-    canonical_link = soup.select_one('link[rel="canonical"][href]')
-    if canonical_link:
+    if canonical is not None:
         try:
-            fallback = _url(canonical_link.get("href"), url) or url
+            fallback = _url(canonical, url) or url
         except ValueError:
             result.complete = False
     seen = {}

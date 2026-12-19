@@ -4,10 +4,18 @@ FROM ${PYTHON_IMAGE} AS dependencies
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv export --frozen --no-dev --no-emit-project --no-hashes -o constraints.txt \
+RUN uv export --frozen --no-emit-project --no-hashes -o constraints.txt \
     && uv venv /app/.venv \
     && uv pip install -c constraints.txt httpx 'psycopg[binary]' pydantic-settings \
-        beautifulsoup4 defusedxml pyyaml alembic sqlalchemy pgvector numpy
+        beautifulsoup4 defusedxml pyyaml alembic sqlalchemy pgvector numpy selectolax==0.4.11
+# Exercise the native parser on both image architectures before publishing.
+# Keep pytest and the recorded pages out of the runtime image.
+RUN uv pip install --target /tmp/check -c constraints.txt pytest
+COPY src/jobsearch src/jobsearch
+COPY tests/fixtures tests/fixtures
+COPY tests/test_generic.py tests/test_schemaorg.py tests/test_successfactors.py tests/test_join.py tests/
+RUN .venv/bin/python -c "from selectolax.lexbor import LexborHTMLParser" \
+    && PYTHONPATH=/app/src:/tmp/check .venv/bin/python -m pytest -q tests
 
 FROM ${PYTHON_IMAGE}
 WORKDIR /app

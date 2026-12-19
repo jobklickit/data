@@ -42,6 +42,19 @@ the Docker host. The database account must be able to apply migrations.
 The crawl updates the database, including closing expired listings. Check the
 target database and [source policy](sources.md) before starting.
 
+## HTML parsing
+
+The standalone image installs selectolax and runs the HTML extraction tests
+during the build. Look for `HTML=Lexbor + BeautifulSoup` in the crawl limits log.
+Lexbor reads JSON-LD and navigation links from the same tree on eligible UTF-8
+pages up to 2 MiB. Microdata, legacy encodings, larger pages and SuccessFactors
+use BeautifulSoup. The regular local environment uses BeautifulSoup alone.
+To exercise both paths locally without modifying the project environment, run
+
+```sh
+uv run --with selectolax==0.4.11 python -m pytest -q tests/test_schemaorg.py tests/test_generic.py tests/test_join.py tests/test_successfactors.py
+```
+
 ## How repeat passes save work
 
 The first run applies a migration that backfills open job deadlines and builds

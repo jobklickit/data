@@ -16,7 +16,6 @@ from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import ParseError
 
 import httpx
-from bs4 import BeautifulSoup
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
@@ -31,7 +30,7 @@ from jobsearch.sources.http import (
 )
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.pagetext import text_posting
-from jobsearch.sources.schemaorg import parse_document
+from jobsearch.sources.schemaorg import parse_page
 from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
 
@@ -204,7 +203,9 @@ def _strings(value):
             yield from _strings(item)
 
 
-def _links(content: bytes, current: str, seed: str, data=...) -> tuple[list[str], bool]:
+def _links(
+    content: bytes, current: str, seed: str, data=..., *, hrefs: list[str] | None = None
+) -> tuple[list[str], bool]:
     if data is ...:  # Callers that already parsed pass the result; large indexes parse once.
         data = _json(content)
     if data is not None:
@@ -240,13 +241,10 @@ def _links(content: bytes, current: str, seed: str, data=...) -> tuple[list[str]
             # post/page/category children would otherwise spend the page budget.
             urls.sort(key=lambda url: not JOB_SITEMAP.search(url.rsplit("/", 1)[-1]))
         return urls, len(candidates) > 5000
-    soup = BeautifulSoup(content, "html.parser")
-    candidates = soup.find_all("a", href=True, limit=5001)
-    return [
-        url
-        for anchor in candidates[:5000]
-        if (url := _candidate(str(anchor.get("href", "")), current, seed))
-    ], len(candidates) > 5000
+    if hrefs is None:
+        _, hrefs = parse_page(content, current, "", links=True)
+    urls = [url for href in hrefs[:5000] if (url := _candidate(href, current, seed))]
+    return urls, len(hrefs) > 5000
 
 
 class Generic:
@@ -337,11 +335,17 @@ class Generic:
                 final_url = str(response.url)
                 if _origin(final_url) != _origin(seed):
                     raise CrawlDenied("Generic source redirected outside its registered origin")
+                hrefs = None
                 recognized = False
                 data = _json(content)
                 job_sitemap = _job_sitemap(content, final_url)
                 if not _is_sitemap(content) and data is None:
-                    document = parse_document(content, final_url, company)
+                    document, hrefs = parse_page(
+                        content,
+                        final_url,
+                        company,
+                        links=depth < max_depth and _key(current) not in job_pages,
+                    )
                     recognized = document.recognized
                     warnings.update(document.warnings)
                     closed.update(document.expired_source_ids)
@@ -382,7 +386,7 @@ class Generic:
                     if depth >= max_depth and not recognized:
                         warnings.add("discovery_depth_budget")
                     continue  # Detail pages are leaves, never a springboard into other site areas.
-                links, truncated = _links(content, final_url, seed, data)
+                links, truncated = _links(content, final_url, seed, data, hrefs=hrefs)
                 if truncated:
                     warnings.add("discovery_link_budget")
                 if any(EMPLOYER_INDEX.search(urlsplit(link).path) for link in links):

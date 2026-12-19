@@ -32,6 +32,7 @@ from jobsearch.sources.join import Join
 from jobsearch.sources.lever import Lever
 from jobsearch.sources.personio import Personio
 from jobsearch.sources.recruitee import Recruitee
+from jobsearch.sources.schemaorg import LexborHTMLParser
 from jobsearch.sources.softgarden import Softgarden
 from jobsearch.sources.successfactors import SuccessFactors
 from jobsearch.sources.teamtailor import Teamtailor
@@ -295,9 +296,10 @@ async def crawl_all() -> list[dict]:
         threads = config.crawl_global_concurrency * 2 + config.crawl_db_concurrency + 4
         asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(threads))
         logger.info(
-            "Crawl limits: HTTP=%d, DB=%d",
+            "Crawl limits: HTTP=%d, DB=%d, HTML=%s",
             config.crawl_global_concurrency,
             config.crawl_db_concurrency,
+            "Lexbor + BeautifulSoup" if LexborHTMLParser else "BeautifulSoup",
         )
         started = time.monotonic()
         position = itertools.count(1)
