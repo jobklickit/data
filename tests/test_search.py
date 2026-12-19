@@ -255,6 +255,17 @@ def test_browser_location_requires_finite_coordinates_in_range(values):
         SearchFilters.model_validate(values)
 
 
+def test_public_job_hides_zero_salary_from_older_imports():
+    job = Job(salary_min=0, salary_max=0, salary_currency="EUR", salary_period="month")
+    result = public_job(job)
+    assert result["salary_min"] is result["salary_max"] is None
+    assert result["salary_currency"] is result["salary_period"] is None
+    job.salary_max = 5000
+    result = public_job(job)
+    assert result["salary_min"] is None and result["salary_max"] == 5000
+    assert result["salary_currency"] == "EUR" and result["salary_period"] == "month"
+
+
 def test_metadata_serialization_cannot_include_internal_description_or_vector():
     raw = SourceJob(
         "1",
@@ -642,11 +653,26 @@ def test_company_filters_trim_dedupe_and_match_exact_names_case_insensitively():
         SearchFilters(companies=[f"c{i}" for i in range(21)])
 
 
+def test_broad_regions_only_match_individual_european_countries_for_remote_work():
+    db, ix = an_index(
+        {"countries": ["US", "EU"], "remote": "unknown"},
+        {"countries": ["EU"], "remote": "hybrid"},
+        {"countries": ["EU"], "remote": "onsite"},
+        {"countries": ["EU"], "remote": "remote"},
+        {"countries": ["EU", "AT"]},
+        {"countries": ["US"], "remote": "remote"},
+    )
+    assert passing(db, ix) == [3, 4]
+    assert passing(db, ix, countries=["FR"]) == [3]
+    assert passing(db, ix, include_remote_anywhere=True) == [3]
+    assert passing(db, ix, countries=["ANY"]) == list(range(6))
+
+
 def test_countries_default_to_dach_or_no_location_and_any_lifts_the_restriction():
     db, ix = an_index(
         {"countries": ["DE"]},
         {"countries": ["US", "CH"]},
-        {"countries": ["EU"]},  # "Remote - Europe"
+        {"countries": ["EU"], "remote": "remote"},
         {"countries": []},  # no workplace at all
         {"countries": ["US"]},
         {"countries": [""]},  # only an unknown country

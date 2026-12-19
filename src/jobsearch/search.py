@@ -558,10 +558,13 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
     if "ANY" not in filters.countries:
         # A workplace in a selected country, or no workplace at all (e.g. fully remote
         # without a place); jobs only in an unknown country need "ANY".
-        # "Remote - Europe" (EU) is open to anyone in a European country.
         allowed = ix.no_country.copy()
-        for code in [*filters.countries, *(["EU"] if EUROPE & set(filters.countries) else [])]:
+        for code in filters.countries:
             allowed[ix.countries.get(code, EMPTY)] = True
+        # A regional office label alone says nothing about eligibility in Germany.
+        if EUROPE.intersection(filters.countries):
+            europe = ix.countries.get("EU", EMPTY)
+            allowed[europe] |= ix.remote[europe] == ix.remotes.get("remote", -1)
         passing &= allowed
     # Exact employer names, case-insensitive, as offered by the company suggestions.
     if filters.companies:
@@ -1101,7 +1104,7 @@ def search_many(
 
 def public_job(job: Job) -> dict:
     # Explicit allowlist: never serialize ORM objects/description_text as a response.
-    return {
+    result = {
         key: getattr(job, key)
         for key in (
             "id",
@@ -1126,3 +1129,10 @@ def public_job(job: Job) -> dict:
             "is_staffing_agency",
         )
     }
+    # Older imports can contain zero placeholders from the publisher.
+    for key in ("salary_min", "salary_max"):
+        if result[key] == 0:
+            result[key] = None
+    if result["salary_min"] is None and result["salary_max"] is None:
+        result["salary_currency"] = result["salary_period"] = None
+    return result

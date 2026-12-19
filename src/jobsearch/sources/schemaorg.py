@@ -115,7 +115,7 @@ def _locations(value, references: dict) -> list[Location]:
         if isinstance(country, dict):
             country = country.get("name") or country.get("identifier") or ""
         city = _text(address.get("addressLocality"))
-        if not city:
+        if not city and not _text(country):
             continue
         geo = _resolve(place.get("geo", {}), references)
         geo = geo if isinstance(geo, dict) else {}
@@ -173,7 +173,7 @@ def _money(value) -> Decimal | None:
         number = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         return None
-    return number if number.is_finite() else None
+    return number if number.is_finite() and number != 0 else None
 
 
 def _identity(node: dict, url: str, fallback: str) -> tuple[str, str]:
@@ -203,13 +203,18 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
     if "TELECOMMUTE" in remote.upper():
         remote += " remote"
     locations = _locations(node.get("jobLocation"), references)
-    if not locations and "TELECOMMUTE" in remote.upper():
+    if "TELECOMMUTE" in remote.upper():
+        # A remote posting can name a company office outside the allowed hiring area.
+        requirements = []
         for area in _many(node.get("applicantLocationRequirements")):
             area = _resolve(area, references)
             name = _text(area.get("name")) if isinstance(area, dict) else _text(area)
             if name.casefold() in {"de", "deu", "germany", "deutschland"}:
-                locations = [Location(city="Deutschland", country="DE")]
-                break
+                requirements.append(Location(city="Deutschland", country="DE"))
+            elif name:
+                requirements.append(Location(city=name))
+        if requirements:
+            locations = requirements
     apply_url = None
     for action in _many(node.get("potentialAction")):
         if isinstance(action, dict) and _type(action.get("@type"), "ApplyAction"):

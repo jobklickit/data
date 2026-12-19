@@ -49,7 +49,8 @@ JOBS = text("""
            (extract(epoch FROM j.posted_at) * 1000000)::bigint,
            j.offer_type, j.remote_type, j.entry_level, j.is_staffing_agency IS TRUE,
            'full_time' = ANY (j.employment_type), 'part_time' = ANY (j.employment_type),
-           coalesce(j.salary_min, j.salary_max)::float8, j.salary_currency, j.salary_period,
+           coalesce(nullif(j.salary_min, 0), nullif(j.salary_max, 0))::float8,
+           j.salary_currency, j.salary_period,
            j.countries, j.company_name, lower(j.location_text), lower(j.title),
            j.content_hash, j.opportunity_key
     FROM jobs j WHERE j.closed_at IS NULL

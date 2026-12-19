@@ -27,6 +27,25 @@ def posting(**changes):
     }
 
 
+@pytest.mark.parametrize("quantity", [{"value": "0.00"}, {"minValue": 0.0, "maxValue": 0.0}])
+def test_zero_monthly_salary_is_unknown(quantity):
+    # Softgarden posting 64925236 lists AVR pay but supplies two zero bounds.
+    salary = {
+        "@type": "MonetaryAmount",
+        "currency": "EUR",
+        "value": {"@type": "QuantitativeValue", **quantity, "unitText": "MONTH"},
+    }
+    (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
+    assert job.salary_min is job.salary_max is None
+    assert job.salary_currency is job.salary_period is None
+
+
+def test_zero_salary_placeholder_does_not_hide_a_real_bound():
+    salary = {"value": {"value": 0, "minValue": "0", "maxValue": 5000}}
+    (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
+    assert job.salary_min is None and job.salary_max == 5000
+
+
 def test_graph_arrays_references_addresses_salary_and_explicit_expiry():
     parsed = parse_document((FIXTURES / "graph.html").read_bytes(), URL, "Registry", now=NOW)
     assert parsed.recognized and parsed.complete
@@ -110,6 +129,23 @@ def test_remote_country_restriction_retains_no_invented_coordinates():
     assert "remote" in job.remote_hint
     assert job.locations[0].city == "Deutschland" and job.locations[0].country == "DE"
     assert job.locations[0].lat is None and job.locations[0].street_address is None
+
+
+def test_remote_applicant_countries_outside_germany_are_retained():
+    node = posting(
+        jobLocationType="TELECOMMUTE",
+        jobLocation={"address": {"addressLocality": "Berlin", "addressCountry": "DE"}},
+        applicantLocationRequirements=[
+            {"@type": "Country", "name": "United States"},
+            {"@type": "Country", "name": "Canada"},
+        ],
+    )
+    [job] = parse_job_postings(document(node), URL, "Registry")
+    assert [loc.city for loc in job.locations] == ["United States", "Canada"]
+    [job] = parse_job_postings(
+        document(posting(jobLocation={"address": {"addressCountry": "US"}})), URL, "Registry"
+    )
+    assert [loc.country for loc in job.locations] == ["US"]
 
 
 def test_text_address_keeps_place_and_postal_code():

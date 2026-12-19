@@ -44,6 +44,7 @@ class Teamtailor:
                         )
                         for place in item.findall(f"{TT}locations/{TT}location")
                         if place.findtext(f"{TT}city", "").strip()
+                        or place.findtext(f"{TT}country", "").strip()
                     ],
                     offer_hint=" ".join(
                         item.findtext(f"{TT}{key}") or "" for key in ("department", "role")

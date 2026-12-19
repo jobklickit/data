@@ -50,7 +50,7 @@ class Recruitee:
                             region=place.get("state") or None,
                         )
                         for place in places
-                        if place.get("city")
+                        if place.get("city") or place.get("country_code")
                     ],
                     employment_hint=offer.get("employment_type_code") or "",
                     offer_hint=" ".join(

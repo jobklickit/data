@@ -107,7 +107,8 @@ def sample(size: int) -> dict:
             text("""
             SELECT id FROM jobs
             WHERE closed_at IS NULL
-              AND (countries = '{}' OR countries && ARRAY['DE','AT','CH','EU']::varchar[])
+              AND (countries = '{}' OR countries && ARRAY['DE','AT','CH']::varchar[]
+                   OR (remote_type = 'remote' AND 'EU' = ANY(countries)))
             ORDER BY md5(id::text), id
             """),
             execution_options={"stream_results": True},

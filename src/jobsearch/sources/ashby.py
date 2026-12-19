@@ -12,7 +12,7 @@ import re
 import httpx
 
 from jobsearch.ingestion.geocode import country_code, country_in_text
-from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, SourceJob
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 from jobsearch.sources.schemaorg import parse_job_postings
 
 logger = logging.getLogger(__name__)
@@ -31,12 +31,20 @@ def listing(content: bytes) -> tuple[str, list[dict]]:
     return (data.get("organization") or {}).get("name") or "", posts
 
 
+def _places(post: dict) -> list[str]:
+    return [
+        place["locationName"]
+        for place in [post, *(post.get("secondaryLocations") or [])]
+        if place.get("locationName")
+    ]
+
+
 def abroad(post: dict) -> bool:
-    """Every place the listing names is in a named non-DACH country ("Remote - US")."""
-    names = [post.get("locationName") or ""]
-    names += [place.get("locationName") or "" for place in post.get("secondaryLocations") or []]
-    codes = [country_in_text(name) for name in names]
-    return all(code and country_code(code) is None for code in codes)
+    """Leave broad regions to the search filter after checking the detail's remote status."""
+    codes = [country_in_text(name) for name in _places(post)]
+    return bool(codes) and all(
+        code and code != "EU" and country_code(code) is None for code in codes
+    )
 
 
 class Ashby:
@@ -57,6 +65,8 @@ class Ashby:
                 logger.info("%s: no usable posting for Ashby job %s", company, post.get("id"))
                 complete = False
                 continue
+            if not posting.locations:
+                posting.locations = [Location(city=name) for name in _places(post)]
             posting.source_job_id = post["id"]
             posting.canonical_url = f"{base}/{post['id']}"
             posting.remote_hint = posting.remote_hint or (

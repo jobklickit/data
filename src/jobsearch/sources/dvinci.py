@@ -52,7 +52,9 @@ class DVinci:
                         for key in ("introduction", "tasks", "profile", "weOffer", "closingText")
                     ),
                     canonical_url=item["jobPublicationURL"],
-                    locations=[location for location in locations if location.city],
+                    locations=[
+                        location for location in locations if location.city or location.country
+                    ],
                     employment_hint=_names(opening.get("workingTimes")),
                     offer_hint=" ".join(
                         (_names(opening.get("targetGroups")), _names(opening.get("categories")))

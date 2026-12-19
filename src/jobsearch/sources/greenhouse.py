@@ -21,11 +21,15 @@ class Greenhouse:
                 continue  # Talent pools are not vacancies.
             if "content" not in r:
                 raise FeedError("Greenhouse feed must include content=true")
-            offices = r.get("offices", [])
-            # Greenhouse sends null office/location names; an empty city is simply unknown.
-            locations = [Location(city=o.get("location") or o.get("name") or "") for o in offices]
-            if not any(location.city for location in locations):
-                locations = [Location(city=(r.get("location") or {}).get("name") or "")]
+            # A board office can be a whole region ("Europe") for a London vacancy.
+            advertised = (r.get("location") or {}).get("name") or ""
+            names = [part.strip() for part in advertised.split(";") if part.strip()]
+            # A work model alone does not supersede the office's country restriction.
+            mode = advertised.strip().casefold()
+            if not names or mode in {"remote", "hybrid", "on-site", "onsite"}:
+                offices = [o.get("location") or o.get("name") for o in r.get("offices") or []]
+                names = [office for office in offices if office] or names
+            locations = [Location(city=name) for name in dict.fromkeys(names or [""])]
             jobs.append(
                 SourceJob(
                     source_job_id=str(r["id"]),
@@ -34,6 +38,7 @@ class Greenhouse:
                     description=r["content"],
                     canonical_url=r["absolute_url"],
                     locations=locations,
+                    remote_hint=mode if mode in {"remote", "hybrid"} else "",
                     posted_at=datetime.fromisoformat(r["first_published"].replace("Z", "+00:00"))
                     if r.get("first_published")
                     else None,

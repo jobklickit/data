@@ -64,6 +64,31 @@ def test_not_modified_is_explicit_and_not_empty_board():
     assert result.complete
 
 
+def test_greenhouse_prefers_advertised_locations_over_regional_offices():
+    job = {
+        "id": 4423494009,
+        "title": "Senior / Principal Computational Biologist, AI Safety",
+        "content": "<p>Text</p>",
+        "absolute_url": "https://job-boards.greenhouse.io/lilasciences/jobs/4423494009",
+        "location": {"name": "Cambridge, MA USA; London, UK; San Francisco, CA USA"},
+        "offices": [{"name": "Europe"}],
+    }
+    [parsed] = Greenhouse.parse({"jobs": [job]}, "Lila Sciences")
+    assert [loc.city for loc in parsed.locations] == [
+        "Cambridge, MA USA",
+        "London, UK",
+        "San Francisco, CA USA",
+    ]
+    job["location"] = {"name": " "}
+    [parsed] = Greenhouse.parse({"jobs": [job]}, "Lila Sciences")
+    assert [loc.city for loc in parsed.locations] == ["Europe"]
+    job["location"] = {"name": "Remote"}
+    job["offices"] = [{"location": "United States"}]
+    [parsed] = Greenhouse.parse({"jobs": [job]}, "x")
+    assert [loc.city for loc in parsed.locations] == ["United States"]
+    assert parsed.remote_hint == "remote"
+
+
 def test_greenhouse_null_location_names_become_unknown_not_errors():
     from jobsearch.ingestion.geocode import supported_locations
     from jobsearch.sources.greenhouse import Greenhouse

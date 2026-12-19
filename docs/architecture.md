@@ -179,7 +179,9 @@ city point), and country names in the text ("Remote - United States"). A job who
 workplaces all lie outside Europe is skipped before normalization and embedding; jobs
 with an unknown or missing workplace are kept as possibly European. `countries` (default
 `DE`, `AT`, `CH`) then selects jobs with a workplace in those countries or with no
-workplace at all; `ANY` shows all stored (European) jobs.
+workplace at all. Europe-wide regions also match individual European countries when
+the job explicitly allows remote work. Country-only restrictions apply even without
+a city. `ANY` shows all stored jobs.
 To save crawl effort, a board whose open jobs are all outside Europe (known non-European
 countries only) is rechecked weekly instead of every crawl; unknown or missing workplaces
 count as possibly European.

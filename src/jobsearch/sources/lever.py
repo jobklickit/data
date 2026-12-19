@@ -39,11 +39,11 @@ class Lever:
                     # attached when the posting names a single place.
                     locations=[
                         Location(
-                            city=place,
+                            city=place or "",
                             country=(job.get("country") or "") if len(places) == 1 else "",
                         )
                         for place in places
-                        if place
+                        if place or (len(places) == 1 and job.get("country"))
                     ],
                     employment_hint=categories.get("commitment") or "",
                     offer_hint=categories.get("commitment") or "",

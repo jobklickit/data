@@ -162,8 +162,7 @@ FOREIGN_CODES = {
     "u.s.": "US",
     "u.s.a.": "US",
     "north america": "US",
-    # Regions a posting names that contain all of Europe: stored as "EU", matched by
-    # every European country filter.
+    # Broad regions match individual European countries only for remote jobs.
     "europe": "EU",
     "europa": "EU",
     "european union": "EU",
@@ -553,6 +552,11 @@ def job_locations(db: Session, locations: list[Location]) -> list[Location]:
     the text names, or none. Nothing is dropped here; search filters by country instead."""
     result = []
     for loc in locations:
+        # Country-only remote restrictions must not turn into placeless vacancies.
+        if loc.country and not (loc.city or "").strip():
+            code = country_code(loc.country) or foreign_code(loc.country)
+            result.append(Location(city=loc.country, country=code))
+            continue
         resolved = supported_locations(db, [loc])
         # A DACH country without a point: the place may sit inside the text, as for a
         # country-less one ("Germany - Frankfurt am Main", "Munich (Hybrid)").

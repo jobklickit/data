@@ -157,7 +157,9 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
             employment.append(kind)
     # Resolved (DACH) places first, then every other office the source names, so a job
     # listed for "Dänemark Remote; Bremen; Rom, Italien" isn't shown as a Bremen job.
-    offices = [clean_text(loc.city, remove_contact_sections=False) for loc in job.locations]
+    offices = [
+        clean_text(loc.city or loc.country, remove_contact_sections=False) for loc in job.locations
+    ]
     dach = [loc.city for loc in locations if loc.country in COUNTRIES]
     others = [office for office in offices if office and office.split(",")[0].strip() not in dach]
     location_text = "; ".join(dict.fromkeys(dach + others))

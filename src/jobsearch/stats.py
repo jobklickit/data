@@ -81,10 +81,16 @@ def index_summary(db: Session) -> dict:
         .exists()
     )
     open_job = Job.closed_at.is_(None)
-    # Same rule as the default search: a DACH workplace, or no workplace at all.
+    # Same rule as the default search, including Europe-wide remote work.
     in_dach = (
         select(JobLocation.id)
-        .where(JobLocation.job_id == Job.id, JobLocation.country.in_(COUNTRIES))
+        .where(
+            JobLocation.job_id == Job.id,
+            or_(
+                JobLocation.country.in_(COUNTRIES),
+                and_(JobLocation.country == "EU", Job.remote_type == "remote"),
+            ),
+        )
         .exists()
     )
     placeless = ~select(JobLocation.id).where(JobLocation.job_id == Job.id).exists()

@@ -3,6 +3,28 @@ from datetime import UTC, datetime
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 
 
+def _locations(job: dict) -> list[Location]:
+    places = job.get("locations") or [job]
+    locations = []
+    for place in places:
+        if place.get("hidden"):
+            continue
+        city = (place.get("city") or "").strip()
+        country = place.get("countryCode") or place.get("country_code") or place.get("country")
+        if not country and len(places) == 1 and not job.get("hidden"):
+            country = job.get("countryCode") or job.get("country_code") or job.get("country")
+        if city or country:
+            locations.append(
+                Location(
+                    city=city,
+                    postal_code=place.get("zip_code") or None,
+                    country=country or "",
+                    region=place.get("region") or place.get("state") or None,
+                )
+            )
+    return locations
+
+
 class Workable:
     """`https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true`: published jobs."""
 
@@ -19,7 +41,6 @@ class Workable:
         company = data.get("name") or company
         jobs = []
         for job in data["jobs"]:
-            places = [p for p in job.get("locations") or [job] if not p.get("hidden")]
             published = job.get("published_on") or job.get("created_at")
             jobs.append(
                 SourceJob(
@@ -29,16 +50,7 @@ class Workable:
                     description=job.get("description") or "",
                     canonical_url=job["url"],
                     apply_url=job.get("application_url"),
-                    locations=[
-                        Location(
-                            city=place["city"],
-                            postal_code=place.get("zip_code") or None,
-                            country=place.get("countryCode") or place.get("country") or "",
-                            region=place.get("region") or place.get("state") or None,
-                        )
-                        for place in places
-                        if place.get("city")
-                    ],
+                    locations=_locations(job),
                     employment_hint=job.get("employment_type") or "",
                     offer_hint=" ".join(
                         job.get(key) or "" for key in ("employment_type", "experience", "function")

@@ -4,6 +4,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
+from jobsearch.ingestion.geocode import job_locations
 from jobsearch.sources import commoncrawl
 from jobsearch.sources.ashby import Ashby
 from jobsearch.sources.commoncrawl import boards, vendor_feed
@@ -155,6 +156,45 @@ def test_teamtailor_item_maps_fields():
         Teamtailor.parse(b"<html/>", "x")
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"locations": [{"city": None, "countryCode": "US"}]},
+        {"country": "United States"},
+        {"locations": [{"city": ""}], "country": "United States"},
+        {"locations": [{"country_code": "US"}]},
+    ],
+)
+def test_workable_remote_us_is_not_placeless(fields):
+    job = {
+        "shortcode": "EB2663D292",
+        "title": "Preclinical Scientist, AI Expert",
+        "url": "https://apply.workable.com/weekday-1/j/EB2663D292",
+        "telecommuting": True,
+        **fields,
+    }
+    [parsed] = Workable.parse({"jobs": [job]}, "Weekday")
+    assert parsed.remote_hint == "remote"
+    assert [loc.country for loc in job_locations(None, parsed.locations)] == ["US"]
+
+
+def test_country_only_restrictions_survive_other_feeds():
+    [recruitee] = Recruitee.parse(
+        {"offers": [{**OFFER, "locations": [{"country_code": "US"}]}]}, "x"
+    )
+    [dvinci] = DVinci.parse(
+        [{**PUBLICATION, "jobOpening": {"locations": [{"country": {"isoA2": "US"}}]}}], "x"
+    )
+    [teamtailor] = Teamtailor.parse(
+        TEAMTAILOR.replace(b"Berlin", b"").replace(b"Germany", b"United States"), "x"
+    )
+    [lever] = Lever.parse(
+        [{"id": "1", "text": "Engineer", "hostedUrl": "https://example.org", "country": "US"}], "x"
+    )
+    for job in [recruitee, dvinci, teamtailor, lever]:
+        assert [loc.country for loc in job_locations(None, job.locations)] == ["US"]
+
+
 def test_workable_job_maps_fields_and_skips_hidden_locations():
     [job] = Workable.parse(
         {
@@ -287,6 +327,24 @@ def test_ashby_reads_listing_and_skips_postings_placed_abroad():
     [job] = result.jobs
     assert (job.source_job_id, job.company_name, job.remote_hint) == ("de1", "Beispiel", "remote")
     assert result.complete
+
+
+def test_ashby_preserves_remote_europe_when_detail_omits_location():
+    board = b"""<script>window.__appData = {"jobBoard": {"jobPostings": [
+        {"id": "eu1", "locationName": "Europe", "workplaceType": "Remote"}
+    ]}};
+    </script>"""
+    detail = b"""<script type="application/ld+json">{"@type": "JobPosting",
+        "title": "Engineer", "description": "Build software."}</script>"""
+
+    class Fetch:
+        async def get(self, url, headers=None):
+            return httpx.Response(200, content=detail if url.endswith("/eu1") else board)
+
+    result = asyncio.run(Ashby().crawl(Fetch(), "https://jobs.ashbyhq.com/beispiel", "x"))
+    [job] = result.jobs
+    assert job.remote_hint == "remote"
+    assert [loc.city for loc in job.locations] == ["Europe"]
 
 
 def test_discovery_registers_lever_and_ashby_boards():
