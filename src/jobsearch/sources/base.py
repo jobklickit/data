@@ -49,6 +49,8 @@ class CrawlResult:
     closed_source_ids: list[str] = field(default_factory=list)
     closed_urls: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    listing_hashes: dict[str, str] = field(default_factory=dict)
+    reused_source_ids: set[str] = field(default_factory=set)
 
 
 class Fetcher(Protocol):

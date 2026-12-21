@@ -871,3 +871,33 @@ def test_bulk_ingestion_deadline_replacement_and_stability(db):
     assert store.expire_stored_sources(db, now=deadline) == 1
     assert source.closed_at is None
     assert db.get(JobSource, (company.id, "1")).closed_at == deadline
+
+
+def test_join_reuse_preserves_membership_without_extending_detail_age(db):
+    from jobsearch.ingestion.crawl import recent_join_details
+
+    company = make_company(db, "join")
+
+    def save(result):
+        crawl = CrawlRun(company_id=company.id, scope=company.board_url)
+        db.add(crawl)
+        db.flush()
+        summary = persist(db, company, crawl, result)
+        db.flush()
+        db.expire_all()
+        return summary
+
+    save(CrawlResult([source_job(), source_job("two")], True, listing_hashes={"one": "hash"}))
+    assert recent_join_details(db, company.id, 72) == {"one": "hash"}
+    assert recent_join_details(db, company.id, 0) == {}
+    one = db.scalar(select(JobSource).where(JobSource.source_job_id == "one"))
+    before = one.snapshot["join_listing"]["checked"]
+    summary = save(CrawlResult([], True, reused_source_ids={"one"}))
+    assert summary["seen"] == summary["accepted"] == 1
+    assert one.closed_at is None and one.snapshot["join_listing"]["checked"] == before
+    assert db.scalar(select(JobSource).where(JobSource.source_job_id == "two")).closed_at
+    one.snapshot = {**one.snapshot, "join_listing": {"checked": "2020-01-01", "digest": "hash"}}
+    db.flush()
+    assert recent_join_details(db, company.id, 72) == {}
+    save(CrawlResult([source_job()], True, listing_hashes={"one": "updated"}))
+    assert recent_join_details(db, company.id, 72) == {"one": "updated"}

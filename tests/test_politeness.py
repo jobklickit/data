@@ -592,3 +592,32 @@ def test_every_403_is_filed_as_forbidden(no_network):
     gone = httpx.HTTPStatusError("", request=request, response=httpx.Response(404))
     codes = [failure_code(exc) for exc in (asyncio.run(run()), page, gone)]
     assert codes == ["Forbidden", "Forbidden", "HTTPStatusError"]
+
+
+def test_personio_cooldown_shared_across_tenants_but_robots_are_separate(no_network):
+    from jobsearch.sources.http import Throttled
+
+    paths = []
+
+    def handle(request):
+        paths.append(str(request.url))
+        if request.url.host.startswith("one."):
+            return httpx.Response(429, headers={"Retry-After": "120"})
+        return httpx.Response(200, text="User-agent: *\nAllow: /")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            for host in ("one.jobs.personio.com", "two.jobs.personio.de"):
+                with pytest.raises(Throttled):
+                    await client.get(f"https://{host}/xml")
+            assert paths == ["https://one.jobs.personio.com/robots.txt"]
+            await client.get("https://example.org/xml")
+            assert client.personio.interval == 1
+            client.personio.next_start = 0
+            await client.get("https://two.jobs.personio.de/xml")
+            assert paths[-2] == "https://two.jobs.personio.de/robots.txt"
+            for _ in range(18):
+                client.personio.success()
+            assert client.personio.interval == 0.8
+
+    asyncio.run(run())

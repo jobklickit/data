@@ -151,12 +151,18 @@ uses CPU with batches of 16. To reduce GPU memory use, run
 `EMBEDDING_BATCH_SIZE=16 make embed-prod`.
 
 On macOS, `caffeinate -i` prevents idle sleep during the run, including retries.
-The display can sleep. Keep the lid open. If SSH disconnects or PostgreSQL
+The launcher warns at startup if the Mac is on battery. Keep the lid open
+and connect power to avoid low-battery sleep. The display can sleep. If SSH disconnects or PostgreSQL
 reports a temporary failure, the launcher reopens the tunnel and starts a fresh
 pass over pending jobs. It retries six times after 5, 10, 20, 40, 80 and 160
 seconds. Ctrl+C stops the launcher and its children.
 
-Progress includes jobs per second and an ETA based on the initial backlog.
+Progress reports the overall rate and ETA followed by the latest page's rate
+and elapsed seconds for each step. DB read includes preparing the job text.
+Encode includes tokenization, all inference batches and conversion to CPU lists.
+DB validation includes waiting for locks and checking for concurrent changes.
+Write includes serialization and the upsert. Commit includes transaction and
+session cleanup. Database timings include network latency through the tunnel.
 Each page of up to 256 jobs commits independently. Run the same command
 again after an interruption or to pick up concurrent edits. It skips
 current vectors and leaves deduplication, enrichment and statistics

@@ -417,6 +417,8 @@ def test_overview_pages_are_no_postings():
 
     # Titles from production's top results (Nov 2026).
     for title, url in [
+        ("Lehrberufe - Karriere", "https://karriere.caverion.at/ausbildung/lehrberufe/"),
+        ("Unsere Ausbildungsberufe", KITA + "/ausbildung/"),
         ("Stellen bei compassio", "https://karriere.compassio.de/stellen/"),
         ("Aktuelle Stellenangebote", "https://karriere.tegeler-gruppe.de/stellenangebote/"),
         ("Stellenangebote Pflege- & Funktionsdienst", "https://karriere.skbs.de/jobs/pflege"),
@@ -434,6 +436,7 @@ def test_overview_pages_are_no_postings():
         ("Jobs im Lager (w|m|d)", KITA + "/job/2"),
         ("Erzieherinnen bzw. Erzieher (w, m, d) mit staatlicher Anerkennung", KITA + "/job/3"),
         ("Stellvertretende Kitaleitung", KITA + "/stellen/kitaleitung"),
+        ("Lehrberuf Elektrotechnik", KITA + "/lehrberufe/elektrotechnik/"),
         ("Hausmeister", KITA + "/karriere/hausmeister"),
         ("Minijob im Service", KITA + "/jobs/minijob"),
         ("Steuerassistenz – Mühlviertler Alm Jobs", KITA + "/jobs/steuerfachassistenz/"),
@@ -706,3 +709,59 @@ def test_excess_advertised_sitemaps_prevent_extended_backoff():
     result = asyncio.run(Generic().crawl(fetcher, seed, "Example"))
     assert fetcher.calls == maps[:5] + [seed]
     assert "discovery_sitemap_budget" in result.warnings
+
+
+def test_classification_depends_on_content_not_overview_slugs():
+    from jobsearch.sources.pagetext import classify_page
+
+    for url in [
+        "https://karriere.caverion.at/ausbildung/lehrberufe/",
+        "https://persowerk.com/cs/blog/test-job/bewerben-uebersicht-cz/",
+        "https://karriere.heldele.de/ausbildung-studium/ausbildung",
+        "https://example.org/jobs/123",
+    ]:
+        body = "<p>" + "Elektrotechnik " * 30 + "</p>"
+        overview = "<title>Ausbildung</title><h2>Koch (m/w/d)</h2><h2>PTA (m/w/d)</h2>" + body
+        assert classify_page(overview.encode(), url, "Test").kind == "overview"
+        related = '<a href="/job/1">Koch (m/w/d)</a><a href="/job/2">PTA (m/w/d)</a>'
+        vacancy = (
+            "<title>Karriere als Elektriker</title><h1>Karriere als Elektriker</h1>"
+            "<h2>Ihre Aufgaben</h2>" + body + "<h2>Ihr Profil</h2>" + body + related
+        )
+        assert classify_page(vacancy.encode(), url, "Test").kind == "vacancy"
+        assert (
+            classify_page(("<title>Ausbildung</title>" + body).encode(), url, "Test").kind
+            == "uncertain"
+        )
+
+
+def test_overview_follows_scoped_links_and_uncertainty_keeps_existing_jobs():
+    sitemap = KITA + "/job-sitemap.xml"
+    index = KITA + "/ausbildung-studium/ausbildung"
+    weak = KITA + "/jobs/weak"
+    short = KITA + "/jobs/short"
+    placeholder = KITA + "/cs/blog/test-job/bewerben-uebersicht-cz/"
+    detail = KITA + "/jobs/1"
+    urls = [index, weak, short, placeholder]
+    pages = {
+        sitemap: (
+            "<urlset>" + "".join(f"<url><loc>{u}</loc></url>" for u in urls) + "</urlset>"
+        ).encode(),
+        index: b'<title>Ausbildung</title><a href="/jobs/1">PTA (m/w/d)</a>'
+        b'<a href="https://elsewhere.org/job/2">Koch (m/w/d)</a>',
+        weak: b"<title>Info</title>" + b"Unser Team " * 40,
+        short: b"<title>Ingenieur (m/w/d)</title>Loading...",
+        placeholder: job_body("test", title="Test Job", url=placeholder),
+        detail: job_body("real", url=detail),
+    }
+    known = {index: "old", weak: "weak", short: "short", placeholder: "test"}
+    result = asyncio.run(Generic().crawl(RecordedFetcher(pages, known), sitemap, "Firma"))
+    assert [job.canonical_url for job in result.jobs] == [detail]
+    assert result.closed_source_ids == ["old", "test"]
+    assert {"text_uncertain_weak_evidence", "text_uncertain_insufficient_text"} <= set(
+        result.warnings
+    )
+    pages[placeholder] = job_body("real", title="Test Engineer", url=placeholder)
+    pages[index] = job_body("second", url=detail)
+    result = asyncio.run(Generic().crawl(RecordedFetcher(pages), sitemap, "Firma"))
+    assert {job.canonical_url for job in result.jobs} == {detail, placeholder}

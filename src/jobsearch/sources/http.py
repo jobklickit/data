@@ -77,6 +77,45 @@ async def resolve(url: str) -> None:
 SHARED_PLATFORMS = (".softgarden.io",)
 
 
+def personio_host(url: str) -> bool:
+    return (urlsplit(url).hostname or "").endswith((".jobs.personio.de", ".jobs.personio.com"))
+
+
+class PersonioPace:
+    """Space starts across tenants without sharing robots policies or access denials."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.interval = 0.5
+        self.next_start = 0.0
+        self.successes = 0
+
+    async def acquire(self):
+        async with self.lock:
+            while True:
+                deadline = self.next_start
+                remaining = deadline - time.monotonic()
+                if remaining > 60:
+                    raise Throttled("Personio cooldown exceeds one minute")
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+                # An in-flight response can extend the cooldown while we sleep.
+                if deadline == self.next_start:
+                    self.next_start = time.monotonic() + self.interval
+                    return
+
+    def throttle(self, wait: float):
+        self.successes = 0
+        self.interval = min(8.0, self.interval * 2)
+        self.next_start = max(self.next_start, time.monotonic() + max(self.interval, wait))
+
+    def success(self):
+        self.successes += 1
+        if self.successes >= 20:
+            self.interval = max(0.5, self.interval * 0.8)
+            self.successes = 0
+
+
 def politeness_slot(origin: str) -> str:
     """The key requests queue on: the origin, or the platform its tenants share."""
     host = urlsplit(origin).hostname or ""
@@ -147,6 +186,7 @@ class PoliteClient:
         self.validators = validators
         self.requests_timed = 0
         self.request_wait = self.dns_time = self.transfer_time = 0.0
+        self.personio = PersonioPace()
         self.global_limit = asyncio.Semaphore(config.crawl_global_concurrency)
         self.locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.next_request: dict[str, float] = defaultdict(float)
@@ -187,6 +227,8 @@ class PoliteClient:
                 raise PlatformBlocked(f"{slot} answered 403 earlier in this crawl")
             delay = max(0, self.next_request[slot] - time.monotonic())
             await asyncio.sleep(delay)
+            if personio_host(origin):
+                await self.personio.acquire()
             async with self.global_limit:
                 resolving = time.monotonic()
                 self.requests_timed += 1
@@ -269,7 +311,12 @@ class PoliteClient:
     async def _request_with_retries(self, url: str, headers: dict[str, str]) -> httpx.Response:
         for attempt in range(4):
             response = await self._request(url, headers)
-            if response.status_code not in (429, 502, 503, 504) or attempt == 3:
+            shared = personio_host(url)
+            if shared and response.status_code in (200, 304):
+                self.personio.success()
+            if response.status_code not in (429, 502, 503, 504):
+                return response
+            if attempt == 3 and not (shared and response.status_code == 429):
                 return response
             retry = response.headers.get("Retry-After", "")
             try:
@@ -279,6 +326,10 @@ class PoliteClient:
                     wait = (parsedate_to_datetime(retry) - datetime.now(UTC)).total_seconds()
                 except (ValueError, TypeError):
                     wait = 2**attempt + random.random()
+            if shared and response.status_code == 429:
+                self.personio.throttle(wait)
+                if attempt == 3:
+                    return response
             if not 0 <= wait <= 60:
                 raise Throttled("Invalid or long source cooldown; retry a later crawl")
             await asyncio.sleep(wait)

@@ -142,6 +142,22 @@ def run_embeddings(host, password, production, mps_available):
             time.sleep(delay)
 
 
+def warn_on_battery():
+    try:
+        power = subprocess.run(
+            ["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3, check=True
+        )
+    except (OSError, subprocess.SubprocessError):
+        print("Could not check power source. Keep the Mac plugged in.", file=sys.stderr)
+        return
+    if "Battery Power" in power.stdout:
+        print(
+            "Warning: running on battery. Plug in your Mac for long embedding runs. "
+            "Low battery can put it to sleep even with caffeinate.",
+            file=sys.stderr,
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--embed", action="store_true", help="Write pending production embeddings")
@@ -156,6 +172,7 @@ def main():
 
         with ExitStack() as stack:
             if sys.platform == "darwin":
+                warn_on_battery()
                 stack.enter_context(process(["caffeinate", "-i", "-w", str(os.getpid())]))
             run_embeddings(host, password, production, torch.backends.mps.is_available())
         return

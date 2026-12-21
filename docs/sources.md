@@ -257,8 +257,18 @@ Switzerland, and the adapter read 11 postings for `hurra`, equal to its three li
 The sitemap's `lastmod` says nothing about open jobs. The job sitemaps
 (`sitemap-jobs-index.xml`) still answer with a Cloudflare challenge and are not used.
 The embedded job list (`__NEXT_DATA__`, 5 per page) leads to job pages with JSON-LD.
-All JOIN companies share one host and its two-second interval, and every job page is
-read again on each crawl, so the JOIN lane takes most of a day.
+All JOIN companies share one host and its two-second interval. Each visit reads all
+listing pages within the crawl budget. An open, unexpired posting can reuse its last
+detail read when the board URL and full listing entry still match. Reuse never extends
+the original check time. The next visit after 48 hours fetches the detail again, or
+sooner if `CRAWL_STABLE_MAX_HOURS` is lower. Zero disables reuse. Description edits
+absent from the listing can remain unseen until that refresh. Incomplete listings
+do not close missing jobs.
+
+Personio tenants on both domains share a worker queue and a minimum interval of 0.5
+seconds between requests. A 429 doubles the interval up to eight seconds and shares
+the retry deadline. Each 20 successful responses reduce the interval by 20 percent
+down to the minimum. Each tenant retains its own robots policy and crawl delay.
 
 ### Aggregators and exclusions
 
@@ -299,6 +309,14 @@ list them, plus the start page, in a plain `sitemap.xml`. Since November 2026 su
 counts as a job sitemap: its pages are read as text and its listing closes postings it no
 longer lists. Their root often redirects to a login that robots.txt disallows, so the board
 URL is the sitemap. Caritasverband Hamm (checked 2026-11-05) is registered that way.
+
+For eligible sitemap pages without JobPosting markup, the crawler compares the title,
+main headings, role links, application links and evidence of duties or requirements.
+A clear overview can retire an old posting at that URL. Its links go through the usual
+origin, scope, depth and page limits. Weak or incomplete evidence produces a
+`text_uncertain_*` warning and leaves an existing posting alone. Exact placeholder
+titles such as “Test Job” are excluded even in structured data. No additional inference
+service is required.
 
 Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
 `/entfernen`. Both pages open a prefilled email to the contact address; nothing is

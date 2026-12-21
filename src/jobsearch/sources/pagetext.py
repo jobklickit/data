@@ -8,9 +8,11 @@ the main text and a postcode+city the text states. Never site-specific selectors
 import html
 import json
 import re
+from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 from jobsearch.sources.base import Location, SourceJob
 from jobsearch.sources.schemaorg import _objects, _type
@@ -35,13 +37,49 @@ POSTCODE = re.compile(
 )
 
 
-# An overview of many jobs, not one: "Stellenangebote | Klinikum", "Stellen bei compassio",
-# "Buchhalter Jobs | WochenSpiegel", "Pflege-Jobs in Harz Jobbörse", "Offene Stellen".
-LISTING_TITLE = re.compile(
-    r"stellenangebote|stellenanzeigen|jobangebote|jobbörse|stellenmarkt|stellenportal|jobsuche"
-    r"|\bjobs\b|^(?:aktuelle |offene |freie |unsere |alle )?(?:stellen|karriere|vakanzen)\b",
-    re.I,
+# A title is one clue. A detailed role description can outweigh generic site branding.
+LISTING_WORDS = {
+    "stellenangebote",
+    "stellenanzeigen",
+    "jobangebote",
+    "jobbörse",
+    "stellenmarkt",
+    "stellenportal",
+    "jobsuche",
+    "jobs",
+    "stellen",
+    "vakanzen",
+    "lehrberufe",
+    "ausbildungsberufe",
+}
+TASKS = re.compile(r"\b(aufgaben|tätigkeiten|verantwortlichkeiten|responsibilities|duties)\b", re.I)
+PROFILE = re.compile(
+    r"\b(profil|anforderungen|qualifikationen|requirements|qualifications)\b", re.I
 )
+APPLY = re.compile(r"\b(bewerben|bewerbung starten|apply(?: now)?)\b", re.I)
+HIRING = re.compile(r"\b(wir suchen|wir stellen ein|we are hiring|we['’]re looking for)\b", re.I)
+
+
+def placeholder_title(title: str) -> bool:
+    head = SEPARATOR.split(title)[0].casefold()
+    return " ".join(head.replace("-", " ").split()) in {
+        "test job",
+        "testjob",
+        "teststelle",
+        "testanzeige",
+        "dummy job",
+        "lorem ipsum",
+    }
+
+
+@dataclass
+class PageDecision:
+    kind: Literal["vacancy", "overview", "uncertain"]
+    reason: str
+    job: SourceJob | None = None
+    hrefs: list[str] | None = None
+
+
 # One posting names who is meant: "(m/w/d)", "(w|m|d)", "(gn)", "all genders", "Kauffrau*mann".
 GENDER = re.compile(
     r"\((?:[mwfdx]\s*[/|,]\s*){1,3}[mwfdx]\*?\)|\(gn\*?\)|all genders"
@@ -61,8 +99,9 @@ def listing_page(title: str, url: str) -> bool:
     Mühlviertler Alm Jobs"), so only what precedes it counts."""
     head = SEPARATOR.split(title)
     head = " - ".join(head[:-1]) if len(head) > 1 else title
+    words = set(re.findall(r"\w+", head.casefold()))
     return bool(LISTING_PATH.search(urlsplit(url).path)) or (
-        bool(LISTING_TITLE.search(head)) and not GENDER.search(title)
+        bool(words & LISTING_WORDS) and not GENDER.search(title)
     )
 
 
@@ -92,21 +131,24 @@ def _title(raw: str, names: list[str]) -> str:
     return title
 
 
-def _main_text(soup: BeautifulSoup) -> str:
+def _main_content(soup: BeautifulSoup) -> Tag:
     for tag in soup.find_all(NOISE):
         tag.decompose()
-    for tag in soup.find_all(attrs={"role": ["navigation", "banner", "contentinfo"]}):
+    for tag in soup.find_all(role=["navigation", "banner", "contentinfo"]):
         tag.decompose()
     for tag in soup.find_all(
-        lambda tag: any(
-            BANNER.search(name) for name in [tag.get("id") or "", *tag.get("class", [])]
+        lambda tag: bool(
+            BANNER.search(str(tag.get("id") or "")) or BANNER.search(str(tag.get("class") or ""))
         )
     ):
         tag.decompose()
     articles = soup.find_all("article")
     # Several <article>s are teasers of other jobs, not this one.
     container = soup.find("main") or (articles[0] if len(articles) == 1 else None) or soup.body
-    container = container or soup
+    return container or soup
+
+
+def _main_text(container: Tag) -> str:
     for tag in container.find_all(BLOCKS):
         tag.insert_before("\n")  # Line breaks only between blocks, not around <strong>.
         tag.append("\n")
@@ -122,12 +164,10 @@ def postcode_places(text: str) -> list[Location]:
     return [Location(city=match.group(2), postal_code=match.group(1), country="DE")]
 
 
-def text_posting(content: bytes, url: str, company: str) -> SourceJob | None:
-    """A posting from a page's text, or None for archives and pages with too little text."""
+def classify_page(content: bytes, url: str, company: str) -> PageDecision:
+    """Classify a sitemap page after structured extraction found no JobPosting."""
     soup = BeautifulSoup(content, "html.parser")
     nodes = _graph(soup)
-    if any(_type(node.get("@type"), "CollectionPage") for node in nodes):
-        return None  # Post-type archive (a list of jobs), not one posting.
     organization = next(
         (
             node["name"]
@@ -150,10 +190,71 @@ def text_posting(content: bytes, url: str, company: str) -> SourceJob | None:
                 canonical = candidate
         except ValueError:
             pass
-    text = _main_text(soup)
-    if not title or len(" ".join(text.split())) < MIN_TEXT or listing_page(title, canonical):
-        return None
-    return SourceJob(
+    main = _main_content(soup)
+    anchors = main.find_all("a", href=True, limit=5001)
+    hrefs = [str(a["href"]) for a in anchors]
+    if any(_type(node.get("@type"), "CollectionPage") for node in nodes):
+        return PageDecision("overview", "collection", hrefs=hrefs)
+    if placeholder_title(title):
+        return PageDecision("overview", "placeholder", hrefs=[])
+
+    headings = {
+        tag.get_text(" ", strip=True).casefold()
+        for tag in main.find_all(["h1", "h2", "h3", "h4"], limit=500)
+    }
+    roles = {heading for heading in headings if GENDER.search(heading)}
+    role_links = set()
+    apply = False
+    for anchor, href in zip(anchors, hrefs, strict=True):
+        label = anchor.get_text(" ", strip=True)
+        if not href.strip() or href.startswith("#"):
+            continue
+        try:
+            target = safe_url(urljoin(url, href))
+        except ValueError:
+            continue
+        if APPLY.search(label):
+            apply = True
+            continue
+        segments = urlsplit(target).path.casefold().strip("/").split("/")
+        detail = bool(
+            {"job", "jobs", "stellen", "stellenangebote", "vacancies"} & set(segments[:-1])
+        )
+        if (
+            GENDER.search(label)
+            or (detail and label)
+            or label.casefold() in {"zur stelle", "job details", "zum job"}
+        ):
+            role_links.add(target)
+
+    text = _main_text(main)
+    detailed = bool(TASKS.search(text) and PROFILE.search(text))
+    listing = listing_page(title, canonical)
+    specific = bool(
+        GENDER.search(title) or (title and title.casefold() in headings and not listing)
+    )
+    # Related vacancies often follow a detailed posting. Keep the primary role.
+    if not (specific and (detailed or apply)):
+        if len(roles) >= 2 or len(role_links) >= 2:
+            return PageDecision("overview", "multiple_roles", hrefs=hrefs)
+        if listing and not (detailed and apply):
+            path_words = set(re.findall(r"\w+", urlsplit(canonical).path.casefold()))
+            if (
+                role_links
+                or path_words & (LISTING_WORDS - {"jobs", "stellen"})
+                or LISTING_PATH.search(urlsplit(canonical).path)
+            ):
+                return PageDecision("overview", "listing", hrefs=hrefs)
+            return PageDecision("uncertain", "listing_title")
+    if not title or len(" ".join(text.split())) < MIN_TEXT:
+        return PageDecision("uncertain", "insufficient_text")
+    if not (
+        detailed
+        or (specific and (HIRING.search(text) or apply or TASKS.search(text)))
+        or (apply and HIRING.search(text))
+    ):
+        return PageDecision("uncertain", "weak_evidence")
+    job = SourceJob(
         source_job_id=canonical,  # Titles repeat across locations; the URL is the posting.
         title=title[:500],
         company_name=_squash(organization or site) or company,
@@ -161,3 +262,4 @@ def text_posting(content: bytes, url: str, company: str) -> SourceJob | None:
         canonical_url=canonical,
         locations=postcode_places(text),
     )
+    return PageDecision("vacancy", "role", job=job)

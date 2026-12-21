@@ -77,3 +77,34 @@ def test_discovery_registers_join_companies():
     assert [(b.ats_type, b.board_url) for b in found] == [
         ("join", "https://join.com/companies/pulvermueller")
     ]
+
+
+def test_join_reuses_only_identical_entries_and_still_reads_every_listing_page():
+    base = "https://join.com/companies/test"
+    items = [{"id": n, "idParam": f"{n}-job", "title": "Dev"} for n in (1, 2)]
+    calls = []
+
+    class Fetcher:
+        async def get(self, url, headers=None):
+            raise AssertionError("Validators cannot restore page bodies")
+
+        async def get_unconditional(self, url):
+            calls.append(url)
+            if url == base:
+                body = page(items[:1], 2)
+            elif url == base + "?page=2":
+                body = page(items[1:], 2)
+            else:
+                body = posting("Dev").encode()
+            return httpx.Response(200, content=body, request=httpx.Request("GET", url))
+
+    first = asyncio.run(Join().crawl(Fetcher(), base, "Test"))
+    assert first.complete and len(first.jobs) == 2
+    calls.clear()
+    items[1]["title"] = "New"
+    second = asyncio.run(Join(first.listing_hashes).crawl(Fetcher(), base, "Test"))
+    assert second.complete and second.reused_source_ids == {"1"}
+    assert [job.source_job_id for job in second.jobs] == ["2"]
+    assert calls == [base, base + "?page=2", base + "/2-job"]
+    items[1] = items[0]
+    assert not asyncio.run(Join(first.listing_hashes).crawl(Fetcher(), base, "Test")).complete

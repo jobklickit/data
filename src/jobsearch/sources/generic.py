@@ -20,7 +20,7 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from jobsearch.config import settings
-from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
+from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location
 from jobsearch.sources.http import (
     CrawlDenied,
     MovedAway,
@@ -29,7 +29,7 @@ from jobsearch.sources.http import (
     describe,
 )
 from jobsearch.sources.identity import PostingIdentities
-from jobsearch.sources.pagetext import text_posting
+from jobsearch.sources.pagetext import PageDecision, classify_page, placeholder_title
 from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import parse_page
 from jobsearch.sources.sitemaps import decode_sitemap_content
@@ -160,16 +160,17 @@ def _key(url: str) -> tuple:
     return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/")
 
 
-async def _text_job(content: bytes, url: str, company: str) -> SourceJob | None:
+async def _text_job(content: bytes, url: str, company: str) -> PageDecision:
     if b"JobPosting" in content:
-        return None  # Broken structured data is not silently replaced by page text.
-    job = await parse_html(text_posting, content, url, company)
+        return PageDecision("uncertain", "broken_markup")
+    decision = await parse_html(classify_page, content, url, company)
+    job = decision.job
     if job is None:
-        return None
+        return decision
     try:
         from jobsearch import local_model
     except ImportError:
-        return job
+        return decision
     try:
         # Values are verbatim from the text; the call is synchronous HTTP to a local server.
         fields = await asyncio.to_thread(local_model.posting_fields, job.description)
@@ -180,7 +181,7 @@ async def _text_job(content: bytes, url: str, company: str) -> SourceJob | None:
         job.locations = [Location(city=fields["location"])]
     if fields.get("employment"):
         job.employment_hint = fields["employment"]
-    return job
+    return decision
 
 
 def _json(content: bytes):
@@ -366,23 +367,30 @@ class Generic:
                         final_url,
                         allow_rebind=document.complete,
                     )
-                    if _key(current) in job_pages:
+                    if not recognized and _key(current) in job_pages:
                         prefix = job_pages[_key(current)]
                         archive = prefix and urlsplit(current).path.rstrip("/") + "/" == prefix
-                        job = None
-                        if not recognized and not archive:
-                            job = await _text_job(content, final_url, company)
-                        if job is not None:
-                            identities.merge(jobs, [job], current, final_url, allow_rebind=True)
+                        decision = (
+                            PageDecision("overview", "archive", hrefs=[])
+                            if archive
+                            else await _text_job(content, final_url, company)
+                        )
+                        if decision.job is not None:
+                            identities.merge(
+                                jobs, [decision.job], current, final_url, allow_rebind=True
+                            )
                             warnings.add("text_extracted")
-                        elif not recognized:
-                            warnings.add("text_extraction_skipped")
-                            if current in known_sources and b"JobPosting" not in content:
-                                # Read before as a posting, now an overview or empty page.
-                                closed.add(known_sources[current])
-                                closed_urls.add(current)
-                        continue  # A listed page is a leaf, posting or not.
-                    if not recognized:
+                            continue
+                        warnings.add("text_extraction_skipped")
+                        warnings.add(f"text_{decision.kind}_{decision.reason}")
+                        if decision.kind == "uncertain":
+                            continue
+                        if current in known_sources:
+                            closed.add(known_sources[current])
+                            closed_urls.add(current)
+                        # Reuse the normal same-origin, depth and discovery budgets.
+                        hrefs = decision.hrefs
+                    elif not recognized:
                         unread_html[_key(current)] = current
                 if depth >= max_depth or recognized:
                     if depth >= max_depth and not recognized:
@@ -496,6 +504,13 @@ class Generic:
                 ):
                     closed.add(source_id)
                     closed_urls.add(known_url)
+        # Explicit test postings also occur in otherwise valid structured data.
+        for source_id, job in list(jobs.items()):
+            if placeholder_title(job.title):
+                warnings.add("placeholder_title")
+                del jobs[source_id]
+                closed.add(source_id)
+                closed_urls.add(job.canonical_url)
         return CrawlResult(
             list(jobs.values()),
             complete=False,

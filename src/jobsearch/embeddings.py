@@ -188,6 +188,7 @@ def embed_pending(encoder: Encoder) -> int:
     count = processed = 0
     cursor = None
     while True:
+        page_start = time.monotonic()
         with session() as db:
             query = page if cursor is None else page.where(Job.id > cursor)
             batch = [
@@ -199,7 +200,9 @@ def embed_pending(encoder: Encoder) -> int:
 
         # No open transaction during inference. A later run picks up concurrent
         # changes behind the cursor and resumes from committed content hashes.
+        read_end = time.monotonic()
         vectors = encoder.encode([row[2] for row in batch], config.embedding_passage_prefix)
+        encode_end = time.monotonic()
         with session() as db:
             # Lock only for the short write transaction. A crawler update must
             # not slip between the hash check and the upsert.
@@ -216,6 +219,7 @@ def embed_pending(encoder: Encoder) -> int:
                 for (job_id, content_hash, _), vector in zip(batch, vectors, strict=True)
                 if current.get(job_id) == content_hash
             ]
+            validate_end = time.monotonic()
             if rows:
                 stmt = insert(JobEmbedding).values(rows)
                 db.execute(
@@ -227,18 +231,30 @@ def embed_pending(encoder: Encoder) -> int:
                         },
                     )
                 )
+            write_end = time.monotonic()
+        committed = time.monotonic()
         count += len(rows)
         processed += len(batch)
         cursor = batch[-1][0]
-        rate = processed / max(time.monotonic() - started, 0.001)
+        rate = processed / max(committed - started, 0.001)
+        page_rate = len(batch) / max(committed - page_start, 0.001)
         eta = timedelta(seconds=round(max(0, total - processed) / rate))
         logger.info(
-            "Embedding %d/%d processed, %d saved, %.1f jobs/s, ETA %s",
+            "Embedding %d/%d processed, %d saved, %.1f jobs/s, ETA %s | "
+            "page %d jobs, %.1f jobs/s, DB read %.3fs, encode %.3fs, "
+            "DB validate %.3fs, write %.3fs, commit %.3fs",
             processed,
             total,
             count,
             rate,
             eta,
+            len(batch),
+            page_rate,
+            read_end - page_start,
+            encode_end - read_end,
+            validate_end - encode_end,
+            write_end - validate_end,
+            committed - write_end,
         )
         if len(batch) < EMBED_PAGE_SIZE:
             break

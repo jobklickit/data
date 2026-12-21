@@ -192,7 +192,8 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 continue
             observed_ids.add(raw.source_job_id)
             fresh.append((raw, normalize(raw, company.ats_type, locations)))
-        accepted = len(fresh)
+        reused = result.reused_source_ids - observed_ids - closed_ids
+        accepted = len(fresh) + len(reused)
         # The board's stored sources and its cross-source matches in one query each, not
         # two per job (round trips, see refresh_canonical).
         # ponytail: plain IN lists; chunk them if a board ever lists over 65k jobs (bind limit).
@@ -220,13 +221,28 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
             ):
                 matches[exact_hash, offer_type].append(job_id)
         created = []
-        unchanged = []
+        observed_ids.update(reused)
+        unchanged = list(reused)
         # Keep the last snapshot for a repeated source ID, as the ORM loop did.
         unique = {raw.source_job_id: normalized for raw, normalized in fresh}
         for source_id, normalized in unique.items():
             source = sources.get(source_id)
             snapshot = normalized.snapshot()
-            if source is not None and source.closed_at is None and source.snapshot == snapshot:
+            previous = source.snapshot if source is not None else None
+            if source_id in result.listing_hashes:
+                if previous is not None:
+                    previous = previous.copy()
+                    previous.pop("join_listing", None)
+                same = previous == snapshot
+                snapshot["join_listing"] = {
+                    "digest": result.listing_hashes[source_id],
+                    "checked": now.isoformat(),
+                }
+            else:
+                same = previous == snapshot
+            if source is not None and source.closed_at is None and same:
+                if source_id in result.listing_hashes:
+                    source.snapshot = snapshot
                 unchanged.append(source_id)
                 continue
             deadline = _snapshot_expiry(snapshot["valid_through"])
@@ -354,7 +370,7 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
         else None
     )
     run.seen_count = (
-        len(result.jobs)
+        len(result.jobs) + len(result.reused_source_ids)
         if not result.unchanged
         else (
             db.scalar(

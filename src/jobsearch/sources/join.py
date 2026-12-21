@@ -6,6 +6,7 @@ job page carries JSON-LD JobPosting. robots.txt only disallows `/*/lp/`. The job
 answered 403 (Cloudflare) and are not used.
 """
 
+import hashlib
 import json
 import logging
 import re
@@ -42,17 +43,40 @@ def listing(content: bytes) -> tuple[list[dict], int]:
 
 
 class Join:
+    def __init__(self, known: dict[str, str] | None = None):
+        self.known = known or {}
+
     async def crawl(self, fetcher: Fetcher, url: str, company: str) -> CrawlResult:
         base = url.split("?")[0].rstrip("/")
-        response = await fetcher.get(base)
+        # A validator for one page cannot establish membership for the whole board.
+        get = getattr(fetcher, "get_unconditional", fetcher.get)
+        response = await get(base)
         items, pages = listing(response.content)
         complete = pages <= MAX_PAGES
         for page in range(2, min(pages, MAX_PAGES) + 1):
-            items += listing((await fetcher.get(f"{base}?page={page}")).content)[0]
+            more, count = listing((await get(f"{base}?page={page}")).content)
+            complete = complete and count == pages
+            items += more
         jobs: list[SourceJob] = []
+        hashes: dict[str, str] = {}
+        reused: set[str] = set()
+        seen: set[str] = set()
         for item in items[:MAX_JOBS]:
+            if not isinstance(item, dict) or not item.get("id") or not item.get("idParam"):
+                complete = False
+                continue
+            source_id = str(item["id"])
+            if source_id in seen:
+                # A shifting page boundary could also have skipped another job.
+                complete = False
+                continue
+            seen.add(source_id)
+            digest = hashlib.sha256(json.dumps([base, item], sort_keys=True).encode()).hexdigest()
+            if self.known.get(source_id) == digest:
+                reused.add(source_id)
+                continue
             try:
-                page = await fetcher.get(f"{base}/{item['idParam']}")
+                page = await get(f"{base}/{item['idParam']}")
                 postings = await parse_html(
                     parse_job_postings, page.content, str(page.url), company
                 )
@@ -62,8 +86,15 @@ class Join:
                 complete = False
                 continue
             # JOIN re-posts jobs under new ids and redirects; keep the listing id stable.
-            posting.source_job_id = str(item["id"])
+            posting.source_job_id = source_id
+            hashes[source_id] = digest
             posting.canonical_url = bare_url(page.url)
             jobs.append(posting)
         complete = complete and len(items) <= MAX_JOBS
-        return CrawlResult(jobs, complete=complete, warnings=[] if complete else ["join_partial"])
+        return CrawlResult(
+            jobs,
+            complete=complete,
+            warnings=[] if complete else ["join_partial"],
+            listing_hashes=hashes,
+            reused_source_ids=reused,
+        )

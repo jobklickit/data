@@ -88,3 +88,19 @@ def test_skips_jobs_changed_during_inference(database):
     assert embeddings.embed_pending(Concurrent()) == 3
     assert embeddings.embed_pending(Encoder()) == 1
     assert embeddings.embed_pending(Encoder()) == 0
+
+
+def test_embedding_page_timings_include_commit_and_partial_page(database, monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(embeddings, "EMBED_PAGE_SIZE", 4)
+    ticks = iter([0, 0, 1, 3, 6, 10, 15, 15, 16, 17, 18, 19, 20])
+    monkeypatch.setattr(embeddings, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    caplog.set_level("INFO", logger=embeddings.__name__)
+    assert embeddings.embed_pending(Encoder()) == 6
+    pages = [line for line in caplog.messages if "DB read" in line]
+    assert len(pages) == 2
+    assert "page 4 jobs, 0.3 jobs/s, DB read 1.000s, encode 2.000s" in pages[0]
+    assert "DB validate 3.000s, write 4.000s, commit 5.000s" in pages[0]
+    assert "6/6 processed, 6 saved, 0.3 jobs/s" in pages[1]
+    assert "page 2 jobs, 0.4 jobs/s" in pages[1]

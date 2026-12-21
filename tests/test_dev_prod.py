@@ -140,7 +140,9 @@ def test_embedding_errors_hide_bulk_sql(monkeypatch, caplog, state, status):
     assert "INSERT" not in caplog.text and "private data" not in caplog.text
 
 
-def test_mac_prevents_idle_sleep_until_worker_exits(monkeypatch):
+def test_mac_prevents_idle_sleep_until_worker_exits(monkeypatch, capsys):
+    battery = subprocess.CompletedProcess([], 0, "Now drawing from 'Battery Power'")
+    monkeypatch.setattr(subprocess, "run", MagicMock(return_value=battery))
     main = runpy.run_path("scripts/dev_prod.py")["main"]
     monkeypatch.setattr("sys.argv", ["dev_prod.py", "--embed"])
     monkeypatch.setattr("sys.platform", "darwin")
@@ -159,3 +161,19 @@ def test_mac_prevents_idle_sleep_until_worker_exits(monkeypatch):
         main()
     launch.assert_called_once_with(["caffeinate", "-i", "-w", str(os.getpid())])
     guard.__exit__.assert_called_once()
+    assert "running on battery" in capsys.readouterr().err
+
+
+def test_mac_power_check_is_quiet_on_ac_and_optional(monkeypatch, capsys):
+    check = runpy.run_path("scripts/dev_prod.py")["warn_on_battery"]
+    ac = subprocess.CompletedProcess([], 0, "Now drawing from 'AC Power'")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        MagicMock(side_effect=[ac, subprocess.TimeoutExpired("pmset", 3), FileNotFoundError()]),
+    )
+    check()
+    assert not capsys.readouterr().err
+    for _ in range(2):
+        check()
+        assert "Could not check power source" in capsys.readouterr().err

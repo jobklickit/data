@@ -27,6 +27,7 @@ from jobsearch.sources.http import (
     TenantGone,
     describe,
     failure_code,
+    personio_host,
     politeness_slot,
 )
 from jobsearch.sources.join import Join
@@ -149,7 +150,8 @@ def lanes(companies: list) -> list[deque]:
     other board (Nov 2026)."""
     slots: dict[str, deque] = {}
     for company in companies:
-        slot = politeness_slot(f"https://{urlsplit(company.board_url).netloc}")
+        origin = f"https://{urlsplit(company.board_url).netloc}"
+        slot = "personio" if personio_host(origin) else politeness_slot(origin)
         slots.setdefault(slot, deque()).append(company)
     shared = [boards for boards in slots.values() if len(boards) > LANE]
     # Preserve the priority order across small hosts with multiple boards.
@@ -419,6 +421,24 @@ def store(company, run_id: int, result, pending) -> dict:
     return summary
 
 
+def recent_join_details(db, company_id, max_hours: int) -> dict[str, str]:
+    if not max_hours:
+        return {}
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(hours=min(48, max_hours))
+    metadata = JobSource.snapshot["join_listing"]
+    return dict(
+        db.execute(
+            select(JobSource.source_job_id, metadata["digest"].astext).where(
+                JobSource.company_id == company_id,
+                JobSource.closed_at.is_(None),
+                or_(JobSource.valid_through.is_(None), JobSource.valid_through > now),
+                metadata["checked"].astext > cutoff.isoformat(),
+            )
+        ).all()
+    )
+
+
 async def crawl_board(
     client: PoliteClient,
     config,
@@ -434,16 +454,19 @@ async def crawl_board(
         logger.info("%s: skipped; source access is not enabled", company.name)
         return {"company": company.name, "status": "disabled_access_unresolved"}
 
-    def start_run() -> int:
+    def start_run() -> tuple[int, dict[str, str]]:
         with session() as db:
             run = CrawlRun(company_id=company.id, scope=company.board_url)
             db.add(run)
             db.flush()
-            return run.id
+            details = {}
+            if company.ats_type == "join":
+                details = recent_join_details(db, company.id, config.crawl_stable_max_hours)
+            return run.id, details
 
     if timings is None:
         timings = defaultdict(float)
-    run_id = await in_db_thread(timings, "setup", start_run)
+    run_id, details = await in_db_thread(timings, "setup", start_run)
     try:
         if blocked_host(urlsplit(company.board_url).hostname or ""):
             # A job board added to BLOCKED_DOMAINS after registration: disabled and its jobs
@@ -456,7 +479,7 @@ async def crawl_board(
             "generic": Generic(),
             "successfactors": SuccessFactors(),
             "softgarden": Softgarden(),
-            "join": Join(),
+            "join": Join(details),
             "recruitee": Recruitee(),
             "dvinci": DVinci(),
             "teamtailor": Teamtailor(),
