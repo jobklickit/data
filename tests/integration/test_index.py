@@ -901,3 +901,32 @@ def test_join_reuse_preserves_membership_without_extending_detail_age(db):
     assert recent_join_details(db, company.id, 72) == {}
     save(CrawlResult([source_job()], True, listing_hashes={"one": "updated"}))
     assert recent_join_details(db, company.id, 72) == {"one": "updated"}
+
+
+def test_binary_embedding_insert_and_update_without_hnsw(db):
+    from jobsearch.embeddings import _upsert_embeddings
+
+    indexes = inspect(db.connection()).get_indexes("job_embeddings")
+    assert all(index["name"] != "ix_job_embeddings_hnsw" for index in indexes)
+    config = settings()
+    key = config.model_key
+    db.add(EmbeddingModel(model_key=key, dimensions=config.embedding_dimensions))
+    jobs = [add_job(db, source_id=str(i)) for i in range(2)]
+    for version in (1, 2):
+        rows = [
+            dict(
+                job_id=job.id,
+                model_key=key,
+                content_hash=f"v{version}",
+                embedding=[(i + version) / 4] * config.embedding_dimensions,
+            )
+            for i, job in enumerate(jobs)
+        ]
+        _upsert_embeddings(db, rows)
+        actual = {
+            job_id: (digest, vector)
+            for job_id, digest, vector in db.execute(
+                select(JobEmbedding.job_id, JobEmbedding.content_hash, JobEmbedding.embedding)
+            )
+        }
+        assert actual == {r["job_id"]: (r["content_hash"], r["embedding"]) for r in rows}

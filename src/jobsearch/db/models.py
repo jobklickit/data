@@ -171,7 +171,7 @@ class JobSearch(Base):
     on jobs (migration b8e1f4c7a920) writes it when a job's text changes, opens or closes.
     search_vector differs from jobs.search_vector in one weight: the offer type is D, so
     'C' is the description alone (the text filters); rank with RANK_WEIGHTS for the same order.
-    ponytail: jobs.search_vector, jobs.title_vector, ix_jobs_fts and ix_job_embeddings_hnsw
+    ponytail: jobs.search_vector, jobs.title_vector and ix_jobs_fts
     are unused by search now; drop them in a follow-up migration once this runs on prod."""
 
     __tablename__ = "job_search"
@@ -248,14 +248,6 @@ class JobEmbedding(Base):
     )
     content_hash: Mapped[str]
     embedding: Mapped[Any] = mapped_column(VECTOR(settings().embedding_dimensions))
-    __table_args__ = (
-        Index(
-            "ix_job_embeddings_hnsw",
-            "embedding",
-            postgresql_using="hnsw",
-            postgresql_ops={"embedding": "vector_cosine_ops"},
-        ),
-    )
 
 
 class SkillLinks(Base):

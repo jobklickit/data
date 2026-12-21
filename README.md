@@ -157,12 +157,21 @@ reports a temporary failure, the launcher reopens the tunnel and starts a fresh
 pass over pending jobs. It retries six times after 5, 10, 20, 40, 80 and 160
 seconds. Ctrl+C stops the launcher and its children.
 
-Progress reports the overall rate and ETA followed by the latest page's rate
-and elapsed seconds for each step. DB read includes preparing the job text.
+Progress reports the overall rate and a recent rate over the last 20 pages.
+The ETA uses the recent rate and the initial backlog. It shows `n/a` when the
+pass reaches that estimate, since concurrent updates can add more work.
+One additional database connection prefetches up to one page during encoding
+and writing. DB read includes preparing the job text. Read wait is the time
+still spent waiting for that page after the previous commit. These timings overlap.
 Encode includes tokenization, all inference batches and conversion to CPU lists.
 DB validation includes waiting for locks and checking for concurrent changes.
-Write includes serialization and the upsert. Commit includes transaction and
+Write includes binary vector serialization and the PostgreSQL upsert. Commit includes transaction and
 session cleanup. Database timings include network latency through the tunnel.
+The migration to `ce5b084bcf92` removes the unused HNSW index, keeping the
+embedding rows and primary key. On a busy database that still has the index,
+run `DROP INDEX CONCURRENTLY IF EXISTS public.ix_job_embeddings_hnsw;` in a
+standalone statement before deploying to avoid the migration's exclusive table lock.
+
 Each page of up to 256 jobs commits independently. Run the same command
 again after an interruption or to pick up concurrent edits. It skips
 current vectors and leaves deduplication, enrichment and statistics

@@ -3,13 +3,17 @@ import logging
 import threading
 import time
 import unicodedata
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from pgvector import Vector
+from pgvector.psycopg.vector import VectorBinaryDumper
 from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import Session, load_only
 
 from jobsearch.config import settings
 from jobsearch.db import session
@@ -137,6 +141,70 @@ def passage(job: Job, variant: str = "current") -> str:
 # One database page spans several inference batches. SentenceTransformer sorts
 # those texts by length before batching, so shorter inputs need less padding.
 EMBED_PAGE_SIZE = 256
+ETA_PAGES = 20
+
+
+def _read_page(query, variant):
+    started = time.perf_counter()
+    with session() as db:
+        batch = [(job.id, job.content_hash, passage(job, variant)) for job in db.scalars(query)]
+    return batch, time.perf_counter() - started
+
+
+def _pages(page, variant):
+    # Only plain values cross threads. The reader always owns its session and
+    # never holds a transaction open while waiting for the encoder or writer.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="embedding-read") as reader:
+        pending = reader.submit(_read_page, page, variant)
+        while True:
+            batch, elapsed = pending.result()
+            if not batch:
+                return
+            more = len(batch) == EMBED_PAGE_SIZE
+            if more:
+                pending = reader.submit(_read_page, page.where(Job.id > batch[-1][0]), variant)
+            yield batch, elapsed
+            if not more:
+                return
+
+
+def _upsert_embeddings(db: Session, rows: list[dict]) -> None:
+    connection = db.connection()
+    if connection.dialect.name == "postgresql" and connection.dialect.driver == "psycopg":
+        # Explicit casts let PostgreSQL infer the extension type without an OID
+        # lookup. Only register a dumper, leaving pooled connection reads alone.
+        if not connection.info.get("embedding_binary_dumper"):
+            driver = connection.connection.driver_connection
+            assert driver is not None
+            driver.adapters.register_dumper(Vector, VectorBinaryDumper)
+            connection.info["embedding_binary_dumper"] = True
+        values = ", ".join(["(%s, %s, %s, %b::vector)"] * len(rows))
+        params = tuple(
+            value
+            for row in rows
+            for value in (
+                row["job_id"],
+                row["model_key"],
+                row["content_hash"],
+                Vector(row["embedding"]),
+            )
+        )
+        connection.exec_driver_sql(
+            "INSERT INTO job_embeddings (job_id, model_key, content_hash, embedding) VALUES "
+            + values
+            + " ON CONFLICT (job_id, model_key) DO UPDATE SET "
+            "content_hash = excluded.content_hash, embedding = excluded.embedding",
+            params,
+        )
+        return
+
+    stmt = insert(JobEmbedding).values(rows)
+    db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[JobEmbedding.job_id, JobEmbedding.model_key],
+            set_={"content_hash": stmt.excluded.content_hash, "embedding": stmt.excluded.embedding},
+        )
+    )
 
 
 def embed_pending(encoder: Encoder) -> int:
@@ -186,20 +254,9 @@ def embed_pending(encoder: Encoder) -> int:
     )
     started = time.monotonic()
     count = processed = 0
-    cursor = None
-    while True:
-        page_start = time.monotonic()
-        with session() as db:
-            query = page if cursor is None else page.where(Job.id > cursor)
-            batch = [
-                (job.id, job.content_hash, passage(job, config.embedding_input))
-                for job in db.scalars(query)
-            ]
-        if not batch:
-            break
-
-        # No open transaction during inference. A later run picks up concurrent
-        # changes behind the cursor and resumes from committed content hashes.
+    recent = deque([(started, 0)], maxlen=ETA_PAGES + 1)
+    for batch, read_seconds in _pages(page, config.embedding_input):
+        page_start = recent[-1][0]
         read_end = time.monotonic()
         vectors = encoder.encode([row[2] for row in batch], config.embedding_passage_prefix)
         encode_end = time.monotonic()
@@ -221,42 +278,37 @@ def embed_pending(encoder: Encoder) -> int:
             ]
             validate_end = time.monotonic()
             if rows:
-                stmt = insert(JobEmbedding).values(rows)
-                db.execute(
-                    stmt.on_conflict_do_update(
-                        index_elements=[JobEmbedding.job_id, JobEmbedding.model_key],
-                        set_={
-                            "content_hash": stmt.excluded.content_hash,
-                            "embedding": stmt.excluded.embedding,
-                        },
-                    )
-                )
+                _upsert_embeddings(db, rows)
             write_end = time.monotonic()
         committed = time.monotonic()
         count += len(rows)
         processed += len(batch)
-        cursor = batch[-1][0]
+        recent.append((committed, processed))
+        since, previous = recent[0]
+        rolling = (processed - previous) / max(committed - since, 0.001)
         rate = processed / max(committed - started, 0.001)
         page_rate = len(batch) / max(committed - page_start, 0.001)
-        eta = timedelta(seconds=round(max(0, total - processed) / rate))
+        eta = (
+            timedelta(seconds=round((total - processed) / rolling)) if processed < total else "n/a"
+        )
         logger.info(
-            "Embedding %d/%d processed, %d saved, %.1f jobs/s, ETA %s | "
+            "Embedding %d/%d processed, %d saved, %.1f jobs/s, recent %.1f jobs/s, ETA %s | "
             "page %d jobs, %.1f jobs/s, DB read %.3fs, encode %.3fs, "
-            "DB validate %.3fs, write %.3fs, commit %.3fs",
+            "DB validate %.3fs, write %.3fs, commit %.3fs, read wait %.3fs",
             processed,
             total,
             count,
             rate,
+            rolling,
             eta,
             len(batch),
             page_rate,
-            read_end - page_start,
+            read_seconds,
             encode_end - read_end,
             validate_end - encode_end,
             write_end - validate_end,
             committed - write_end,
+            read_end - page_start,
         )
-        if len(batch) < EMBED_PAGE_SIZE:
-            break
     logger.info("Embedding complete: %d saved, %d changed or closed", count, processed - count)
     return count
