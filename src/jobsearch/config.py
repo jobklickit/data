@@ -39,7 +39,8 @@ class Settings(BaseSettings):
     generic_max_pages: int = Field(50, ge=1, le=500)
     generic_max_depth: int = Field(2, ge=0, le=5)
     generic_max_job_pages: int = Field(500, ge=0, le=5000)  # Pages a job sitemap lists.
-    successfactors_max_pages: int = Field(100, ge=1, le=500)
+    # At 100, 104 of 224 boards read the same first pages of their sitemap every crawl (Dec 2026).
+    successfactors_max_pages: int = Field(500, ge=1, le=500)
     ba_enabled: bool = False
     ba_access_confirmed: bool = False
     ba_page_limit: int = Field(5, ge=1, le=1000)

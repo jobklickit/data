@@ -17,7 +17,7 @@ from defusedxml.ElementTree import fromstring
 from jobsearch.config import settings
 from jobsearch.ingestion.privacy import clean_text
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
-from jobsearch.sources.http import CrawlDenied
+from jobsearch.sources.http import CrawlDenied, RobotsDisallowed
 from jobsearch.sources.identity import PostingIdentities
 from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import PostingDocument, parse_soup
@@ -46,6 +46,19 @@ def _local_url(value: str, base: str) -> str | None:
 
 def _job_url(url: str) -> bool:
     return "/job/" in urlsplit(url).path.casefold()
+
+
+# "/job/<title>/12947-de_DE/", also without the locale: the number names the posting. The title
+# part changes when a posting is renamed, and the old URL keeps answering (UKM, 2026-12).
+NUMBER = re.compile(r"/(\d+)(?:-[a-z]{2}_[A-Z]{2})?/?$")
+# The page title of every site is "<title> Stellendetails | <employer>"; it equalled the
+# markup's hiringOrganization on all 14 pages that state both (2026-12-22).
+TITLE_EMPLOYER = re.compile(r"\b(?:Stellendetails|Job Details)\s*\|\s*(\S.{0,199})$")
+
+
+def _number(url: str) -> str | None:
+    match = NUMBER.search(urlsplit(url).path)
+    return match[1] if match else None
 
 
 def _ssr_locations(soup: BeautifulSoup) -> list[Location]:
@@ -83,7 +96,7 @@ class SuccessFactors:
         self.max_pages = (
             max_pages
             if max_pages is not None
-            else getattr(settings(), "successfactors_max_pages", 100)
+            else getattr(settings(), "successfactors_max_pages", 500)
         )
         if self.max_pages < 1:
             raise FeedError("SuccessFactors needs a positive page budget")
@@ -91,6 +104,14 @@ class SuccessFactors:
     @staticmethod
     def parse(content: bytes, url: str, company: str) -> PostingDocument:
         soup = BeautifulSoup(content, "html.parser")
+        link = soup.select_one('link[rel="canonical"][href]')
+        if link is not None and str(link["href"]).endswith("/job///"):
+            # A removed posting: status 200, the site's frame and no title, text or number.
+            return PostingDocument(recognized=True, expired_count=1, expired_source_ids=[url])
+        if soup.title and (
+            employer := TITLE_EMPLOYER.search(" ".join(soup.title.get_text().split()))
+        ):
+            company = employer[1]  # Only the fallback: the markup's own employer comes first.
         # Public RMK pages use Java-style UTC timestamps instead of ISO dates.
         for node in soup.select('[itemprop="datePosted"], [itemprop="validThrough"]'):
             value = str(node.get("content") or node.get_text(" ", strip=True))
@@ -134,7 +155,6 @@ class SuccessFactors:
         if len(title) < 3 or len(text) < 40:
             return document
         canonical = url
-        link = soup.select_one('link[rel="canonical"][href]')
         if link is not None:
             canonical = _local_url(str(link["href"]), url) or url
         expires = None
@@ -206,6 +226,12 @@ class SuccessFactors:
             if (safe := _local_url(value, url))
         }
         identities = PostingIdentities(known)
+        # Stored postings by number, freshest last: that one stays, its duplicates close.
+        stored: dict[str, list[tuple[str, str]]] = {}
+        for value, source_id in known.items():
+            if number := _number(value):
+                stored.setdefault(number, []).append((value, source_id))
+        read_numbers: set[str] = set()
         known_pages = deque(islice((value for value in known if _job_url(value)), self.max_pages))
         if len(known) > self.max_pages:
             complete = False
@@ -250,8 +276,8 @@ class SuccessFactors:
                     pages if pages and (not known_pages or detail_turn % 3 != 2) else known_pages
                 ).popleft()
                 detail_turn += 1
-            if requested in visited:
-                continue
+            if requested in visited or (requested in known and _number(requested) in read_numbers):
+                continue  # Sitemap URLs redirect, so a stored posting was just read as new.
             visited.add(requested)
             try:
                 unconditional = getattr(fetcher, "get_unconditional", None)
@@ -334,6 +360,17 @@ class SuccessFactors:
                         complete = False
                         warnings.add("out_of_scope_canonical")
                         continue
+                    number = _number(job.canonical_url)
+                    if number and job.source_job_id == job.canonical_url:
+                        read_numbers.add(number)
+                        if number in stored:
+                            job = replace(job, source_job_id=stored[number][-1][1])
+                            for twin_url, twin_id in stored[number]:
+                                if twin_id != job.source_job_id:
+                                    closed.add(twin_id)
+                                    closed_urls.add(twin_url)
+                        else:
+                            stored[number] = [(job.canonical_url, job.source_job_id)]
                     accepted.append(job)
                 identities.merge(
                     jobs,
@@ -348,8 +385,12 @@ class SuccessFactors:
                     closed_urls.add(requested)
                 complete = False
                 warnings.add("http_" + str(exc.response.status_code))
-            except CrawlDenied:
+            except CrawlDenied as exc:
                 complete = False
+                if isinstance(exc, RobotsDisallowed) and not sitemap:
+                    # One posting only: removed ones can redirect to a disallowed /errorpage/.
+                    warnings.add("page_disallowed")
+                    continue
                 warnings.add("source_access_denied")
                 break  # Do not repeat a refused robots/protection request for each known job.
             except Exception as exc:

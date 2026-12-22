@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from jobsearch.sources.http import CrawlDenied
+from jobsearch.sources.http import CrawlDenied, RobotsDisallowed
 from jobsearch.sources.successfactors import SuccessFactors
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -361,3 +361,52 @@ def test_employer_and_place_stated_as_plain_microdata_text(address, expected):
     job = SuccessFactors.parse(rmk_page(address), url, "karriere.ukdd.de").jobs[0]
     assert job.company_name == "Universitätsklinikum Carl Gustav Carus"
     assert [(loc.city, loc.postal_code, loc.country) for loc in job.locations] == expected
+
+
+def ukm_page(url: str, title: str = "Technologe (MT) / Assistent (BTA) (gn*)") -> bytes:
+    # Markup of jobs-sf.ukmuenster.de, 2026-12-22 (texts shortened).
+    return f"""<html><head><title>{title} Stellendetails | Universitätsklinikum Münster</title>
+<meta property="og:title" content="{title}"><link rel="canonical" href="{url}"></head>
+<body><h1>{title}</h1><div itemscope itemtype="http://schema.org/JobPosting">
+<span itemprop="description">Projektbefristet, in Teilzeit mit 19,25 Stunden.</span></div>
+</body></html>""".encode()
+
+
+def test_renamed_posting_keeps_one_entry_and_closes_its_duplicates():
+    # https://jobs-sf.ukmuenster.de/job/…/12947-de_DE/: renamed, and both URLs answer.
+    old = ORIGIN + "/job/Medizinisch-technischer-Assistent/12947"
+    current = ORIGIN + "/job/Medizinischer-Technologe/12947-de_DE/"
+    listed = ORIGIN + "/job/Muenster-Medizinischer-Technologe-NW-48149/1466631833/"
+    other = ORIGIN + "/job/Andere-Stelle/12995-de_DE/"
+    fetcher = Fetcher(
+        {
+            ORIGIN + "/sitemap.xml": sitemap(listed, other),
+            listed: ukm_page(current),
+            other: ukm_page(other, "Assistenzarzt (gn*)"),
+        },
+        known={old: old, current: current},  # as stored: oldest observation first
+    )
+    result = run(fetcher)
+    assert [job.source_job_id for job in result.jobs] == [current, other]
+    assert {job.company_name for job in result.jobs} == {"Universitätsklinikum Münster"}
+    assert (result.closed_source_ids, result.closed_urls) == ([old], [old])
+    # Neither stored URL is read again: the sitemap's redirect already showed the posting.
+    assert fetcher.requests == [ORIGIN + "/sitemap.xml", listed, other]
+
+
+def test_removed_postings_close_and_a_disallowed_error_page_does_not_stop_the_board():
+    empty, error, live = (ORIGIN + f"/job/Stelle/{n}-de_DE/" for n in (1001, 1002, 1003))
+    frame = '<title>Stellendetails | Klinikum</title><link rel="canonical" href="{}/job///">'
+    fetcher = Fetcher(
+        {
+            ORIGIN + "/sitemap.xml": sitemap(),
+            empty: frame.format(ORIGIN).encode(),
+            error: RobotsDisallowed(f"robots.txt disallows {ORIGIN}/errorpage/"),
+            live: ukm_page(live),
+        },
+        known={url: url for url in (empty, error, live)},
+    )
+    result = run(fetcher)
+    assert [job.source_job_id for job in result.jobs] == [live]
+    assert result.closed_source_ids == [empty]  # An error page may be a passing fault.
+    assert "page_disallowed" in result.warnings and not result.complete
