@@ -6,15 +6,19 @@ The hands-on search checklist stays in [search-feedback.md](search-feedback.md).
 
 ## 1. Make related terms work in production
 
-- [ ] **Fill the suggestions once.** "Suche erweitern" and "Verwandte Berufsbezeichnungen"
-      were empty for all 13 terms tried, including Python, SQL and Data Scientist. Run
-      `jobdata discover-skills` against production. Done when those three show suggestions.
+- [x] **Fill the suggestions once.** Done on 22 December with `make discover-skills-prod`
+      (17 minutes). Python, SQL, Kubernetes, Data Scientist and DevOps Engineer now show
+      suggestions; Kognitionswissenschaft, Parkinson and Klinische Forschung still don't.
 - [ ] **Refresh them independently of the crawl.** `cli.py` calls `refresh()` only after
       `crawl()` returns, and no saved crawler log since 17 December reaches that step.
       Run it on a schedule. Check whether near-duplicate merging is stuck behind the same
       step, since it only runs in `postprocess` or a full crawl.
-- [x] **Accept umlauts in new phrases.** Fixed, but 1,000 sampled ads gave no new term. Check
-      whether lowercase phrases ("in präklinischer Forschung") are what is missing.
+- [x] **Accept umlauts in new phrases.** Fixed, but it isn't what niche terms were missing.
+- [ ] **Learn terms the way ads write them.** "Erfahrung in der klinischen Forschung" yields only
+      "Forschung", "Studium der Kognitionswissenschaft, …" and "Morbus Parkinson" yield nothing.
+- [ ] **Check the vocabulary limit.** The run hit both caps in `learn` (1,536 skills, 512 titles),
+      which keep the most frequent, so rare terms go first. Count what is cut before raising
+      them: memory grows with the square of the total.
 - [ ] **Suggest something for unknown terms.** `related()` needs an exact term, so
       "Kognitionswissenschaft" cannot match "Kognitionswissenschaften". When it finds nothing,
       offer the most frequent normalized titles among the top results, from several employers.
