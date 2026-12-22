@@ -333,3 +333,31 @@ def test_microdata_without_title_takes_the_pages_og_title():
     document = SuccessFactors.parse(content, JOB, "Vonovia")
     assert [job.title for job in document.jobs] == ["Baumpfleger (m/w/d) - Berlin"]
     assert document.jobs[0].locations[0].city == "Berlin"
+
+
+def rmk_page(address: str) -> bytes:
+    # Markup of karriere.ukdd.de and karriere.bethel.de, 2026-12-22 (texts shortened).
+    return f"""<html><head><meta property="og:title" content="Physiotherapeut (m/w/d)"></head>
+<body><div itemscope itemtype="http://schema.org/JobPosting">
+<span itemprop="jobLocation" itemscope itemtype="http://schema.org/Place">
+<span itemprop="address" itemscope itemtype="http://schema.org/PostalAddress">
+<meta itemprop="streetAddress" content="{address}"></span></span>
+<meta itemprop="hiringOrganization" content="Universitätsklinikum Carl Gustav Carus">
+<span itemprop="title">Physiotherapeut (m/w/d)</span>
+<span itemprop="description">Sie behandeln Patientinnen und Patienten im Team.</span>
+</div></body></html>""".encode()
+
+
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        ("Dresden, DE", [("Dresden", None, "DE")]),
+        ("Bielefeld, DE, 33617", [("Bielefeld", "33617", "DE")]),
+        ("Fetscherstraße 74, 01307 Dresden", []),  # a street is no town
+    ],
+)
+def test_employer_and_place_stated_as_plain_microdata_text(address, expected):
+    url = "https://karriere.ukdd.de/job/Dresden-Physiotherapeut/1/"
+    job = SuccessFactors.parse(rmk_page(address), url, "karriere.ukdd.de").jobs[0]
+    assert job.company_name == "Universitätsklinikum Carl Gustav Carus"
+    assert [(loc.city, loc.postal_code, loc.country) for loc in job.locations] == expected

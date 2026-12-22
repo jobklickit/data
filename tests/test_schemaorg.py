@@ -284,3 +284,21 @@ def test_lexbor_matches_original_extraction(monkeypatch):
 
     monkeypatch.setattr(schemaorg, "BeautifulSoup", unexpected)
     assert [schemaorg.parse_page(p, URL, "R", links=True, now=NOW) for p in pages] == expected
+
+
+@pytest.mark.parametrize(
+    ("employer", "expected"),
+    [
+        ('"Kreisklinik Beispiel gGmbH"', "Kreisklinik Beispiel gGmbH"),
+        ('{"@type":"Organization","name":"Beispiel AG"}', "Beispiel AG"),
+        ('"https://beispiel.de/#organization"', "beispiel.de"),
+        ('"' + "Wir sind ein Klinikum der Maximalversorgung. " * 6 + '"', "beispiel.de"),
+    ],
+)
+def test_employer_as_plain_text_but_not_a_url_or_a_paragraph(employer, expected):
+    page = (
+        '<script type="application/ld+json">{"@type":"JobPosting","title":"Pflegefachkraft",'
+        f'"description":"Pflege im Team","hiringOrganization":{employer}}}</script>'
+    )
+    document = parse_document(page, "https://beispiel.de/jobs/1", "beispiel.de")
+    assert [job.company_name for job in document.jobs] == [expected]

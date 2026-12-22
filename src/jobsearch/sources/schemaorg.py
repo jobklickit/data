@@ -204,7 +204,11 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
         raise FeedError("Incomplete JobPosting")
     identifier, canonical = _identity(node, url, fallback)
     employer = _resolve(node.get("hiringOrganization", {}), references)
-    employer = _text(employer.get("name")) if isinstance(employer, dict) else ""
+    # Also plain text, as on every SuccessFactors page ("ZURZACH Care"); not a bare URL or
+    # a paragraph about the employer.
+    employer = _text(employer.get("name") if isinstance(employer, dict) else employer)
+    if "://" in employer or len(employer) > 200:
+        employer = ""
     employment = " ".join(_text(item) for item in _many(node.get("employmentType")))
     remote = " ".join(_text(item) for item in _many(node.get("jobLocationType")))
     if "TELECOMMUTE" in remote.upper():

@@ -50,8 +50,19 @@ def _job_url(url: str) -> bool:
 
 def _ssr_locations(soup: BeautifulSoup) -> list[Location]:
     locations = {}
-    for node in soup.select(".jobGeoLocation, .jobLocation"):
-        text = clean_text(node.get_text(" ", strip=True), remove_contact_sections=False)
+    texts = [
+        node.get_text(" ", strip=True) for node in soup.select(".jobGeoLocation, .jobLocation")
+    ]
+    if not any(texts):
+        # Some sites state the place only as microdata streetAddress: "Dresden, DE" or
+        # "Bielefeld, DE, 33617" (2026-12). A real street has a number before the first comma.
+        texts = [
+            str(node["content"])
+            for node in soup.select('[itemprop="streetAddress"][content]')
+            if re.match(r"[^,\d]+,(?:.*,)?\s*[A-Z]{2}\s*(?:,|$)", str(node["content"]))
+        ]
+    for value in texts:
+        text = clean_text(value, remove_contact_sections=False)
         parts = [part.strip() for part in text.split(",") if part.strip()]
         if not parts:
             continue
