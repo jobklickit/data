@@ -68857,3 +68857,5 @@ boards:
 - {name: lsmedcap.com, ats_type: generic, board_url: 'https://lsmedcap.com/career', discovery_source: 'txt:links'}
 - {name: jobs.tu-steuer.de, ats_type: generic, board_url: 'https://jobs.tu-steuer.de/', discovery_source: 'txt:links'}
 - {name: www.brainlab.com, ats_type: generic, board_url: 'https://www.brainlab.com/de/jobs-karriere/stellen/', discovery_source: 'txt:links'}
+- {name: hela, ats_type: recruitee, board_url: 'https://hela.recruitee.com/api/offers/', discovery_source: 'txt:links'}
+- {name: www.barmherzige-bieten-zukunft.de, ats_type: generic, board_url: 'https://www.barmherzige-bieten-zukunft.de/stellenmarkt/stellenboerse', discovery_source: 'txt:links'}
