@@ -2,6 +2,7 @@
 
 The index links to the original employer or ATS posting. Full cleaned descriptions
 are internal search inputs; the website and public API expose snippets and metadata.
+The website also shows [employer logos](#employer-logos).
 There is no paid placement. No project license has been selected. Vendor software,
 model weights and geographic datasets retain their own terms; public access to a feed
 does not establish unrestricted rights to republish its descriptions.
@@ -330,6 +331,31 @@ stored. Vet suggestions against these rules. Act on a removal only when the send
 address is on the employer's own domain: add a link to the board to `data/exclusions.txt`
 (and take it out of `sources/links.txt`), then run `make sources` and seed.
 The next crawl closes the open jobs of every disabled board.
+
+### Employer logos
+
+A logo comes only from the posting itself: `hiringOrganization.logo`, next to the employer's
+name in the same JobPosting. That covers JOIN, softgarden's feed and sites with their own
+JobPosting data. It is stored per board and employer (`employer_logos`), so employers with the
+same name never share one, and shown only for that employer's jobs from that board. Site
+icons are not used: in a sample of 57 employer sites (22 December 2026), 42 stated a logo and
+36 of those were usable, while some icons belonged to a parent company or to the job site. The
+feeds of Personio, Recruitee, Workable, Greenhouse, Lever, Teamtailor and d.vinci stated none in
+a small probe the same day. Ashby states one, but on `app.ashbyhq.com`, which answers robots.txt
+with an HTML page, so it is not fetched.
+
+After saving a board, the crawler fetches a new or changed logo through the same polite client
+(robots.txt, 403s and pauses hold), at most 20 per board and crawl, and checks it again after 30
+days. PNG, JPEG, GIF, WebP and SVG up to 150 KB are kept unchanged; the type is read from the content.
+The same picture for four employers on four boards counts as a platform's placeholder and is
+hidden. A failed logo never affects the board and never replaces a stored picture. A board whose
+feed is unchanged (304) gets its logo when the feed next changes. The site serves its own copy under `/logos/`, so
+a visitor's browser never contacts the employer's server, and shows the initial without one.
+
+A stated logo is wrong if the source's data is: one job site in the sample stated its own
+picture for an employer, which the placeholder rule can't see on a single board. To take one down, copy the
+picture's address and run `jobdata remove-logo <address>` on the server. It disappears for every
+employer that states this picture and is not fetched again. Browsers may keep it for a day.
 
 ### Asking for access
 

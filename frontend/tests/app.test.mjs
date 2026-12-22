@@ -92,6 +92,10 @@ function searchView(url) {
     const [head, ...rest] = languages.map(member);
     results[0] = { ...head, alternatives: rest };
   }
+  if (filters.q === "Logo") {
+    results[0].logo = "/logos/abc";
+    results[1].alternatives = [{ ...job(ids[2], filters), company_name: "Andere AG" }];
+  }
   if (filters.q === "Gruppe") {
     results[0].distance_km = 14;
     results[0].ranking = { similarity: 0.88 };
@@ -709,6 +713,20 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(window.document.querySelector(".rejected"), null);
   });
 
+  await t.test("rows show the logo, else the initial, and none for several employers", async () => {
+    await setup("/?q=Logo");
+    const row = find("#job-" + ids[0]);
+    const image = row.querySelector(".logo img");
+    assert.equal(image.getAttribute("src"), "/logos/abc");
+    assert.equal(image.getAttribute("alt"), ""); // the name stands beside it
+    assert.ok(find(".preview-pane .company .logo img"));
+    image.dispatchEvent(new window.Event("error"));
+    await runtime.tick();
+    assert.equal(row.querySelector(".logo").textContent.trim(), "B");
+    const group = find(".group-toggle .logo");
+    assert.equal(group.textContent.trim(), "");
+    assert.ok(group.querySelector(".icon"));
+  });
   await t.test("title variants stay visible and select their own vacancy", async () => {
     await setup("/?q=Training");
     const toggle = find(".group-toggle");

@@ -39,6 +39,9 @@ class SourceJob:
     salary_currency: str | None = None
     salary_period: str | None = None
     valid_through: datetime | None = None
+    # Stated beside the employer's name. Not part of the job: normalize() ignores it, and two
+    # copies of a posting that differ only here are the same posting.
+    logo_url: str | None = field(default=None, compare=False)
 
 
 @dataclass

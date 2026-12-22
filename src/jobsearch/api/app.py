@@ -9,9 +9,10 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import func, literal, select
@@ -35,7 +36,7 @@ from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Company, Job, JobLocation, JobSource, Place
+from jobsearch.db.models import Company, EmployerLogo, Job, JobLocation, JobSource, Place
 from jobsearch.db.skills import related
 from jobsearch.embeddings import InferenceBusy, QueryEncoder
 from jobsearch.ingestion.geocode import region_code
@@ -213,6 +214,10 @@ async def invalid_search_filters(request: Request, exc: RequestValidationError):
     )
 
 
+# An SVG opened on its own is a document of our origin; an employer's must not run or load anything.
+LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'"
+
+
 @app.middleware("http")
 async def headers_and_budget(request: Request, call_next):
     is_mcp = request.url.path in {"/mcp", "/mcp/"}
@@ -241,7 +246,9 @@ async def headers_and_budget(request: Request, call_next):
                 headers={"Cache-Control": "no-store", **(exc.headers or {})},
             )
     response = await call_next(request)
-    response.headers["Content-Security-Policy"] = frontend.frontend_csp()
+    response.headers["Content-Security-Policy"] = (
+        LOGO_CSP if request.url.path.startswith("/logos/") else frontend.frontend_csp()
+    )
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = frontend.cache_control(
@@ -371,6 +378,8 @@ PAGES = {
     "datenquellen": (
         "Datenquellen",
         "Originalanzeigen von Arbeitgebern und Bewerbungssystemen.\n"
+        "Logos: aus den Anzeigen der Arbeitgeber, nur zur Kennzeichnung. Die Rechte liegen bei "
+        "den Inhabern; auf Wunsch entfernen wir ein Logo.\n"
         "Orte und Postleitzahlen: GeoNames (https://www.geonames.org/), CC BY 4.0; "
         "Karten: © OpenStreetMap-Mitwirkende.",
     ),
@@ -463,6 +472,41 @@ def degree_status(db, jobs: list[dict]) -> None:
             job["degree_label"] = "Nicht erforderlich"
         elif "conflicting" in statuses or {"present", "absent"} <= statuses:
             job["degree_label"] = "Widersprüchliche Angaben"
+
+
+def add_logos(db, jobs: list[dict]) -> None:
+    """The logo stated by a posting's own board for the employer the posting names."""
+    rows = db.execute(
+        select(JobSource.job_id, EmployerLogo.digest)
+        .join(Job, Job.id == JobSource.job_id)
+        .join(
+            EmployerLogo,
+            (EmployerLogo.company_id == JobSource.company_id)
+            & (EmployerLogo.employer == Job.company_name),
+        )
+        .where(
+            JobSource.job_id.in_([job["id"] for job in jobs]),
+            JobSource.closed_at.is_(None),
+            EmployerLogo.data.is_not(None),
+        )
+    )
+    found = {job_id: digest for job_id, digest in rows}
+    for job in jobs:
+        if digest := found.get(job["id"]):
+            job["logo"] = f"/logos/{digest}"
+
+
+@app.get("/logos/{digest}", include_in_schema=False)
+def employer_logo(digest: Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}$")]):
+    with session() as db:
+        row = db.execute(
+            select(EmployerLogo.data, EmployerLogo.media_type)
+            .where(EmployerLogo.digest == digest, EmployerLogo.data.is_not(None))
+            .limit(1)
+        ).first()
+    if row is None:
+        raise HTTPException(404, "Logo nicht gefunden")
+    return Response(row.data, media_type=row.media_type)
 
 
 def add_distances(db, jobs: list[dict], origin: dict) -> None:
@@ -587,6 +631,7 @@ def render_search(request, filters, selected, combine, votes):
             has_more, candidate_count = payload.has_more, payload.candidate_count
             if results:
                 degree_status(db, vacancies)
+                add_logos(db, vacancies)
                 if origin and sum(not area["excluded"] for area in areas) == 1:
                     add_distances(db, vacancies, origin)
                 selected_job = next((job for job in vacancies if job["id"] == selected), results[0])
@@ -694,6 +739,7 @@ def web_job(job_id: UUID, filters: Annotated[SearchFilters, Query()]):
         job = decorate_job(metadata, filters, position=0)
         job.update(rank_label="—", ranking_explanation=[])
         degree_status(db, [job])
+        add_logos(db, [job])
     return {"job": job, "back_url": search_url(filters, selected=str(job_id)) + f"#job-{job_id}"}
 
 
@@ -844,7 +890,8 @@ def frontend_page(request: Request):
         if request.url.path == "/entfernen":
             return markdown.response(
                 f"# Arbeitgeber entfernen\n\nArbeitgeber schreiben von einer Adresse ihrer "
-                f"eigenen Domain an {CONTACT_EMAIL}; dann entfernen wir ihre Stellen.\n"
+                f"eigenen Domain an {CONTACT_EMAIL}; dann entfernen wir ihre Stellen oder ihr "
+                "Logo.\n"
             )
         return markdown.response(
             "# Merkliste\n\nGemerkte Stellen sind ausschließlich im localStorage deines Browsers. "

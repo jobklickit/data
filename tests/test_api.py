@@ -353,6 +353,23 @@ def test_known_frontend_routes_serve_shell_without_filter_or_database_work(web, 
     web.summary.assert_not_called()
 
 
+def test_logo_is_served_as_a_document_that_cannot_run_scripts(web):
+    svg = b"<svg><script>alert(1)</script></svg>"
+    web.db.execute.return_value = MagicMock()
+    web.db.execute.return_value.first.return_value = SimpleNamespace(
+        data=svg, media_type="image/svg+xml"
+    )
+    response = web.client.get("/logos/" + "a" * 64)
+    assert response.content == svg and response.headers["Content-Type"] == "image/svg+xml"
+    policy = response.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in policy and "sandbox" in policy
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    web.db.execute.return_value.first.return_value = None
+    assert web.client.get("/logos/" + "b" * 64).status_code == 404
+    assert web.client.get("/logos/../etc").status_code == 404
+    assert web.client.get("/logos/nope").status_code == 422
+
+
 @pytest.mark.parametrize("path", ["/info/nonexistent", "/unknown", "/jobs/not-a-uuid"])
 def test_frontend_shell_does_not_mask_unknown_routes_or_invalid_ids(web, path):
     assert web.client.get(path).status_code in (404, 422)
@@ -760,12 +777,16 @@ def test_group_member_is_selectable_with_its_own_distance_and_details(web):
     web.areas.return_value = [
         {"lat": 48.5, "lon": 9.0, "radius_km": 50, "label": "Tübingen", "excluded": False}
     ]
-    web.db.execute.return_value = [(other_id, "Tübingen", 48.52, 9.0)]
+    web.db.execute.side_effect = [
+        [(other_id, "a" * 64)],  # logos
+        [(other_id, "Tübingen", 48.52, 9.0)],  # distances
+    ]
     web.db.scalars.return_value = [SimpleNamespace(job_id=other_id, status="absent")]
     view = web.client.get("/web/search", params={"selected": str(other_id)}).json()
     member = view["results"][0]["alternatives"][0]
     assert view["selected_job"] == member
     assert member["distance_km"] == 2
+    assert member["logo"] == "/logos/" + "a" * 64 and view["results"][0]["logo"] is None
     assert member["degree_label"] == "Nicht erforderlich"
     assert member["bookmark_data"]["id"] == str(other_id)
     assert str(other_id) in member["select_url"]

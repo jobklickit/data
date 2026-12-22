@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from jobsearch.config import settings
 from jobsearch.db import session
 from jobsearch.db.models import Company, CrawlRun, HttpResource, JobLocation, JobSource
+from jobsearch.ingestion import logos
 from jobsearch.ingestion.geocode import EUROPE
 from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
 from jobsearch.sources.ashby import Ashby
@@ -84,8 +85,8 @@ class SourceContext:
     async def get(self, url: str, headers: dict[str, str] | None = None):
         return await self._fetch(self.client.get(url, headers))
 
-    async def get_unconditional(self, url: str, *, same_origin: bool = False):
-        return await self._fetch(self.client.get_unconditional(url, same_origin=same_origin))
+    async def get_unconditional(self, url: str, **options):
+        return await self._fetch(self.client.get_unconditional(url, **options))
 
     async def sitemaps(self, url: str) -> list[str]:
         return await self._fetch(self.client.sitemaps(url))
@@ -407,6 +408,8 @@ def store(company, run_id: int, result, pending) -> dict:
             # employer name the feed itself reports.
             names = Counter(job.company_name for job in result.jobs)
             board.name = names.most_common(1)[0][0][:300]
+        if summary.get("accepted"):
+            summary["logos"] = logos.due(db, board.id, result.jobs)
         # Save validators atomically with membership, never before parsing/ingestion.
         if result.complete and pending:
             # One statement: merge() asked for every URL first, a round trip per page.
@@ -419,6 +422,23 @@ def store(company, run_id: int, result, pending) -> dict:
                 [{"url": url, **values} for url, values in pending.items()],
             )
     return summary
+
+
+async def store_logos(fetcher, timings, company, wanted: list[tuple[str, str]]) -> None:
+    """After the board is committed, so that a logo can never change a board's outcome."""
+
+    def save(*args):
+        with session() as db:
+            logos.save(db, company.id, *args)
+
+    contents: dict[str, bytes | None] = {}  # Subsidiaries often state one picture.
+    try:
+        for employer, url in wanted:
+            if url not in contents:
+                contents[url] = await logos.fetch(fetcher, url)
+            await in_db_thread(timings, "save", save, employer, url, contents[url])
+    except Exception:
+        logger.warning("%s: logos not stored", company.name, exc_info=True)
 
 
 def recent_join_details(db, company_id, max_hours: int) -> dict[str, str]:
@@ -520,6 +540,7 @@ async def crawl_board(
             "unchanged" if summary["unchanged"] else summary["accepted"],
             f" ({', '.join(sorted(result.warnings))})" if result.warnings else "",
         )
+        await store_logos(fetcher, timings, company, summary.pop("logos", []))
         return summary
     except BrokenProcessPool:
         # A crashed worker invalidates the entire pool, not the source.

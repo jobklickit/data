@@ -674,6 +674,8 @@ def main():
     p = sub.add_parser("exclude", help="Keep a board or site out (data/exclusions.txt)")
     p.add_argument("link")
     p.add_argument("reason")
+    p = sub.add_parser("remove-logo", help="Take an employer's logo down for good")
+    p.add_argument("logo", help="Address of the picture on the website (…/logos/<hash>)")
     p = sub.add_parser("extract", help="Write data/sources.yaml from the raw inputs in sources/")
     p.add_argument("files", type=Path, nargs="*", help="Read these instead (- is stdin)")
     p.add_argument("--source", help="discovery_source of FILES, e.g. commoncrawl:CC-MAIN-2026-43")
@@ -745,6 +747,12 @@ def main():
         print(add(args.link))
     elif args.command == "exclude":
         print(exclude(args.link, args.reason))
+    elif args.command == "remove-logo":
+        from jobsearch.ingestion.logos import remove
+
+        with session() as db:
+            names = remove(db, args.logo.rstrip("/").rsplit("/", 1)[-1])
+        print(f"Removed for: {', '.join(names)}" if names else "No logo with this address.")
     elif args.command == "extract":
         result = extract(
             files=args.files,

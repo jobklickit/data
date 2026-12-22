@@ -5,6 +5,7 @@
   import JobPreview, { age, boosted, match, tags } from "./JobPreview.svelte";
   import { hidden } from "../lib/preferences.svelte";
   import Icon from "./Icon.svelte";
+  import Logo from "./Logo.svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   let {
     view,
@@ -127,6 +128,7 @@
           >{/if}</span
       >
     {:else}
+      <Logo src={job.logo} name={job.company_name} />
       {@render heading(job.title, job.company_name + ", " + location(job), tags(job), boosted(job))}
     {/if}
     {#if score || date}
@@ -175,6 +177,10 @@
               aria-controls={`group-${first.id}`}
               onclick={() => toggle(first, open)}
             >
+              {#if summary.multi}<Logo />{:else}<Logo
+                  src={first.logo}
+                  name={first.company_name}
+                />{/if}
               {@render heading(
                 first.family_title || first.title,
                 summary.label,

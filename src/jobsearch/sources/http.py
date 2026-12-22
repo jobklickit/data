@@ -229,7 +229,9 @@ class PoliteClient:
         """Always the same client for a site, so it keeps its connection and cookies."""
         return self.clients[hash(site(url)) % CLIENTS]
 
-    async def _request(self, url: str, headers: dict[str, str]) -> httpx.Response:
+    async def _request(
+        self, url: str, headers: dict[str, str], max_bytes: int | None = None
+    ) -> httpx.Response:
         origin = f"https://{urlsplit(url).netloc}"
         slot = politeness_slot(origin)
         if slot in self.blocked:
@@ -256,7 +258,7 @@ class PoliteClient:
                         body = bytearray()
                         async for chunk in response.aiter_bytes():
                             body.extend(chunk)
-                            if len(body) > self.config.crawl_max_bytes:
+                            if len(body) > (max_bytes or self.config.crawl_max_bytes):
                                 raise CrawlDenied("Response exceeds configured byte budget")
                         # aiter_bytes already decodes HTTP compression. Rebuilding with the
                         # wire headers would decode twice and retain the wrong body length.
@@ -321,14 +323,16 @@ class PoliteClient:
         if not self.robots[origin].can_fetch(self.user_agent, url):
             raise RobotsDisallowed(f"robots.txt disallows {bare_url(url)}")
 
-    async def _request_with_retries(self, url: str, headers: dict[str, str]) -> httpx.Response:
+    async def _request_with_retries(
+        self, url: str, headers: dict[str, str], max_bytes: int | None = None
+    ) -> httpx.Response:
         for attempt in range(4):
             try:
-                response = await self._request(url, headers)
+                response = await self._request(url, headers, max_bytes)
             except httpx.RemoteProtocolError:
                 # Usually a kept connection the site closed just as it was reused. That
                 # connection is gone from the pool, so asking once more opens a new one.
-                response = await self._request(url, headers)
+                response = await self._request(url, headers, max_bytes)
             shared = personio_host(url)
             if shared and response.status_code in (200, 304):
                 self.personio.success()
@@ -361,12 +365,22 @@ class PoliteClient:
     async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
         return await self._get(url, headers=headers, conditional=True, same_origin=False)
 
-    async def get_unconditional(self, url: str, *, same_origin: bool = False) -> httpx.Response:
+    async def get_unconditional(
+        self, url: str, *, same_origin: bool = False, max_bytes: int | None = None
+    ) -> httpx.Response:
         """Fetch a multi-page source without reusing validators for uncached page bodies."""
-        return await self._get(url, headers=None, conditional=False, same_origin=same_origin)
+        return await self._get(
+            url, headers=None, conditional=False, same_origin=same_origin, max_bytes=max_bytes
+        )
 
     async def _get(
-        self, url: str, *, headers: dict[str, str] | None, conditional: bool, same_origin: bool
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None,
+        conditional: bool,
+        same_origin: bool,
+        max_bytes: int | None = None,
     ) -> httpx.Response:
         url = safe_url(url)
         origin = site(url)
@@ -375,7 +389,7 @@ class PoliteClient:
             request_headers = dict(headers or {})
             if conditional and self.validators:
                 request_headers.update(self.validators.load(url))
-            response = await self._request_with_retries(url, request_headers)
+            response = await self._request_with_retries(url, request_headers, max_bytes)
             if response.status_code in (301, 302, 303, 307, 308):
                 target = safe_url(urljoin(url, response.headers["Location"]))
                 if same_origin and site(target) != origin:

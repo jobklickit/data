@@ -40,6 +40,7 @@
   import { bookmarked, preferences, reasons, reject, type Reason } from "../lib/preferences.svelte";
   import BookmarkButton from "./BookmarkButton.svelte";
   import Icon from "./Icon.svelte";
+  import Logo from "./Logo.svelte";
   import { jobklickApp } from "../lib/jobklick";
   import { CONTACT } from "./EmployerMailPage.svelte";
   let {
@@ -95,7 +96,11 @@
       >
         <a href={job.canonical_url} target="_blank" rel="noopener noreferrer">{job.title}</a>
       </h3>{/if}
-    <p class="company"><strong>{job.company_name}</strong>, {location(job)}</p>
+    <p class="company">
+      {#if job.logo}<Logo src={job.logo} name={job.company_name} />{/if}<span
+        ><strong>{job.company_name}</strong>, {location(job)}</span
+      >
+    </p>
     {#if why}<p class="why"><Icon name="up" strokeWidth={3} />{why}</p>{/if}
   </div>
   {#snippet original()}<a

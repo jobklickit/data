@@ -15,6 +15,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     Numeric,
     String,
@@ -69,6 +70,22 @@ class Company(Base):
     unchanged_crawls: Mapped[int] = mapped_column(server_default=text("0"))
     last_crawl_status: Mapped[str | None] = mapped_column(Text)
     last_crawled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EmployerLogo(Base):
+    """The logo an employer's postings on one board state. Keyed by both, so employers that
+    share a name never share a logo. `digest` without `data` is a picture we don't show."""
+
+    __tablename__ = "employer_logos"
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True
+    )
+    employer: Mapped[str] = mapped_column(Text, primary_key=True)
+    url: Mapped[str] = mapped_column(Text)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    digest: Mapped[str | None] = mapped_column(String(64), index=True)
+    media_type: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
 
 
 class CrawlRun(Base):

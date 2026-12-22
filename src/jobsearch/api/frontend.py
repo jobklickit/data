@@ -55,6 +55,9 @@ def cache_control(path: str, status_code: int) -> str:
     if path.startswith("/assets/"):
         # Vite filenames contain a content hash; a changed build changes the URL.
         return "public, max-age=31536000, immutable"
+    if path.startswith("/logos/"):
+        # The address is the picture's hash, but it can be taken down on request.
+        return "public, max-age=86400"
     if path.startswith("/static/"):
         # Unhashed CSS/vendor URLs are stable; keep their freshness short.
         return "public, max-age=300, must-revalidate"

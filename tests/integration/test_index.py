@@ -952,3 +952,89 @@ def test_binary_embedding_insert_and_update_without_hnsw(db):
             )
         }
         assert actual == {r["job_id"]: (r["content_hash"], r["embedding"]) for r in rows}
+
+
+def test_logos_belong_to_an_employer_on_a_board_and_placeholders_disappear(db):
+    from jobsearch.api.app import add_logos
+    from jobsearch.db.models import EmployerLogo
+    from jobsearch.ingestion import logos
+
+    def board(n):
+        company = Company(
+            name=f"B{n}",
+            ats_type="join",
+            board_url=f"https://b{n}.example.org",
+            discovery_source="t",
+        )
+        db.add(company)
+        db.flush()
+        return company.id
+
+    def stated(name, url):
+        return SourceJob("1", "T", name, "D", "https://example.org/1", logo_url=url)
+
+    def shown(digest):
+        query = select(EmployerLogo.employer).where(
+            EmployerLogo.digest == digest, EmployerLogo.data.is_not(None)
+        )
+        return sorted(db.scalars(query))
+
+    def digest(company_id, employer):
+        return db.scalar(
+            select(EmployerLogo.digest).where(
+                EmployerLogo.company_id == company_id, EmployerLogo.employer == employer
+            )
+        )
+
+    png = b"\x89PNG\r\n\x1a\n"
+    first = board(1)
+    jobs = [stated("Acme &amp; Co", "https://a.org/1.png"), stated("None", None)]
+    assert logos.due(db, first, jobs) == [("Acme & Co", "https://a.org/1.png")]
+    logos.save(db, first, "Acme & Co", "https://a.org/1.png", png + b"acme")
+    assert logos.due(db, first, jobs) == []
+    # A timeout or a 500 at the next check keeps the picture we have.
+    logos.save(db, first, "Acme & Co", "https://a.org/1.png", None)
+    assert shown(digest(first, "Acme & Co")) == ["Acme & Co"]
+    # A failure is remembered as well; a new address is asked at once.
+    logos.save(db, first, "Other", "https://a.org/x.png", b"<html>")
+    assert digest(first, "Other") is None
+    assert logos.due(db, first, [stated("Other", "https://a.org/x.png")]) == []
+    assert logos.due(db, first, [stated("Other", "https://a.org/y.png")])
+
+    # Subsidiaries on one board may share a picture, four employers on four boards may not.
+    for n in range(5):
+        logos.save(db, first, f"Group {n}", "https://a.org/g.png", png + b"group")
+    assert len(shown(digest(first, "Group 0"))) == 5
+    for n in range(2, 6):
+        logos.save(db, board(n), f"Tenant {n}", "https://a.org/p.png", png + b"placeholder")
+        assert len(shown(logos.hashlib.sha256(png + b"placeholder").hexdigest())) == (
+            n - 1 if n < 5 else 0
+        )
+
+    # Shown only for the employer and board it was stated on.
+    ours, theirs = uuid4(), uuid4()
+    for job_id, name in ((ours, "Acme & Co"), (theirs, "Else")):
+        raw = SourceJob(str(job_id), "T", name, "D", "https://example.org/1")
+        db.add(Job(id=job_id, **normalize(raw, "join", []).fields))
+        db.flush()
+        db.add(
+            JobSource(
+                company_id=first,
+                source_job_id=str(job_id),
+                job_id=job_id,
+                canonical_url="https://example.org/1",
+                snapshot={},
+            )
+        )
+    db.flush()
+    view = [{"id": ours}, {"id": theirs}]
+    add_logos(db, view)
+    acme = digest(first, "Acme & Co")
+    assert view == [{"id": ours, "logo": f"/logos/{acme}"}, {"id": theirs}]
+
+    # Taken down everywhere, for good, also when another board states it later.
+    assert logos.remove(db, acme) == ["Acme & Co"]
+    assert shown(acme) == []
+    assert logos.due(db, first, [stated("Acme & Co", "https://a.org/new.png")]) == []
+    logos.save(db, board(9), "Acme", "https://a.org/1.png", png + b"acme")
+    assert shown(acme) == []

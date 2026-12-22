@@ -46,6 +46,7 @@ class VacancyView(JobPublic):
     select_url: str
     similar_url: str
     bookmark_data: BookmarkPublic
+    logo: str | None = None
 
 
 class JobView(VacancyView):

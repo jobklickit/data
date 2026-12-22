@@ -26,6 +26,14 @@ def test_forwarded_header_trust_is_paired_with_an_unpublished_application_port()
     assert "$proxy_add_x_forwarded_for" not in config
 
 
+def test_logos_have_their_own_request_limit():
+    config = (ROOT / "deploy/nginx/asset-locations.conf").read_text()
+    block = config.split("location ^~ /logos/ {")[1].split("}")[0]
+    assert "proxy_cache assets;" in block and "limits.conf" not in block
+    assert "limit_req zone=logo_rate " in block
+    assert "zone=logo_rate:" in (ROOT / "deploy/nginx/nginx.conf").read_text()
+
+
 def test_preview_replaces_the_cache_configuration_instead_of_reusing_it():
     config = yaml.safe_load((ROOT / "compose.dev.yaml").read_text())
     volumes = config["services"]["proxy"]["volumes"]

@@ -100,6 +100,17 @@ def _url(value, page_url: str) -> str | None:
     return safe_url(urljoin(page_url, value.strip()))
 
 
+def _logo(employer: dict, page_url: str, references: dict) -> str | None:
+    """The logo a posting states for its employer. An unusable one never costs the posting."""
+    logo = _resolve(next(iter(_many(employer.get("logo"))), None), references)
+    if isinstance(logo, dict):
+        logo = logo.get("url") or logo.get("contentUrl")
+    try:
+        return _url(logo, page_url)
+    except ValueError:
+        return None
+
+
 def _locations(value, references: dict) -> list[Location]:
     locations = []
     for place in _many(value):
@@ -204,11 +215,14 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
         raise FeedError("Incomplete JobPosting")
     identifier, canonical = _identity(node, url, fallback)
     employer = _resolve(node.get("hiringOrganization", {}), references)
+    logo = _logo(employer, url, references) if isinstance(employer, dict) else None
     # Also plain text, as on every SuccessFactors page ("ZURZACH Care"); not a bare URL or
     # a paragraph about the employer.
     employer = _text(employer.get("name") if isinstance(employer, dict) else employer)
     if "://" in employer or len(employer) > 200:
         employer = ""
+    # Without its own name there is nothing to tie the logo to.
+    logo = logo if employer else None
     employment = " ".join(_text(item) for item in _many(node.get("employmentType")))
     remote = " ".join(_text(item) for item in _many(node.get("jobLocationType")))
     if "TELECOMMUTE" in remote.upper():
@@ -243,6 +257,7 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
         remote_hint=remote,
         posted_at=_date(node.get("datePosted")),
         valid_through=_date(node.get("validThrough"), expires=True),
+        logo_url=logo,
         **_salary(node.get("baseSalary")),
     )
 

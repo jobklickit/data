@@ -24,9 +24,10 @@
 {#if remove}
   <h1>Arbeitgeber entfernen</h1>
   <p>
-    Ihr seid Arbeitgeber und möchtet eure Stellen hier nicht sehen? Wir zeigen nur Titel, Auszug und
-    den Link zu eurer Originalanzeige. Schreibt uns, dann nehmen wir eure Stellen heraus und rufen
-    eure Karriereseite nicht mehr ab.
+    Ihr seid Arbeitgeber und möchtet eure Stellen hier nicht sehen? Wir zeigen nur Titel, Auszug,
+    das Logo aus eurer Anzeige und den Link zu eurer Originalanzeige. Schreibt uns, dann nehmen wir
+    eure Stellen heraus und rufen eure Karriereseite nicht mehr ab. Soll nur das Logo weg, schreibt
+    das in den Hinweis.
   </p>
 {:else}
   <h1>Arbeitgeber vorschlagen</h1>

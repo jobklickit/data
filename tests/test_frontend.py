@@ -86,6 +86,8 @@ def test_missing_production_build_is_a_clear_service_unavailable_response(tmp_pa
         ("/static/style.css", 200, "public, max-age=300, must-revalidate"),
         ("/static/style.css", 304, "public, max-age=300, must-revalidate"),
         ("/assets/missing.js", 404, "no-store"),
+        ("/logos/abc", 200, "public, max-age=86400"),
+        ("/logos/abc", 404, "no-store"),
         ("/static/style.css", 503, "no-store"),
         ("/", 200, "no-store"),
         ("/web/search", 200, "public, max-age=60"),

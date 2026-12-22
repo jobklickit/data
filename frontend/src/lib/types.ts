@@ -70,6 +70,7 @@ export interface Bookmark {
 }
 export interface JobView extends Bookmark {
   alternatives?: JobView[];
+  logo?: string | null; // what the posting states as its employer's logo, served by us
   title_variant?: string | null;
   family_title?: string | null;
   distance_km?: number | null;
