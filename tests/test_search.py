@@ -577,19 +577,78 @@ def test_alternatives_keep_semantic_results_after_direct_hits(monkeypatch, query
     assert ranking.explanation(0)["similarity"] == 0.84
 
 
-def test_mean_similarity_restores_vector_length_and_respects_floor():
-    db, ix = MagicMock(), MagicMock(count=1, id_rank=np.array([0]))
-    ix.nearest.return_value = np.array([0])
-    ix.ids.return_value = [uuid4()]
-    db.execute.return_value.all.return_value = [(1, 0.0)]
+def test_an_employer_searched_by_name_goes_first_despite_the_publisher_cap(monkeypatch):
+    hela = [{"company": "Hela Gewürzwerk GmbH", "title": f"Stelle {i}"} for i in range(5)]
+    db, ix = an_index(
+        *[{"company": f"Firma {i}", "title": "Projektledare"} for i in range(8)],
+        *hela,
+        {"company": "Koch Pac-Systeme GmbH", "title": "Mechaniker"},
+        {"company": "Michela GmbH", "title": "Koch"},
+        {"company": "Gasthof", "title": "Koch (m/w/d)"},
+    )
+    own = list(range(8, 13))
+    everything = np.arange(ix.count)
+    monkeypatch.setattr(search_module, "by_words", lambda *_: everything.copy())
+    monkeypatch.setattr(
+        search_module, "publisher_groups", lambda db, ids: dict.fromkeys(ix.ids(own), "hela")
+    )
+
+    def rows(q, **filters):
+        return search_module.rank(db, None, SearchFilters(q=q, **filters), ix=ix).rows.tolist()
+
+    # The others keep their order behind the employer's jobs.
+    assert rows("Hela") == own + [row for row in everything if row not in own]
+    assert rows('Projektledare oder "Hela"')[:5] == own
+    # "Koch" is a job title more often than an employer, and "Hela" is no part of "Michela".
+    assert rows("Koch")[:8] == list(range(8))
+    assert not ix.at_employer("Koch").any()
+    assert np.flatnonzero(ix.at_employer("hela")).tolist() == own
+
+
+def test_each_alternative_places_its_own_best_jobs_first():
+    db, ix = MagicMock(), MagicMock(count=5, id_rank=np.arange(5))
+    ix.nearest.return_value = np.arange(5)
+    ix.ids.return_value = [uuid4() for _ in range(5)]
+    # Position in the shortlist, distance to A, distance to B. A scores higher throughout.
+    db.execute.return_value.all.return_value = [
+        (1, 0.10, 0.30),
+        (2, 0.11, 0.30),
+        (3, 0.12, 0.30),
+        (4, 0.30, 0.16),
+        (5, 0.19, 0.17),  # second for B; too far from A to take a place there
+    ]
     encoder = MagicMock()
-    encoder.query.side_effect = {"A": [1.0, 0.0], "B": [0.6, 0.8]}.__getitem__
-    args = (db, ix, encoder, ["A", "B"], np.array([True]))
-    rows, similarity = search_module.semantic_matches(*args, 0.82)
-    assert rows.tolist() == [0]
-    assert similarity[0] == pytest.approx(np.sqrt(0.8))
-    assert not len(search_module.semantic_matches(*args, 0.9)[0])
+    encoder.query.side_effect = lambda term: [float(len(term))]
+    args = (db, ix, encoder, ["A", "B"], np.ones(5, bool), 0.82)
+    rows, similarity = search_module.semantic_matches(*args)
+    assert rows.tolist() == [0, 3, 1, 4, 2]
+    assert similarity[[0, 3, 4]] == pytest.approx([0.90, 0.84, 0.83])
+    # One query however many alternatives, and more than five share five vectors.
     db.execute.assert_called_once()
+    encoder.query.reset_mock()
+    db.execute.return_value.all.return_value = []
+    search_module.semantic_matches(db, ix, encoder, list("abcdefg"), np.ones(5, bool), 0.82)
+    asked = [call.args[0] for call in encoder.query.call_args_list]
+    assert asked == ["a b", "c d", "e", "f", "g"]
+
+
+def test_title_filters_find_every_spelling_of_phd_and_postdoc():
+    titles = ["PhD Student", "Ph.D. position", "Ph. D."]
+    titles += ["Post-Doc", "Postdoctoral Fellow", "Post Doc"]
+    titles += ["Graph-Datenbank", "Graph Database Engineer", "Post Dortmund"]
+    titles += ["Masseur mit Lymphdrainage"]
+    db, ix = an_index(*[{"title": title} for title in titles])
+    for term, rows in {
+        "PhD": [0, 1, 2],
+        "Ph.D.": [0, 1, 2],
+        "phd student": [0],
+        "Ph.D. position": [1],
+        "Postdoc": [3, 4, 5],
+        "post-doc": [3, 4, 5],
+        "Lymphdrainage": [9],
+    }.items():
+        assert passing(db, ix, required_text=[term], text_scope="title") == rows, term
+    assert passing(db, ix, excluded_text=["PhD", "Postdoc"], text_scope="title") == [6, 7, 8, 9]
 
 
 def test_plural_offer_and_hour_filters_trim_blanks_and_deduplicate_valid_choices():
@@ -856,7 +915,7 @@ def test_similar_jobs_use_source_vector_after_exclusions(monkeypatch):
     db.execute.return_value.one_or_none.return_value = ("Senior DevOps Engineer", [0.1, 0.2])
 
     def closest(db, ix, vector, passing, floor):
-        assert vector == [0.1, 0.2] and floor == 0.84
+        assert vector == [[0.1, 0.2]] and floor == 0.84
         assert np.flatnonzero(passing).tolist() == [2, 3, 5]
         return np.array([5, 2, 3]), np.array([np.nan, np.nan, 0.89, 0.88, np.nan, 0.89])
 

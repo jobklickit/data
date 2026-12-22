@@ -148,13 +148,20 @@ Search applies eligibility and user filters before both retrieval branches:
 
 For explicit alternatives separated by `oder` or `OR`, relevance sorting puts full-text
 matches ahead of semantic-only matches before publisher diversification. Full text
-accepts any alternative. For two to five distinct alternatives, semantic retrieval
-averages their unit query vectors and runs one nearest-neighbor search. Multiplying
-cosine by the mean vector's length gives the mean of the individual similarities,
-used both for the cutoff and the displayed score. This favors related alternatives
-such as translations. Unrelated alternatives can dilute a semantic match to just
-one term. Longer lists use one embedding of the terms without the operators to
-bound inference work.
+accepts any alternative. Semantic retrieval gives each alternative its own vector and
+its share of the 2,000 shortlisted jobs, compared in one query. A job counts when it
+reaches `min_similarity` for any of them, shows its best similarity and is ordered by
+its best rank among them, because scores of different terms are not comparable. Beyond
+five alternatives, neighbors share a vector to bound inference work. Averaging the
+vectors instead (until December 2026) lost nearly every match of unrelated terms: of
+the jobs labeled in `embedding-pairs.psv`, hidden among 1,000 real ads and 50,000 variations
+of them, the top 100 held 2% for two alternatives and none for five, against 16% and 24%
+now (36% for a single term).
+
+When the search, or one alternative, is an employer's name, that employer's jobs come
+first and the publisher cap spreads only the rest. Words count as a name when more open
+jobs have them in the employer's name than in a title elsewhere. So "Hela" and "DRK" are
+employers, while "Koch" and "SAP" stay job words.
 
 Responses retain branch ranks and fusion scores. The candidate count is the total
 number of matching jobs. Empty-query browsing uses observation recency. There
@@ -224,7 +231,8 @@ Other groups, geographic/text constraints and pagination-reset rules remain inta
 `required_text`/`excluded_text` lists allow up to ten 100-character phrases
 per polarity, scoped to title, description or both. Matching ignores case; all required
 phrases and none of the excluded phrases must match within the chosen scope. A title
-matches literally, inside a longer word too; a description matches whole words in their
+matches literally, inside a longer word too, and "PhD" and "Postdoc" in any spelling
+("Ph.D.", "Post-Doc"); a description matches whole words in their
 stemmed form and the phrase's order, from the full-text index (a literal scan read every
 description from disk). These constraints are independent of semantic `q` retrieval and
 apply before both retrieval branches. Public API results still omit the internal description searched by this

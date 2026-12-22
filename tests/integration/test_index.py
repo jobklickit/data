@@ -263,7 +263,7 @@ def test_prepare_closes_stored_ads_the_crawl_no_longer_accepts(db, monkeypatch):
 
     open_ids = set(db.scalars(select(JobSource.source_job_id).where(JobSource.closed_at.is_(None))))
     assert open_ids == {"one", "placed"}
-    assert len(touched) == 2 and dropped(db) == set()
+    assert len(touched) == 3 and dropped(db) == set()
 
 
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):
@@ -661,6 +661,28 @@ def test_a_meaning_search_ranks_by_exact_similarity_within_the_filters(db):
     assert found[0]["ranking"]["similarity"] == pytest.approx(0.995, abs=1e-3)
     only = search(db, encoder, SearchFilters(q="x", offer_types=["ausbildung"]), mode="vector")
     assert [hit["id"] for hit in only["results"]] == [near.id]
+
+
+def test_alternatives_find_by_meaning_what_each_finds_alone(db):
+    config = settings()
+    db.add(EmbeddingModel(model_key=config.model_key, dimensions=config.embedding_dimensions))
+    db.flush()
+
+    def vector(*head):
+        return [*head] + [0.0] * (config.embedding_dimensions - len(head))
+
+    for name, head in {"a": (1.0, 0.1), "b": (0.2, 1.0), "neither": (1.0, 1.0)}.items():
+        add_embedding(db, add_job(db, source_id=name, title=name), vector(*head))
+    encoder = MagicMock()
+    encoder.query.side_effect = {"x": vector(1.0), "y": vector(0.0, 1.0)}.__getitem__
+
+    def found(q):
+        hits = search(db, encoder, SearchFilters(q=q, min_similarity=0.9), mode="vector")
+        return {hit["title"]: hit["ranking"]["similarity"] for hit in hits["results"]}
+
+    alone = found("x") | found("y")
+    assert set(alone) == {"a", "b"}
+    assert found("x oder y") == alone  # averaged, no job reaches 0.9
 
 
 def test_plural_offers_and_working_hours_are_or_groups_and_preserve_geography_and_text(db):

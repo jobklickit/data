@@ -1,5 +1,6 @@
 import math
 import re
+from functools import partial
 from typing import Annotated, Literal, get_args, get_origin
 from urllib.parse import parse_qs
 from uuid import UUID
@@ -79,8 +80,8 @@ class SearchFilters(BaseModel):
         max_length=300,
         description="Free text, matched by keywords and by meaning. A keyword match needs "
         'every word; "or"/"oder" between words accepts either. Jobs close in meaning '
-        "(min_similarity) match too. Direct matches take priority for alternatives. "
-        "Empty: filters alone, newest first.",
+        "to any alternative (min_similarity) match too. Direct matches take priority for "
+        "alternatives. Empty: filters alone, newest first.",
     )
     location: str = Field(
         default="",
@@ -106,8 +107,9 @@ class SearchFilters(BaseModel):
         default_factory=list,
         max_length=10,
         description="Phrases every job must contain (all of them), ignoring case. In titles "
-        "literally, also inside a longer word. In descriptions only as whole words in their "
-        'stemmed form: "Neuro" does not find "Neurologie" there. End a term with * to match '
+        'literally, also inside a longer word; "PhD" and "Postdoc" in any spelling ("Ph.D."). '
+        "In descriptions only as whole words in their stemmed form: "
+        '"Neuro" does not find "Neurologie" there. End a term with * to match '
         'word beginnings everywhere: "neuro*". With q, a job must pass both.',
     )
     excluded_text: list[LocationText] = Field(
@@ -482,6 +484,15 @@ def mentions(db: Session, ix: Index, term: str, scope: str) -> np.ndarray:
     return remembered(ix, (scope, term.lower()), find)
 
 
+def employer_jobs(ix: Index, terms: list[str]) -> np.ndarray:
+    """Jobs of the employers that a search, or one of its alternatives, names."""
+    found = np.zeros(ix.count, bool)
+    for term in terms:
+        if name := term.strip('" ').lower():
+            found |= remembered(ix, ("employer", name), partial(ix.at_employer, name))
+    return found
+
+
 def geography(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
     areas = search_areas(db, filters)
     included = [ix.within(a["lat"], a["lon"], a["radius_km"]) for a in areas if not a["excluded"]]
@@ -678,8 +689,14 @@ class Ranking:
         """Reorder: the same jobs, in the order of a sort key over the whole index."""
         self.rows = order[self.index.flag(self.rows)[order]]
 
-    def spread(self, db: Session) -> None:
-        """The publisher cap over the first SPREAD_LIMIT ranks (spread_publishers)."""
+    def spread(self, db: Session, first: np.ndarray | None = None) -> None:
+        """The publisher cap over the first SPREAD_LIMIT ranks (spread_publishers). Jobs of an
+        employer searched by name go `first`: the cap spreads them among themselves only."""
+        lead = 0
+        if first is not None:
+            named = first[self.rows]
+            self.rows = np.concatenate([self.rows[named], self.rows[~named]])
+            lead = int(named.sum())
         cap = settings().publisher_cap
         head = self.rows[:SPREAD_LIMIT].tolist()
         if not cap or not head:
@@ -687,7 +704,9 @@ class Ranking:
         ids = self.index.ids(head)
         boards = publisher_groups(db, ids)
         groups = {row: boards.get(job_id, job_id) for row, job_id in zip(head, ids, strict=True)}
-        spread = spread_publishers([(row, {}) for row in head], groups, cap)
+        ranked: list[tuple] = [(row, {}) for row in head]
+        spread = spread_publishers(ranked[:lead], groups, cap)
+        spread += spread_publishers(ranked[lead:], groups, cap)
         self.rows[: len(head)] = [row for row, _ in spread]
         self.moved = {row: moved["moved_for_variety"] for row, moved in spread}
 
@@ -739,11 +758,14 @@ def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
     return notes
 
 
-def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float, *, scale=1.0):
-    """The SPREAD_LIMIT passing jobs closest in meaning, nearest first, and each one's
-    similarity. The index shortlists by sign bits; PostgreSQL compares the shortlist exactly."""
+def by_meaning(db: Session, ix: Index, vectors: list, passing: np.ndarray, floor: float):
+    """The SPREAD_LIMIT passing jobs closest in meaning to any of the vectors, and each one's
+    best similarity. The index shortlists by sign bits; PostgreSQL compares the shortlist
+    exactly, never more than SHORTLIST jobs however many vectors there are."""
     similarity = np.full(ix.count, np.nan)
-    shortlist = ix.nearest(vector, np.flatnonzero(passing))
+    rows = np.flatnonzero(passing)
+    limit = index.SHORTLIST // len(vectors)
+    shortlist = np.unique(np.concatenate([ix.nearest(each, rows, limit) for each in vectors]))
     if not len(shortlist):
         return EMPTY, similarity
     listed = (
@@ -751,18 +773,25 @@ def by_meaning(db: Session, ix: Index, vector, passing: np.ndarray, floor: float
         .table_valued("id", with_ordinality="position")
         .render_derived()
     )
-    distance = JobEmbedding.embedding.cosine_distance(vector)
+    distances = [JobEmbedding.embedding.cosine_distance(each) for each in vectors]
     found = db.execute(
-        select(listed.c.position, distance)
+        select(listed.c.position, *distances)
         .join(JobEmbedding, JobEmbedding.job_id == listed.c.id)
-        .where(JobEmbedding.model_key == settings().model_key, distance <= 1 - floor / scale)
+        .where(JobEmbedding.model_key == settings().model_key, func.least(*distances) <= 1 - floor)
     ).all()
     if not found:
         return EMPTY, similarity
-    rows = shortlist[np.array([position for position, _ in found]) - 1]
-    distances = np.array([float(value) for _, value in found])
-    nearest = np.lexsort((ix.id_rank[rows], distances))[:SPREAD_LIMIT]
-    similarity[rows[nearest]] = scale * (1 - distances[nearest])
+    positions, *columns = zip(*found, strict=True)
+    rows = shortlist[np.array(positions) - 1]
+    away = np.array(columns, float)  # a line per vector
+    # Each vector ranks the jobs it finds, and a job keeps its best place. Similarities of
+    # different terms are not comparable: by the highest one, "Elektrophysiologie" (0.85 for
+    # any Elektroniker) would fill the page before the first job for "Parkinson" (0.83).
+    place = np.array([np.searchsorted(np.sort(line), line) for line in away])
+    place[away > 1 - floor] = len(rows)
+    closest = away.min(axis=0)
+    nearest = np.lexsort((ix.id_rank[rows], closest, place.min(axis=0)))[:SPREAD_LIMIT]
+    similarity[rows[nearest]] = 1 - closest[nearest]
     return rows[nearest], similarity
 
 
@@ -772,18 +801,10 @@ MAX_SEMANTIC_TERMS = 5
 
 
 def semantic_matches(db, ix, encoder, terms, passing, floor):
-    # Bound inference work for long lists without dropping any terms.
+    # Bound inference work for long lists without dropping any terms: neighbours share a vector.
     if len(terms) > MAX_SEMANTIC_TERMS:
-        terms = [" ".join(terms)]
-    if len(terms) == 1:
-        return by_meaning(db, ix, encoder.query(terms[0]), passing, floor)
-    # Mean cosine equals the dot product with the mean of unit query vectors.
-    # pgvector normalizes that mean, so restore its length for threshold and display.
-    vector = np.mean([encoder.query(term) for term in terms], axis=0)
-    scale = float(np.linalg.norm(vector))
-    if scale < floor:
-        return EMPTY, None
-    return by_meaning(db, ix, (vector / scale).tolist(), passing, floor, scale=scale)
+        terms = [" ".join(some) for some in np.array_split(terms, MAX_SEMANTIC_TERMS)]
+    return by_meaning(db, ix, [encoder.query(term) for term in terms], passing, floor)
 
 
 def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndarray:
@@ -873,7 +894,7 @@ def similar_jobs(
     texts = np.zeros(ix.count, np.int32)
     similarity = None
     if semantic and vector is not None:
-        rows, similarity = by_meaning(db, ix, vector, passing, filters.min_similarity)
+        rows, similarity = by_meaning(db, ix, [vector], passing, filters.min_similarity)
         vectors[rows] = np.arange(1, len(rows) + 1)
         score[rows] = similarity[rows]
     else:
@@ -974,7 +995,7 @@ def rank(
     ranking.similarity = similarity
     if filters.sort == "relevance":
         personalize(db, ranking, votes)
-        ranking.spread(db)
+        ranking.spread(db, employer_jobs(ix, terms))
     else:
         ranking.by(ix.order(db, filters.sort))
     return ranking

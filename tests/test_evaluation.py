@@ -204,10 +204,10 @@ def test_changed_corpus_is_rejected_before_retrieval():
         evaluate_cases(MagicMock(), MagicMock(), suite, [(uid(1), "h")])
 
 
-def test_starter_suite_is_explicitly_unjudged_and_has_twenty_queries():
+def test_starter_suite_is_valid_and_explicitly_unjudged():
     suite = EvaluationSuite.model_validate(
         yaml.safe_load(Path("evaluation/queries.yaml").read_text())
     )
-    assert len(suite.queries) == 20
+    assert len(suite.queries) == 35
     assert not any(row.judgments for row in suite.queries)
     assert suite.corpus_fingerprint is None

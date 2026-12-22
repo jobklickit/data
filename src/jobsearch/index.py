@@ -16,12 +16,14 @@ import logging
 import math
 import os
 import pickle
+import re
 import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from heapq import nsmallest
+from itertools import islice
 from pathlib import Path
 from uuid import UUID
 
@@ -42,6 +44,11 @@ logger = logging.getLogger(__name__)
 WIDE, SHORTLIST = 8000, 2000
 CHUNK = 5000
 NEVER = np.iinfo(np.int64).min
+# Words a title filter finds in every spelling: "PhD" also in "Ph.D.", "Postdoc" in "Post-Doc".
+# Kept to these: ignoring all separators would find "phd" in "Graph-Datenbank". A PhD starts a
+# word ("Lymphdrainage" is none); the check follows "ph" so that the scan can look for that.
+PHD, POSTDOC = r"ph(?<![a-z]ph)(?:d|[. -]{1,2}d\b)\.?", r"post[ -]?doc"
+SPELLED = re.compile(f"({PHD}|{POSTDOC})")
 
 JOBS = text("""
     SELECT uuid_send(j.id),
@@ -206,17 +213,34 @@ class Index:
         return self.titles[start:stop].decode()
 
     def title_has(self, term: str) -> np.ndarray:
-        """Jobs whose lowercased title contains the term, literally."""
-        needle = term.lower().encode()
-        if b"\0" in needle or not needle:
+        """Jobs whose lowercased title contains the term, literally but for SPELLED words."""
+        needle = term.lower()
+        if "\0" in needle or not needle:
             return np.zeros(self.count, bool)
-        found, at = [], self.titles.find(needle)
-        while at >= 0:
-            found.append(at)
-            # On to the next title: a one-letter term costs a step per job, not per occurrence.
-            end = self.titles.find(b"\0", at)
-            at = self.titles.find(needle, end) if end >= 0 else -1
+        pattern = "".join(
+            (PHD if part.startswith("ph") else POSTDOC) if spelled % 2 else re.escape(part)
+            for spelled, part in enumerate(SPELLED.split(needle))
+        )
+        # Through the end of the title: a one-letter term is one match per job.
+        found = [m.start() for m in re.finditer(pattern.encode() + rb"[^\0]*", self.titles)]
         return self.flag(np.searchsorted(self.title_start, found, "right") - 1)
+
+    def at_employer(self, name: str) -> np.ndarray:
+        """Jobs of the employers with these words in their name, or none when the words rather
+        mean a kind of job: as many jobs elsewhere have them in the title. So "Hela" and "DRK"
+        are employers, "Koch" and "SAP" are not."""
+        needle = name.lower()
+        words = re.compile(rf"(?<!\w){re.escape(needle)}(?!\w)")
+        codes = [
+            code
+            for company, code in self.companies.items()
+            if needle in company and words.search(company)
+        ]
+        own = np.isin(self.company, codes)
+        jobs = int(own.sum())
+        titles = map(self.title_at, np.flatnonzero(self.title_has(needle) & ~own))
+        elsewhere = sum(1 for _ in islice(filter(words.search, titles), jobs))
+        return own if elsewhere < jobs else np.zeros(self.count, bool)
 
     def within(self, lat: float, lon: float, radius_km: float) -> np.ndarray:
         """Workplaces (location rows) inside the circle; the same box and great-circle
@@ -279,8 +303,9 @@ class Index:
             self.orders[sort] = np.lexsort(keys).astype(np.int32)
         return self.orders[sort]
 
-    def nearest(self, vector: list[float], rows: np.ndarray) -> np.ndarray:
-        """Of these rows, the SHORTLIST most likely closest to the query vector."""
+    def nearest(self, vector: list[float], rows: np.ndarray, limit=SHORTLIST) -> np.ndarray:
+        """Of these rows, the `limit` most likely closest to the query vector; all of them
+        when the exact comparison can take them."""
         rows = rows[self.has_vector[rows]]
         if len(rows) <= SHORTLIST or self.mean is None:
             return rows
@@ -289,7 +314,7 @@ class Index:
         if len(rows) > WIDE:
             rows = rows[np.argpartition(differing, WIDE)[:WIDE]]
         signs = np.unpackbits(self.bits[rows].view(np.uint8), axis=1).astype(np.float32) * 2 - 1
-        return rows[np.argpartition(-(signs @ centred), SHORTLIST)[:SHORTLIST]]
+        return rows[np.argpartition(-(signs @ centred), limit)[:limit]]
 
 
 def collated(db: Session, values) -> dict:

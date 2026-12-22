@@ -83,3 +83,65 @@ queries:
     query: "Internship in software engineering where I can work in English"
     expected_offer_types: [praktikum]
     rationale: "Englische Softwarepraktika; Anzeigensprache beweist keine Arbeitssprachenanforderung."
+  # Specialists and career changers: they know the topic, not the job titles.
+  - id: electrophysiology
+    query: "Elektrophysiologie"
+    expected_offer_types: [job, werkstudent, praktikum]
+    rationale: "Forschung, Klinik und Medizintechnik; Elektrotechnik und Elektroniker sind nur ähnlich geschrieben."
+  - id: cognitive_science
+    query: "Kognitionswissenschaft"
+    expected_offer_types: [job, werkstudent, praktikum]
+    rationale: "Interdisziplinäre Stellen, z. B. UX-Forschung, Psychologie und Neurowissenschaften."
+  - id: parkinson_research
+    query: "Parkinson Forschung"
+    expected_offer_types: [job, werkstudent]
+    rationale: "Krankheitsbezogene Forschung; Pflegestellen, die Parkinson nur erwähnen, sind unpassend."
+  - id: neuro_alternatives
+    query: "Neurodegeneration oder Epilepsie"
+    expected_offer_types: [job, werkstudent]
+    rationale: "Jede Alternative muss ihre eigenen Treffer liefern, auch wenn die andere nicht passt."
+  - id: preclinical
+    query: "Präklinische Forschung"
+    expected_offer_types: [job]
+    rationale: "Auch englische Anzeigen (preclinical, in vivo); klinische Studien sind nur verwandt."
+  - id: research_associate
+    query: "Research Associate"
+    expected_offer_types: [job]
+    rationale: "Forschungsstellen; Clinical Research Associate und Finanzanalyse sind andere Berufe."
+  - id: clinical_monitor
+    query: "Clinical Research Associate"
+    expected_offer_types: [job]
+    rationale: "Auch deutsche Titel wie Klinischer Monitor oder Studienmonitor."
+  - id: research_without_doctorate
+    query: "Wissenschaftliches Arbeiten ohne Promotion"
+    expected_offer_types: [job]
+    filters: {excluded_text: [PhD, Postdoc, Doktorand, Promotion], text_scope: title}
+    rationale: "Keine Promotions- oder Postdoc-Stelle, auch nicht als Ph.D. oder Post-Doc; verlangte Promotion prüfen."
+  - id: experimental_data
+    query: "Forschung mit experimenteller Datenauswertung"
+    expected_offer_types: [job, werkstudent]
+    rationale: "Messen und Auswerten als Tätigkeit; reine Datenanalyse ohne Experimente ist nur verwandt."
+  - id: mea
+    query: "MEA Messungen"
+    expected_offer_types: [job, werkstudent]
+    rationale: "Seltene Fachabkürzung (Multielektroden-Array); die Region Middle East & Africa ist falsch."
+  - id: hela_cells
+    query: "HeLa Zellen"
+    expected_offer_types: [job]
+    rationale: "Zellkultur. Firmen und Titel, die nur ähnlich klingen, sind falsch."
+  - id: open_application
+    query: "Initiativbewerbung"
+    expected_offer_types: [job, ausbildung, praktikum]
+    rationale: "Anzeigen für Initiativbewerbungen; alle anderen Stellen sind falsch."
+  - id: kubernetes_operations
+    query: "Kubernetes ohne Softwareentwicklung"
+    expected_offer_types: [job]
+    rationale: "Betrieb und Plattform; Softwareentwicklung mit Kubernetes ist unpassend."
+  - id: research_to_industry
+    query: "Quereinstieg aus der Forschung in die Industrie"
+    expected_offer_types: [job, trainee]
+    rationale: "Industriestellen für Menschen aus der Wissenschaft; Stellen an Hochschulen sind unpassend."
+  - id: employer_name
+    query: "Hela"
+    expected_offer_types: [job, ausbildung, dual]
+    rationale: "Zuerst alle Stellen von Hela Gewürzwerk; schwedische Anzeigen mit dem Wort hela sind falsch."
