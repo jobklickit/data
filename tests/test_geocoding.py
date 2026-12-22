@@ -279,6 +279,19 @@ def test_austrian_and_swiss_workplaces_are_kept_but_other_countries_are_not():
     assert supported_locations(db, [Location("Wien, France")]) == []
 
 
+def test_malta_is_the_country_not_the_village_in_carinthia():
+    from jobsearch.ingestion.geocode import job_locations
+
+    village = place("Malta", "9854", lat=46.95, lon=13.5, region="AT-2")
+    village.country = "AT"
+    db = database([village])
+    db.execute.return_value.all.return_value = []
+    assert [loc.country for loc in job_locations(db, [Location("Malta")])] == ["MT"]
+    assert supported_locations(db, [Location("Malta, Austria")])[0].country == "AT"
+    assert supported_locations(db, [Location("Malta", country="AT")])[0].country == "AT"
+    assert supported_locations(db, [Location("Malta", postal_code="9854")])[0].country == "AT"
+
+
 def test_job_locations_keep_every_named_workplace():
     from jobsearch.ingestion.geocode import job_locations
 

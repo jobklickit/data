@@ -252,8 +252,10 @@ def test_prepare_closes_stored_ads_the_crawl_no_longer_accepts(db, monkeypatch):
     unplaced.description = placed.description = swedish
     template = source_job("template")
     template.title, template.description = "Initiativbewerbung", "Text"
+    page = source_job("page")  # a sign-up form, with an address and a long text
+    page.title, page.description = "Register | Beispiel", swedish
     monkeypatch.setattr(store, "unwanted", lambda *args, **kwargs: False)  # an older crawl
-    run(db, company, [source_job(), unplaced, placed, template])
+    run(db, company, [source_job(), unplaced, placed, template, page])
 
     touched = dropped(db)
     db.flush()

@@ -15,7 +15,7 @@ from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import DACH, EUROPE, job_locations
-from jobsearch.ingestion.normalize import remote_type, unwanted
+from jobsearch.ingestion.normalize import UTILITY_PAGE, remote_type, unwanted
 from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
@@ -93,7 +93,10 @@ def dropped(db: Session) -> set:
         )
         .where(
             JobSource.closed_at.is_(None),
-            (places == 0) | (func.length(description) < 200) | description.ilike("%lorem ipsum%"),
+            (places == 0)
+            | (func.length(description) < 200)
+            | description.ilike("%lorem ipsum%")
+            | fields["title"].astext.regexp_match(UTILITY_PAGE, flags="i"),
         )
         .execution_options(yield_per=2000)
     )

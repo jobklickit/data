@@ -104,6 +104,7 @@ def test_boards_on_a_shared_host_never_hold_up_the_others(monkeypatch, caplog):
     monkeypatch.setattr(module, "session", database)
     monkeypatch.setattr(module, "settings", lambda: config)
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: 0)
+    monkeypatch.setattr(module, "dropped", lambda db: set())
     monkeypatch.setattr(module, "Validators", lambda: None)
     monkeypatch.setattr(module, "PoliteClient", client)
     monkeypatch.setattr(module, "crawl_board", crawl_board)

@@ -319,6 +319,11 @@ origin, scope, depth and page limits. Weak or incomplete evidence produces a
 titles such as “Test Job” are excluded even in structured data. No additional inference
 service is required.
 
+Pages read before this check stay stored when their evidence is weak or their site no longer
+answers. Each crawl therefore starts by closing stored ads it would not accept today, on any
+board: sign-up, login and legal pages by their title (“Register | Kienbaum”), empty open
+applications, and ads without a workplace in a language or script DACH does not use.
+
 Every source skips an open application whose text is under 200 characters or Lorem ipsum,
 and closes a stored copy. A vacancy without a description stays. An ad that names no workplace
 and is clearly written in another language than German, English, French or Italian is skipped

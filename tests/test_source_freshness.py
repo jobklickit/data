@@ -156,6 +156,33 @@ def test_foreign_language_drops_an_ad_only_without_a_workplace(description, plac
     assert unwanted("Projektledare", description, placed=placed) is dropped
 
 
+JAPANESE = (
+    "学生や卒業生の就業機会を検索 求人情報を取得する 世界最大の課題の 1 つに挑戦 Siemens Energy"
+)
+
+
+def test_a_text_in_another_script_is_foreign():
+    assert unwanted("学生 | Siemens Energy - Careers Marketplace", JAPANESE, placed=False)
+    assert not unwanted("Dolmetscher Japanisch (日本語)", GERMAN, placed=False)
+
+
+@pytest.mark.parametrize(
+    "title,utility",
+    [
+        ("Register | Kienbaum", True),
+        ("Registering to", True),
+        ("Job Alert!", True),
+        ("Kontakt - hannover.de", True),
+        ("Registered Nurse | Night shift", False),
+        ("Register your interest – locum veterinary surgeon", False),
+        ("Datenschutzbeauftragter (m/w/d)", False),
+        ("Kontaktlinsenspezialist - Optik", False),
+    ],
+)
+def test_account_and_legal_pages_are_no_jobs_even_with_an_address(title, utility):
+    assert unwanted(title, GERMAN, placed=True) is utility
+
+
 def test_unfilled_open_application_is_not_stored_and_closes_its_copy():
     company = employer()
     run = CrawlRun(id=11, company_id=company.id, scope=company.board_url)

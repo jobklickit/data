@@ -162,8 +162,21 @@ OTHER_WORDS = (
 )
 
 
+# Account and legal pages of a career site, read as text before pages were classified: the
+# whole title, or all of it before the site's name ("Register | Kienbaum"). Python and SQL.
+UTILITY_PAGE = (
+    r"^(?:register|registering to|registration|registrierung(?: auf)?|anmelden|log ?in"
+    r"|sign (?:in|up)|(?:reset|forgot) password|passwort (?:vergessen|zurücksetzen)"
+    r"|get ai recommendations|job ?alert|job search|impressum|datenschutz(?:erklärung)?"
+    r"|kontakt)\W*(?:$|\s[–·|-]\s)"
+)
+
+
 def foreign_language(text: str) -> bool:
     """Clearly written in another language than German, English, French or Italian."""
+    letters = [char for char in text if char.isalpha()]
+    if sum(char > "\u024f" for char in letters) * 3 > len(letters):  # Not Latin: Japanese, Greek
+        return True
     # One-letter words don't count: the "w" of "(m/w/d)" is Polish for "in".
     words = re.findall(r"[^\W\d_]{2,}", text.casefold())[:600]
     other = sum(word in OTHER_WORDS for word in words)
@@ -177,8 +190,10 @@ def foreign_language(text: str) -> bool:
 def unwanted(title: str, description: str, *, placed: bool) -> bool:
     """Ads no search should show. A foreign-language ad counts only without a workplace: it
     would match every country, while a Polish ad for a job in Rostock is a real DACH job."""
-    return unfilled_open_application(title, description) or (
-        not placed and foreign_language(f"{title} {description}")
+    return (
+        bool(re.search(UTILITY_PAGE, title, re.I))
+        or unfilled_open_application(title, description)
+        or (not placed and foreign_language(f"{title} {description}"))
     )
 
 

@@ -17,6 +17,7 @@ from jobsearch.db import session
 from jobsearch.db.models import Company, CrawlRun, HttpResource, JobLocation, JobSource
 from jobsearch.ingestion import logos
 from jobsearch.ingestion.geocode import EUROPE
+from jobsearch.ingestion.prepare import dropped
 from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
 from jobsearch.sources.ashby import Ashby
 from jobsearch.sources.dvinci import DVinci
@@ -255,8 +256,16 @@ async def crawl_all() -> list[dict]:
     logger.info("Checking disabled boards and stored deadlines")
     with session() as db:
         expired = expire_stored_sources(db)
+        # Also on boards this crawl cannot reach, which would keep such ads forever.
+        rejected = dropped(db)
+        refresh_canonical(db, rejected)
         selected_at = time.monotonic()
-        logger.info("Closed %d sources in %.2fs, selecting boards", expired, selected_at - start)
+        logger.info(
+            "Closed %d expired and %d unwanted sources in %.2fs, selecting boards",
+            expired,
+            len(rejected),
+            selected_at - start,
+        )
         companies = list(
             db.execute(board_query(config.crawl_stable_max_hours, config.crawl_empty_max_days))
         )

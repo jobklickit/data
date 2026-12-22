@@ -96,6 +96,7 @@ def test_failed_worker_stops_siblings_before_http_client_closes(monkeypatch):
     monkeypatch.setattr(module, "settings", lambda: config)
     monkeypatch.setattr(module, "session", lambda: nullcontext(db))
     monkeypatch.setattr(module, "expire_stored_sources", lambda db: 0)
+    monkeypatch.setattr(module, "dropped", lambda db: set())
     monkeypatch.setattr(module, "Validators", lambda: None)
     monkeypatch.setattr(module, "PoliteClient", client)
     monkeypatch.setattr(module, "lanes", lambda boards: [deque(boards)])

@@ -408,6 +408,9 @@ def supported_locations(db: Session, locations: list[Location]) -> list[Location
         named = [code for part in parts[1:] if (code := country_code(part))]
         country = country or (named[-1] if named else None)
         explicit = country is not None
+        # "Malta" alone is the country, not the village in Carinthia ("9854 Malta").
+        if not explicit and not loc.postal_code and parts[0].casefold() in FOREIGN:
+            continue
         city = parts[0]
         city = re.sub(r"^(?:[A-Z]{1,2}-)?\d{4,5}\s+", "", city)
         if not city:
