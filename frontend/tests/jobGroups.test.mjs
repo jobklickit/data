@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeGroup, groupJobs, titleKey } from "../src/lib/jobGroups.ts";
+import { describeGroup, groupJobs, groupLocation, titleKey } from "../src/lib/jobGroups.ts";
 
 const first = {
   title: "Servicetechniker Medizintechnik",
@@ -55,4 +55,12 @@ test("titles group across firms despite gender markers, dates and filler words",
   assert.notEqual(titleKey("SAP Berater (m/w/d)"), titleKey("Berater (m/w/d)"));
   assert.notEqual(titleKey("Senior Software Engineer"), titleKey("Software Engineer"));
   assert.notEqual(titleKey(same[0]), titleKey("Fachinformatiker Systemintegration (m/w/d)"));
+});
+
+test("rows of a group name their places instead of counting them", () => {
+  const at = (...location_names) =>
+    groupLocation({ ...first, distance_km: null, location_names, location_label: "x Orte" });
+  assert.equal(at("Malta", "Bulgarien", "Zypern"), "Malta, Bulgarien +1");
+  assert.equal(at("Malta", "Zypern"), "Malta, Zypern");
+  assert.equal(groupLocation(first), "Stuttgart, 24 km");
 });

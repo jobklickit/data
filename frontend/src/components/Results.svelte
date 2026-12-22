@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { groupJobs, describeGroup, location } from "../lib/jobGroups";
+  import { groupJobs, describeGroup, groupLocation, location } from "../lib/jobGroups";
   import type { JobView, SearchView } from "../lib/types";
   import { compactParams } from "../lib/filters";
   import JobPreview, { age, boosted, match, tags } from "./JobPreview.svelte";
@@ -117,7 +117,7 @@
     onclick={(event) => navigate(event, href)}
   >
     {#if common}
-      {@const place = (multi ? job.company_name + ", " : "") + location(job)}
+      {@const place = (multi ? job.company_name + ", " : "") + groupLocation(job)}
       {@const extras = [
         job.title_variant ? place : "",
         ...tags(job).filter((tag) => !common.includes(tag)),

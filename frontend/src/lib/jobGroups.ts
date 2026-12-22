@@ -65,6 +65,14 @@ export function location(job: JobView) {
   return job.location_label + (job.distance_km == null ? "" : `, ${job.distance_km} km`);
 }
 
+// Rows of a group differ by their places: "Malta, Zypern +5" tells them apart, "7 Orte" doesn't.
+export function groupLocation(job: JobView) {
+  const [first, second, ...more] = job.location_names;
+  if (!second) return location(job);
+  const names = `${first}, ${second}` + (more.length ? ` +${more.length}` : "");
+  return names + (job.distance_km == null ? "" : `, ${job.distance_km} km`);
+}
+
 export function describeGroup(jobs: JobView[]) {
   const companies = new Set(jobs.map((job) => job.company_name));
   const places = new Set(jobs.flatMap((job) => job.location_names));
