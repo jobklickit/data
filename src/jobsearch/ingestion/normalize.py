@@ -124,6 +124,64 @@ def snippet(description: str) -> str:
     return cut.rstrip(" ,;:–-") + " …"
 
 
+OPEN_APPLICATION = re.compile(
+    r"\b(?:initiativ|spontan|blind)[- ]?bewerbung"
+    r"|\b(?:initiative|spontaneous|speculative|unsolicited) application"
+    r"|\bcandidature spontanée|\btalent[- ]?pool\b|\bfreelance pool\b",
+    re.I,
+)
+
+
+def unfilled_open_application(title: str, description: str) -> bool:
+    """An open application whose template was never filled in ("Text Text Text"). Vacancies stay
+    without a description too: title, employer and link still lead to a real job."""
+    return bool(OPEN_APPLICATION.search(title)) and (
+        len(description) < 200 or "lorem ipsum" in description.casefold()
+    )
+
+
+# Function words of the languages DACH ads are written in, and of other European languages.
+DACH_WORDS = set(
+    "und der die das mit für wir sie ist den ein eine werden zu im auf bei "  # German
+    "and the of to with for our you we are is will your in "  # English
+    "et les des vous pour nous dans une est avec sur au "  # French
+    "di che per con il della una sono nel gli alla".split()  # Italian
+)
+OTHER_WORDS = (
+    set(
+        "och att för som är på av till ett vi dig hos eller "  # Swedish
+        "og at til er du af "  # Danish, Norwegian
+        "ja on se että tai sekä olet sinulla meillä myös "  # Finnish
+        "het een van voor wij zijn naar jij jouw ook "  # Dutch
+        "się oraz jest dla lub na do pracy nie "  # Polish
+        "pro je že nebo jsme jako práce si "  # Czech, Slovak
+        "los las para que del nuestro os com uma em não você nosso "  # Spanish, Portuguese
+        "és az egy hogy vagy nem meg și cu pentru care sau este din".split()  # Hungarian, Romanian
+    )
+    - DACH_WORDS
+)
+
+
+def foreign_language(text: str) -> bool:
+    """Clearly written in another language than German, English, French or Italian."""
+    # One-letter words don't count: the "w" of "(m/w/d)" is Polish for "in".
+    words = re.findall(r"[^\W\d_]{2,}", text.casefold())[:600]
+    other = sum(word in OTHER_WORDS for word in words)
+    return (
+        len(words) >= 15
+        and other >= 0.05 * len(words)
+        and other > 2 * sum(word in DACH_WORDS for word in words)
+    )
+
+
+def unwanted(title: str, description: str, *, placed: bool) -> bool:
+    """Ads no search should show. A foreign-language ad counts only without a workplace: it
+    would match every country, while a Polish ad for a job in Rostock is a real DACH job."""
+    return unfilled_open_application(title, description) or (
+        not placed and foreign_language(f"{title} {description}")
+    )
+
+
 def normalize(job: SourceJob, source: str, locations: list[Location]) -> NormalizedJob:
     title = clean_title(clean_text(job.title, remove_contact_sections=False))
     company = clean_text(job.company_name, remove_contact_sections=False)

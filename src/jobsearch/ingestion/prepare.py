@@ -5,8 +5,9 @@ it changed, which are refreshed in the same transaction."""
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
+from itertools import batched
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text, tuple_, update
 from sqlalchemy.orm import Session, defer
 
 from jobsearch.attributes import RULE_VERSION
@@ -14,7 +15,7 @@ from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import DACH, EUROPE, job_locations
-from jobsearch.ingestion.normalize import remote_type
+from jobsearch.ingestion.normalize import remote_type, unwanted
 from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
@@ -76,6 +77,44 @@ def locations(db: Session) -> set:
     return touched
 
 
+def dropped(db: Session) -> set:
+    """Closes stored ads the crawl no longer accepts, also on boards it doesn't reach."""
+    fields = JobSource.snapshot["fields"]
+    places = func.jsonb_array_length(JobSource.snapshot["locations"])
+    description = fields["description_text"].astext
+    rows = db.execute(
+        select(
+            JobSource.company_id,
+            JobSource.source_job_id,
+            JobSource.job_id,
+            fields["title"].astext,
+            func.left(description, 5000),  # The language shows in the first 600 words.
+            places,
+        )
+        .where(
+            JobSource.closed_at.is_(None),
+            (places == 0) | (func.length(description) < 200) | description.ilike("%lorem ipsum%"),
+        )
+        .execution_options(yield_per=2000)
+    )
+    found = [
+        (company_id, source_id, job_id)
+        for company_id, source_id, job_id, title, text_, count in rows
+        if unwanted(title, text_, placed=count > 0)
+    ]
+    for batch in batched(found, 1000):
+        db.execute(
+            update(JobSource)
+            .where(
+                tuple_(JobSource.company_id, JobSource.source_job_id).in_(
+                    [(company_id, source_id) for company_id, source_id, _ in batch]
+                )
+            )
+            .values(closed_at=datetime.now(UTC))
+        )
+    return {job_id for *_, job_id in found}
+
+
 def remote(db: Session) -> set:
     """Work model from title and office text for sources still classified unknown."""
     touched = set()
@@ -129,6 +168,7 @@ def countries(db: Session) -> int:
 STEPS = {
     "expired": None,
     "locations": locations,
+    "dropped": dropped,
     "remote": remote,
     "rules": rules,
     "countries": countries,

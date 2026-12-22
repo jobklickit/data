@@ -318,6 +318,12 @@ origin, scope, depth and page limits. Weak or incomplete evidence produces a
 titles such as “Test Job” are excluded even in structured data. No additional inference
 service is required.
 
+Every source skips an open application whose text is under 200 characters or Lorem ipsum,
+and closes a stored copy. A vacancy without a description stays. An ad that names no workplace
+and is clearly written in another language than German, English, French or Italian is skipped
+too, judged by its text because feeds don't state a language. With a workplace it stays.
+`jobdata prepare` applies both rules to stored ads.
+
 Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
 `/entfernen`. Both pages open a prefilled email to the contact address; nothing is
 stored. Vet suggestions against these rules. Act on a removal only when the sender's

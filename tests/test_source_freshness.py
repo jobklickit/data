@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from jobsearch.db.models import Company, CrawlRun, Job, JobSource
-from jobsearch.ingestion.normalize import normalize
+from jobsearch.ingestion.normalize import normalize, unfilled_open_application, unwanted
 from jobsearch.ingestion.store import expire_stored_sources, persist, refresh_canonical
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
@@ -108,6 +108,77 @@ def test_explicit_expiration_during_partial_crawl_is_scoped_to_board_and_source_
     assert company.id in compiled.params.values()
     assert ["expired"] in compiled.params.values()
     assert run.complete is False
+
+
+TEMPLATE = "<h2>Das gibt es zu tun</h2>Text<h2>Das bringst du mit</h2>Text<h2>Recruiter</h2>Text"
+
+
+@pytest.mark.parametrize(
+    "title,description,unfilled",
+    [
+        ("#Content Initiativbewerbungen", TEMPLATE, True),
+        ("Initiative application (Full time)", "Lorem ipsum dolor sit amet. " * 20, True),
+        ("Freelance Pool", ".", True),
+        ("Initiativbewerbung (m/w/d)", "Wir freuen uns auf deine Bewerbung. " * 20, False),
+        ("Praktikant HR-Business Partnering (m/w/d)", "", False),
+        ("Redakteur (m/w/d)", TEMPLATE, False),
+        ("Manager Initiativen", "", False),
+    ],
+)
+def test_only_unfilled_open_applications_are_recognized(title, description, unfilled):
+    job = SourceJob("1", title, "Beispiel AG", description, "https://jobs.example.com/1")
+    fields = normalize(job, "personio", []).fields
+    assert unfilled_open_application(fields["title"], fields["description_text"]) is unfilled
+
+
+SWEDISH = (
+    "Vill du kombinera försäljning och projektledning i en roll som är viktig för oss? "
+    "Vi söker dig som vill arbeta med våra kunder och har erfarenhet av att leda projekt."
+)
+GERMAN = (
+    "Wir suchen für die Station eine Pflegekraft und freuen uns auf Ihre Bewerbung. "
+    "Schwedisch ist von Vorteil, denn wir arbeiten mit der Klinik in Karlskrona zusammen."
+)
+
+
+@pytest.mark.parametrize(
+    "description,placed,dropped",
+    [
+        (SWEDISH, False, True),
+        (SWEDISH, True, False),  # A stated workplace decides, not the language.
+        (GERMAN, False, False),
+        ("We are looking for an engineer to join our team and work with you. " * 3, False, False),
+        ("Schweißer (m/w/d) Dreher (m/w/d) Fräser (m/w/d) Maler (m/w/d) " * 3, False, False),
+        ("", False, False),
+    ],
+)
+def test_foreign_language_drops_an_ad_only_without_a_workplace(description, placed, dropped):
+    assert unwanted("Projektledare", description, placed=placed) is dropped
+
+
+def test_unfilled_open_application_is_not_stored_and_closes_its_copy():
+    company = employer()
+    run = CrawlRun(id=11, company_id=company.id, scope=company.board_url)
+    db = Mock(spec=Session)
+    db.scalars.return_value = []
+    job = SourceJob(
+        "510164",
+        "#Content Initiativbewerbungen",
+        "]init[ AG",
+        TEMPLATE,
+        "https://init-ag.jobs.personio.com/job/510164",
+    )
+
+    summary = persist(db, company, run, CrawlResult([job], complete=False))
+
+    assert summary["seen"] == 1 and summary["accepted"] == 0
+    db.add.assert_not_called()
+    closing = [
+        call.args[0].compile(dialect=postgresql.dialect()).params.values()
+        for call in db.scalars.call_args_list
+        if isinstance(call.args[0], Update)
+    ]
+    assert len(closing) == 1 and ["510164"] in closing[0]
 
 
 def test_unchanged_board_requires_a_complete_snapshot_of_the_same_scope():

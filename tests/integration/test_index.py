@@ -28,7 +28,7 @@ from jobsearch.db.models import (
 )
 from jobsearch.ingestion import store
 from jobsearch.ingestion.normalize import normalize
-from jobsearch.ingestion.store import persist
+from jobsearch.ingestion.store import persist, refresh_canonical
 from jobsearch.search import SearchFilters, search
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 from jobsearch.stats import index_summary
@@ -240,6 +240,28 @@ def test_prepare_resyncs_countries_a_crawl_without_the_column_left_empty(db):
     assert job.countries == ["NL"]
     assert search(db, None, SearchFilters())["results"] == []
     assert countries(db) == 0
+
+
+def test_prepare_closes_stored_ads_the_crawl_no_longer_accepts(db, monkeypatch):
+    from jobsearch.ingestion.prepare import dropped
+
+    swedish = "Vi söker dig som vill arbeta med våra kunder och har erfarenhet av att leda. " * 3
+    company = make_company(db)
+    unplaced, placed = source_job("unplaced"), source_job("placed")
+    unplaced.locations = []
+    unplaced.description = placed.description = swedish
+    template = source_job("template")
+    template.title, template.description = "Initiativbewerbung", "Text"
+    monkeypatch.setattr(store, "unwanted", lambda *args, **kwargs: False)  # an older crawl
+    run(db, company, [source_job(), unplaced, placed, template])
+
+    touched = dropped(db)
+    db.flush()
+    refresh_canonical(db, touched)
+
+    open_ids = set(db.scalars(select(JobSource.source_job_id).where(JobSource.closed_at.is_(None))))
+    assert open_ids == {"one", "placed"}
+    assert len(touched) == 2 and dropped(db) == set()
 
 
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):

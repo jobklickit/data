@@ -13,7 +13,7 @@ from jobsearch.attributes import RULE_VERSION, extract_attributes
 from jobsearch.db.attributes import JobAttribute
 from jobsearch.db.models import Company, CrawlRun, Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import EUROPE, job_locations
-from jobsearch.ingestion.normalize import NormalizedJob, normalize
+from jobsearch.ingestion.normalize import NormalizedJob, normalize, unwanted
 from jobsearch.ingestion.opportunities import derive_opportunity
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
@@ -190,8 +190,13 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                 outside += 1
                 closed_ids.add(raw.source_job_id)  # Also on partial crawls: it moved abroad.
                 continue
+            normalized = normalize(raw, company.ats_type, locations)
+            fields = normalized.fields
+            if unwanted(fields["title"], fields["description_text"], placed=bool(locations)):
+                closed_ids.add(raw.source_job_id)
+                continue
             observed_ids.add(raw.source_job_id)
-            fresh.append((raw, normalize(raw, company.ats_type, locations)))
+            fresh.append((raw, normalized))
         reused = result.reused_source_ids - observed_ids - closed_ids
         accepted = len(fresh) + len(reused)
         # The board's stored sources and its cross-source matches in one query each, not
