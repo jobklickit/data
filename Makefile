@@ -1,12 +1,12 @@
 .DEFAULT_GOAL := help
 DEV = docker compose -f compose.yaml -f compose.dev.yaml
 
-.PHONY: help up preview dev dev-prod embed-prod frontend-install frontend-dev frontend-build \
+.PHONY: help up preview dev dev-prod embed-prod discover-skills-prod frontend-install frontend-dev frontend-build \
 	crawl sources add exclude discover-join prepare model-server query-model enrich stats dashboard key evaluate benchmark-embeddings benchmark-sections train-sections discover-headings \
 	test check check-proxy check-db migration migrate
 help:
 	@echo "Run:      up | preview | dev | dev-prod | frontend-install | frontend-dev | frontend-build"
-	@echo "Pipeline: crawl | embed-prod | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | dashboard | key | evaluate | benchmark-embeddings | benchmark-sections | train-sections | discover-headings"
+	@echo "Pipeline: crawl | embed-prod | discover-skills-prod | sources | add [URL=…] | exclude [URL=… WHY=…] | discover-join | model-server | query-model | prepare | enrich | stats | dashboard | key | evaluate | benchmark-embeddings | benchmark-sections | train-sections | discover-headings"
 	@echo "Checks:   test | check | check-proxy | check-db"
 	@echo "DB:       migration MESSAGE=\"...\" | migrate"
 
@@ -23,6 +23,8 @@ preview:
 	$(DEV) up --no-deps proxy
 embed-prod:
 	uv run --extra embeddings python scripts/dev_prod.py --embed
+discover-skills-prod:
+	uv run python scripts/dev_prod.py --discover-skills
 dev-prod:
 	uv run --extra embeddings python scripts/dev_prod.py
 dev:

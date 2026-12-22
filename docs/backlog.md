@@ -1,0 +1,77 @@
+# Backlog: find more relevant jobs
+
+Goal: someone who knows what they like doing, but not the job titles, finds more
+suitable openings. Items are in working order. Observations are from 22 December 2026.
+The hands-on search checklist stays in [search-feedback.md](search-feedback.md).
+
+## 1. Make related terms work in production
+
+- [ ] **Fill the suggestions once.** "Suche erweitern" and "Verwandte Berufsbezeichnungen"
+      were empty for all 13 terms tried, including Python, SQL and Data Scientist. Run
+      `jobdata discover-skills` against production. Done when those three show suggestions.
+- [ ] **Refresh them independently of the crawl.** `cli.py` calls `refresh()` only after
+      `crawl()` returns, and no saved crawler log since 17 December reaches that step.
+      Run it on a schedule. Check whether near-duplicate merging is stuck behind the same
+      step, since it only runs in `postprocess` or a full crawl.
+- [x] **Accept umlauts in new phrases.** Fixed, but 1,000 sampled ads gave no new term. Check
+      whether lowercase phrases ("in präklinischer Forschung") are what is missing.
+- [ ] **Suggest something for unknown terms.** `related()` needs an exact term, so
+      "Kognitionswissenschaft" cannot match "Kognitionswissenschaften". When it finds nothing,
+      offer the most frequent normalized titles among the top results, from several employers.
+
+## 2. Measure relevance before tuning it
+
+- [ ] **Add specialist and career-change queries.** All 20 in `evaluation/queries.yaml`
+      describe training, internships or first jobs. Add about ten, such as
+      Kognitionswissenschaft, Parkinson-Forschung, präklinische Forschung, Research Associate
+      and research to industry.
+- [ ] **Judge the top ten by hand.** No query has judgments yet, and the similar-job grades are
+      AI estimates apart from one case. Start with the new queries.
+      See the [evaluation guide](../evaluation/README.md#make-a-judged-comparison).
+- [ ] **Stop lookalikes in niche searches.** Meaning-only matches need a similarity of 0.82,
+      which is too low for rare words. "hela" returns HELLER-LEDER, HALO and Hello München at
+      0.83, and "HeLa Zellen" 20 unrelated jobs without a single word match, while
+      "Initiativbewerbung" scores about 0.9. Add both to the judged queries, then compare a
+      higher `min_similarity` with a cut-off relative to the best match.
+- [x] **Keep foreign ads without a place out of the default search.** Skipped by the language of
+      their text. English ads for jobs elsewhere ("US Experience") still get through.
+
+## 3. Improve what the search compares
+
+- [ ] **Decide on `EMBEDDING_INPUT=focused`.** Production embeds title, employer, place and the
+      whole ad, cut at 512 tokens. With reranking, `focused` raised Precision@10 from 0.256 to
+      0.276 on 1,000 sampled ads, using mostly AI grades. Confirm with hand-graded cases, then
+      re-embed all jobs and switch worker and search together. Check the near-duplicate
+      threshold first.
+- [ ] **Recognize sections in more ads.** Tasks or requirements were found in 603 of those
+      1,000 ads. The rest fall back to the full text, so `focused` cannot help them. Use
+      `make discover-headings` and add each verified heading to `sections.yaml`.
+
+## 4. Find more jobs at known employers
+
+- [ ] **Check career sites that hit the depth limit.** Many generic boards stop with
+      `discovery_depth_budget` (see `/web/stats`). Compare about 20 with the employer's own
+      page. Raise `generic_max_depth` only if jobs are missing and the crawl can afford it.
+- [ ] **Get a crawl to finish.** The saved logs all stop partway. Find out why, and whether the
+      boards at the end of the order go stale.
+
+## 5. Help when a search finds too little
+
+- [ ] **Show what loosening a filter adds.** An empty result only says "weniger Filter". Offer
+      up to three single changes with their extra job count, such as a larger radius or hybrid
+      work. Count from the in-memory index and never change a filter without a click.
+- [ ] **Speed up new searches.** Uncached searches took 5 to 19 seconds, a repeated one 0.1.
+      Measure encoding, database and index time with and without a running crawl before
+      changing anything. Parallel searches can also get a 503 that the website does not retry.
+
+## Later
+
+- [ ] Agent access: Cloudflare rejects Python's default client with error 1010, also on
+      `/llms.txt`, while curl gets through. This may explain the block noted in
+      [search-feedback.md](search-feedback.md).
+
+## Not planned
+
+- Clustering all ads (HDBSCAN) or a larger embedding model, until judged queries show a need.
+- A hand-kept list of occupations. Related terms come from the ads themselves.
+- An employer heatmap or employer profiles.

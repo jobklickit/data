@@ -110,6 +110,9 @@ uv run jobdata migrate
 uv run jobdata discover-skills
 ```
 
+For production, run `make discover-skills-prod`. It uses the same SSH settings as
+`make embed-prod` below and replaces the suggestions in one transaction.
+
 To preview associations locally without reading or writing the database, use an
 [embedding benchmark](evaluation/README.md) snapshot.
 

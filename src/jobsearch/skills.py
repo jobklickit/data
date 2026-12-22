@@ -70,6 +70,7 @@ DOMAIN = re.compile(
     r"forschung|biologie|wissenschaften|therapie|pädagogik|diagnostik|pflege|planung|"
     r"buchhaltung|verarbeitung|administration|steuerung|montage|logistik|modellierung)$"
 )
+PHRASE = re.compile(r"[A-ZÄÖÜ][a-zäöüß]{2,18} [A-ZÄÖÜ][a-zäöüß]{2,18}")
 TECH = re.compile(r"(?:[A-Z]{2,7}\d{0,2}|[A-Z][a-z]+[A-Z]\w+)")
 STOP = frozenset(
     (
@@ -113,7 +114,7 @@ def extract(title: str, description: str, company: str) -> list[str]:
                 for piece in re.split(r"[,;]|\s+(?:und|oder|or|and)\s+", line[cue.end() :]):
                     phrase = piece.strip(" .")
                     if (
-                        re.fullmatch(r"[A-Z][a-z]{2,18} [A-Z][a-z]{2,18}", phrase)
+                        PHRASE.fullmatch(phrase)
                         and not any(
                             w.casefold() in STOP
                             or w.casefold() in employer

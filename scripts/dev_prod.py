@@ -1,4 +1,4 @@
-"""Run read-only search or write embeddings through a private production SSH tunnel."""
+"""Search read-only, or write embeddings and related terms, through a production SSH tunnel."""
 
 import argparse
 import os
@@ -142,6 +142,19 @@ def run_embeddings(host, password, production, mps_available):
             time.sleep(delay)
 
 
+def discover_skills(host, password):
+    # One transaction: a lost tunnel rolls back and keeps the previous suggestions.
+    with tunnel(host) as (directory, _):
+        env = {
+            **os.environ,
+            "DATABASE_URL": database_url(directory, password),
+            "DEV_READ_ONLY": "0",
+        }
+        print("Learning related terms from all open production jobs", flush=True)
+        with process([sys.executable, "-m", "jobsearch.cli", "discover-skills"], env=env) as worker:
+            return worker.wait()
+
+
 def warn_on_battery():
     try:
         power = subprocess.run(
@@ -152,7 +165,7 @@ def warn_on_battery():
         return
     if "Battery Power" in power.stdout:
         print(
-            "Warning: running on battery. Plug in your Mac for long embedding runs. "
+            "Warning: running on battery. Plug in your Mac for long runs. "
             "Low battery can put it to sleep even with caffeinate.",
             file=sys.stderr,
         )
@@ -161,19 +174,24 @@ def warn_on_battery():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--embed", action="store_true", help="Write pending production embeddings")
+    parser.add_argument(
+        "--discover-skills", action="store_true", help="Refresh production related terms"
+    )
     args = parser.parse_args()
     host = os.getenv("PROD_SSH") or dotenv_values(".env").get("PROD_SSH")
     production = dotenv_values(".env.production", interpolate=False)
     password = production.get("POSTGRES_PASSWORD")
     if not host or host.startswith("-") or not password:
         sys.exit("Set PROD_SSH in .env and POSTGRES_PASSWORD in .env.production.")
-    if args.embed:
-        import torch
-
+    if args.embed or args.discover_skills:
         with ExitStack() as stack:
             if sys.platform == "darwin":
                 warn_on_battery()
                 stack.enter_context(process(["caffeinate", "-i", "-w", str(os.getpid())]))
+            if args.discover_skills:
+                sys.exit(discover_skills(host, password))
+            import torch
+
             run_embeddings(host, password, production, torch.backends.mps.is_available())
         return
 

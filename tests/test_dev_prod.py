@@ -140,6 +140,21 @@ def test_embedding_errors_hide_bulk_sql(monkeypatch, caplog, state, status):
     assert "INSERT" not in caplog.text and "private data" not in caplog.text
 
 
+def test_discovery_writes_through_the_tunnel_and_reports_its_status(monkeypatch):
+    run = runpy.run_path("scripts/dev_prod.py")["discover_skills"]
+    worker = MagicMock()
+    worker.wait.return_value = 1
+    launch = MagicMock(return_value=nullcontext(worker))
+    monkeypatch.setitem(run.__globals__, "tunnel", lambda host: nullcontext(("/tmp/test", None)))
+    monkeypatch.setitem(run.__globals__, "process", launch)
+    monkeypatch.setenv("DEV_READ_ONLY", "1")
+    assert run("host", "password") == 1
+    assert launch.call_args.args[0][-1] == "discover-skills"
+    env = launch.call_args.kwargs["env"]
+    assert make_url(env["DATABASE_URL"]).query["host"] == "/tmp/test"
+    assert env["DEV_READ_ONLY"] == "0"
+
+
 def test_mac_prevents_idle_sleep_until_worker_exits(monkeypatch, capsys):
     battery = subprocess.CompletedProcess([], 0, "Now drawing from 'Battery Power'")
     monkeypatch.setattr(subprocess, "run", MagicMock(return_value=battery))

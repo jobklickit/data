@@ -34,6 +34,17 @@ def test_discovery_uses_context_and_preserves_technical_punctuation():
     assert key("Neuroscience") == "neurowissenschaften"
 
 
+def test_phrases_with_umlauts_are_learned():
+    body = (
+        "Profil\nErfahrung in Präklinische Forschung, Klinische Forschung und Ökologische Bewertung"
+    )
+    assert extract("Referent", body, "Beispiel GmbH") == [
+        "Präklinische Forschung",
+        "Klinische Forschung",
+        "Ökologische Bewertung",
+    ]
+
+
 def test_repeated_ads_and_employer_templates_cannot_create_links():
     rows = [ad("A", group=b"one") for _ in range(10)] + [ad("B"), ad("C", "Pflege")]
     assert learn(rows)["links"] == {}
