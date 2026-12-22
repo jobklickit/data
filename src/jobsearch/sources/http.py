@@ -323,7 +323,12 @@ class PoliteClient:
 
     async def _request_with_retries(self, url: str, headers: dict[str, str]) -> httpx.Response:
         for attempt in range(4):
-            response = await self._request(url, headers)
+            try:
+                response = await self._request(url, headers)
+            except httpx.RemoteProtocolError:
+                # Usually a kept connection the site closed just as it was reused. That
+                # connection is gone from the pool, so asking once more opens a new one.
+                response = await self._request(url, headers)
             shared = personio_host(url)
             if shared and response.status_code in (200, 304):
                 self.personio.success()

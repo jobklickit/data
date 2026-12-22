@@ -275,6 +275,28 @@ def test_429_uses_exponential_backoff_then_honors_retry_after(no_network):
     assert 7 in no_network
 
 
+def test_a_dropped_connection_is_asked_once_more_then_given_up(no_network):
+    asked = []
+
+    def response(request):
+        asked.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="")
+        if request.url.path == "/down" or asked.count(request.url.path) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(200, text="ok")
+
+    async def crawl():
+        async with PoliteClient(config(), transport=httpx.MockTransport(response)) as client:
+            assert (await client.get("https://jobs.example.com/reused")).text == "ok"
+            assert max(no_network) > 0  # The second try keeps the pause between requests.
+            with pytest.raises(httpx.RemoteProtocolError):
+                await client.get("https://jobs.example.com/down")
+
+    asyncio.run(crawl())
+    assert asked == ["/robots.txt", "/reused", "/reused", "/down", "/down"]
+
+
 def test_conditional_304_preserves_membership_semantics(no_network):
     seen_headers = []
 
