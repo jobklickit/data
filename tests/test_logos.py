@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from collections import defaultdict
 from types import SimpleNamespace
 
@@ -102,6 +103,42 @@ def test_fetch_obeys_robots_and_the_size_limit(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", lambda delay: resolves(""))
     assert asyncio.run(run()) == [PNG, None, None]
     assert "/private/logo.png" not in asked
+
+
+def test_a_file_of_comments_cannot_hang_the_crawl():
+    for filler in (b"<!---->", b"<!-- ", b"<!DOCTYPE svg>", b"<?xml ", b" "):
+        started = time.perf_counter()
+        assert logos.image_type(filler * (logos.MAX_BYTES // len(filler)) + b"x") is None
+        assert time.perf_counter() - started < 1
+    assert logos.image_type(b"<!---->" * 1000 + b"<svg>") == "image/svg+xml"
+
+
+@pytest.mark.parametrize("host", ["any.softgarden.io", "hop.example.org", "robots.example.org"])
+def test_a_logo_address_cannot_stop_the_crawl_of_a_shared_platform(monkeypatch, host):
+    async def resolves(url):
+        return None
+
+    monkeypatch.setattr("jobsearch.sources.http.resolve", resolves)
+    asked = []
+
+    def handle(request):
+        asked.append(request.url.host)
+        robots = request.url.path == "/robots.txt"
+        if request.url.host == "any.softgarden.io":
+            return httpx.Response(403)
+        if robots and host != "robots.example.org":
+            return httpx.Response(404)
+        return httpx.Response(302, headers={"Location": "https://any.softgarden.io/x.png"})
+
+    async def run():
+        config = Settings(crawler_contact_url="https://example.org/contact")
+        async with PoliteClient(config, transport=httpx.MockTransport(handle)) as client:
+            monkeypatch.setattr(asyncio, "sleep", lambda delay: resolves(""))
+            assert await logos.fetch(client, f"https://{host}/logo.png") is None
+            return client.blocked
+
+    assert asyncio.run(run()) == set()
+    assert "any.softgarden.io" not in asked
 
 
 def test_a_failing_logo_never_reaches_the_boards_outcome(monkeypatch, caplog):

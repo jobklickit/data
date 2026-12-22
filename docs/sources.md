@@ -337,7 +337,8 @@ The next crawl closes the open jobs of every disabled board.
 A logo comes only from the posting itself: `hiringOrganization.logo`, next to the employer's
 name in the same JobPosting. That covers JOIN, softgarden's feed and sites with their own
 JobPosting data. It is stored per board and employer (`employer_logos`), so employers with the
-same name never share one, and shown only for that employer's jobs from that board. Site
+same name never share one, and shown only for that employer's jobs from that board. When
+several boards carry the same job, only the board whose posting is shown counts. Site
 icons are not used: in a sample of 57 employer sites (22 December 2026), 42 stated a logo and
 36 of those were usable, while some icons belonged to a parent company or to the job site. The
 feeds of Personio, Recruitee, Workable, Greenhouse, Lever, Teamtailor and d.vinci stated none in
@@ -345,7 +346,8 @@ a small probe the same day. Ashby states one, but on `app.ashbyhq.com`, which an
 with an HTML page, so it is not fetched.
 
 After saving a board, the crawler fetches a new or changed logo through the same polite client
-(robots.txt, 403s and pauses hold), at most 20 per board and crawl, and checks it again after 30
+(robots.txt, 403s and pauses hold), never from `*.softgarden.io`, where one 403 would end the
+crawl of every tenant, at most 20 per board and crawl, and checks it again after 30
 days. PNG, JPEG, GIF, WebP and SVG up to 150 KB are kept unchanged; the type is read from the content.
 The same picture for four employers on four boards counts as a platform's placeholder and is
 hidden. A failed logo never affects the board and never replaces a stored picture. A board whose

@@ -124,6 +124,14 @@ def politeness_slot(origin: str) -> str:
     )
 
 
+def refuse_shared_platform(url: str) -> None:
+    """A 403 there stops the crawl of every tenant, so an address some employer states, or
+    one it redirects to, must not lead there."""
+    origin = f"https://{urlsplit(url).netloc}"
+    if politeness_slot(origin) != origin:
+        raise CrawlDenied(f"Not asked on a shared platform: {bare_url(url)}")
+
+
 def site(url: str) -> str:
     """The host a same-origin rule compares: example.de and www.example.de are one site
     (a third of the registry is listed without www, and many of those sites redirect there)."""
@@ -281,7 +289,7 @@ class PoliteClient:
                         origin, self.config.crawl_interval_seconds
                     )
 
-    async def _robots(self, url: str) -> None:
+    async def _robots(self, url: str, *, shared_platforms: bool = True) -> None:
         origin = f"https://{urlsplit(url).netloc}"
         async with self.robots_locks[origin]:
             if origin not in self.robots:
@@ -292,6 +300,8 @@ class PoliteClient:
                     if response.status_code not in (301, 302, 303, 307, 308):
                         break
                     target = safe_url(urljoin(str(response.url), response.headers["Location"]))
+                    if not shared_platforms:
+                        refuse_shared_platform(target)
                     response = await self._request_with_retries(target, {})
                 if response.status_code in (404, 410):
                     parser = RobotsPolicy("User-agent: *\nAllow: /")
@@ -366,11 +376,21 @@ class PoliteClient:
         return await self._get(url, headers=headers, conditional=True, same_origin=False)
 
     async def get_unconditional(
-        self, url: str, *, same_origin: bool = False, max_bytes: int | None = None
+        self,
+        url: str,
+        *,
+        same_origin: bool = False,
+        max_bytes: int | None = None,
+        shared_platforms: bool = True,
     ) -> httpx.Response:
         """Fetch a multi-page source without reusing validators for uncached page bodies."""
         return await self._get(
-            url, headers=None, conditional=False, same_origin=same_origin, max_bytes=max_bytes
+            url,
+            headers=None,
+            conditional=False,
+            same_origin=same_origin,
+            max_bytes=max_bytes,
+            shared_platforms=shared_platforms,
         )
 
     async def _get(
@@ -381,11 +401,14 @@ class PoliteClient:
         conditional: bool,
         same_origin: bool,
         max_bytes: int | None = None,
+        shared_platforms: bool = True,
     ) -> httpx.Response:
         url = safe_url(url)
         origin = site(url)
         for _ in range(5):
-            await self._robots(url)
+            if not shared_platforms:
+                refuse_shared_platform(url)
+            await self._robots(url, shared_platforms=shared_platforms)
             request_headers = dict(headers or {})
             if conditional and self.validators:
                 request_headers.update(self.validators.load(url))

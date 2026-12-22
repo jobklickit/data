@@ -1,7 +1,7 @@
 """Opt-in PostgreSQL/pgvector tests. Only a fresh random schema is created and dropped."""
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -1031,6 +1031,28 @@ def test_logos_belong_to_an_employer_on_a_board_and_placeholders_disappear(db):
     add_logos(db, view)
     acme = digest(first, "Acme & Co")
     assert view == [{"id": ours, "logo": f"/logos/{acme}"}, {"id": theirs}]
+
+    # The same ad on a board seen later cannot put its own picture beside the employer's name.
+    copycat = board(8)
+    logos.save(db, copycat, "Acme & Co", "https://b.org/fake.png", png + b"fake")
+    db.add(
+        JobSource(
+            company_id=copycat,
+            source_job_id="copy",
+            job_id=ours,
+            canonical_url="https://example.org/1",
+            snapshot={},
+            first_seen_at=datetime.now(UTC) + timedelta(days=1),
+        )
+    )
+    db.flush()
+    view = [{"id": ours}]
+    add_logos(db, view)
+    assert view[0]["logo"] == f"/logos/{acme}"
+    db.execute(update(EmployerLogo).where(EmployerLogo.digest == acme).values(data=None))
+    view = [{"id": ours}]
+    add_logos(db, view)
+    assert view == [{"id": ours}]  # none, rather than the other board's
 
     # Taken down everywhere, for good, also when another board states it later.
     assert logos.remove(db, acme) == ["Acme & Co"]

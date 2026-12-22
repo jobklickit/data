@@ -475,20 +475,32 @@ def degree_status(db, jobs: list[dict]) -> None:
 
 
 def add_logos(db, jobs: list[dict]) -> None:
-    """The logo stated by a posting's own board for the employer the posting names."""
+    """The logo stated by the board whose posting is shown, for the employer it names. The same
+    ad on another board could state any picture, so its logo is never used instead."""
+    # One source per job, the same as store._refresh chooses for the job's fields.
+    shown = (
+        select(JobSource.job_id, JobSource.company_id)
+        .distinct(JobSource.job_id)
+        .join(Company, Company.id == JobSource.company_id)
+        .where(JobSource.job_id.in_([job["id"] for job in jobs]), JobSource.closed_at.is_(None))
+        .order_by(
+            JobSource.job_id,
+            Company.ats_type == "ba",
+            JobSource.first_seen_at,
+            JobSource.company_id,
+            JobSource.source_job_id,
+        )
+        .subquery()
+    )
     rows = db.execute(
-        select(JobSource.job_id, EmployerLogo.digest)
-        .join(Job, Job.id == JobSource.job_id)
+        select(shown.c.job_id, EmployerLogo.digest)
+        .join(Job, Job.id == shown.c.job_id)
         .join(
             EmployerLogo,
-            (EmployerLogo.company_id == JobSource.company_id)
+            (EmployerLogo.company_id == shown.c.company_id)
             & (EmployerLogo.employer == Job.company_name),
         )
-        .where(
-            JobSource.job_id.in_([job["id"] for job in jobs]),
-            JobSource.closed_at.is_(None),
-            EmployerLogo.data.is_not(None),
-        )
+        .where(EmployerLogo.data.is_not(None))
     )
     found = {job_id: digest for job_id, digest in rows}
     for job in jobs:

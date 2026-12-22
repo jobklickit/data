@@ -32,9 +32,11 @@ SHARED_BY = 4
 REMOVED = datetime(9999, 1, 1, tzinfo=UTC)  # Taken down on request: never due again.
 
 
+# Possessive and atomic throughout: with backtracking, a file of comments takes twice as long
+# per comment and would hang the crawl.
 SVG = re.compile(
-    rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml[^>]*>\s*)?"
-    rb"(?:(?:<!--.*?-->|<!DOCTYPE svg[^>\[]*>)\s*)*<svg[\s>]",
+    rb"(?:\xef\xbb\xbf)?\s*+(?:<\?xml[^>]*+>\s*+)?+"
+    rb"(?>(?><!--.*?-->|<!DOCTYPE svg[^>\[]*+>)\s*+)*+<svg[\s>]",
     re.S | re.I,
 )
 
@@ -81,7 +83,7 @@ def due(db: Session, company_id: int, jobs: list[SourceJob]) -> list[tuple[str, 
 async def fetch(fetcher, url: str) -> bytes | None:
     """None for whatever goes wrong; robots.txt and refusals hold as for any other request."""
     try:
-        response = await fetcher.get_unconditional(url, max_bytes=MAX_BYTES)
+        response = await fetcher.get_unconditional(url, max_bytes=MAX_BYTES, shared_platforms=False)
         response.raise_for_status()
     except (httpx.HTTPError, CrawlDenied, ValueError, OSError) as exc:
         logger.debug("No logo: %s", describe(exc))
