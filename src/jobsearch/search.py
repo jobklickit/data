@@ -488,7 +488,9 @@ def employer_jobs(ix: Index, terms: list[str]) -> np.ndarray:
     """Jobs of the employers that a search, or one of its alternatives, names."""
     found = np.zeros(ix.count, bool)
     for term in terms:
-        if name := term.strip('" ').lower():
+        name = term.strip('" ').lower()
+        # Most searches name no employer: they take no place among the remembered matches.
+        if name and any(name in company for company in ix.companies):
             found |= remembered(ix, ("employer", name), partial(ix.at_employer, name))
     return found
 

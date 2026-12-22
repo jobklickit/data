@@ -226,9 +226,9 @@ class Index:
         return self.flag(np.searchsorted(self.title_start, found, "right") - 1)
 
     def at_employer(self, name: str) -> np.ndarray:
-        """Jobs of the employers with these words in their name, or none when the words rather
-        mean a kind of job: as many jobs elsewhere have them in the title. So "Hela" and "DRK"
-        are employers, "Koch" and "SAP" are not."""
+        """Jobs of the employers with these words in their name, or none when the words may mean
+        a kind of job: more than a third as many jobs elsewhere have them in the title. So "Hela"
+        and "DRK" are employers, "Koch", "SAP" and "Bau" are not."""
         needle = name.lower()
         words = re.compile(rf"(?<!\w){re.escape(needle)}(?!\w)")
         codes = [
@@ -239,8 +239,8 @@ class Index:
         own = np.isin(self.company, codes)
         jobs = int(own.sum())
         titles = map(self.title_at, np.flatnonzero(self.title_has(needle) & ~own))
-        elsewhere = sum(1 for _ in islice(filter(words.search, titles), jobs))
-        return own if elsewhere < jobs else np.zeros(self.count, bool)
+        elsewhere = sum(1 for _ in islice(filter(words.search, titles), jobs // 3 + 1))
+        return own if elsewhere * 3 <= jobs else np.zeros(self.count, bool)
 
     def within(self, lat: float, lon: float, radius_km: float) -> np.ndarray:
         """Workplaces (location rows) inside the circle; the same box and great-circle

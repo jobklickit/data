@@ -264,6 +264,7 @@ def test_prepare_closes_stored_ads_the_crawl_no_longer_accepts(db, monkeypatch):
     open_ids = set(db.scalars(select(JobSource.source_job_id).where(JobSource.closed_at.is_(None))))
     assert open_ids == {"one", "placed"}
     assert len(touched) == 3 and dropped(db) == set()
+    assert all(db.get(Job, job_id).closed_at for job_id in touched)  # gone from the search too
 
 
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):

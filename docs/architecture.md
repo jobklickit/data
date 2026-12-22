@@ -159,9 +159,9 @@ of them, the top 100 held 2% for two alternatives and none for five, against 16%
 now (36% for a single term).
 
 When the search, or one alternative, is an employer's name, that employer's jobs come
-first and the publisher cap spreads only the rest. Words count as a name when more open
-jobs have them in the employer's name than in a title elsewhere. So "Hela" and "DRK" are
-employers, while "Koch" and "SAP" stay job words.
+first and the publisher cap spreads only the rest. Words count as a name when at least three
+times as many open jobs have them in the employer's name as in a title elsewhere. So "Hela"
+and "DRK" are employers, while "Koch", "SAP" and "Bau" stay job words.
 
 Responses retain branch ranks and fusion scores. The candidate count is the total
 number of matching jobs. Empty-query browsing uses observation recency. There
