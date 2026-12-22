@@ -160,6 +160,12 @@ def describe(exc: Exception) -> str:
     return type(exc).__name__
 
 
+# On every request httpx scans all cookies and (quadratically) all idle connections its client
+# holds. One client for the whole crawl spent 48 ms CPU per request, 145 ms after 17k hosts,
+# and pinned the event loop at 7-20 requests/s (Dec 2026). Hosts are spread over this many.
+CLIENTS = 64
+
+
 class PoliteClient:
     def __init__(self, config: Settings, validators=None, transport=None):
         if not config.crawler_contact_url.startswith("https://"):
@@ -169,20 +175,22 @@ class PoliteClient:
             )
         self.config = config
         self.user_agent = f"OffeneJobsuche/0.1 (+{config.crawler_contact_url})"
-        self.client = httpx.AsyncClient(
-            headers={"User-Agent": self.user_agent},
-            timeout=30,
-            # Keep connections warm between robots.txt and follow-up requests for
-            # the four independent board workers per request slot. The semaphore
-            # below still caps active requests, including on shared platforms.
-            limits=httpx.Limits(
-                max_connections=5 * config.crawl_global_concurrency,
-                max_keepalive_connections=4 * config.crawl_global_concurrency,
-                keepalive_expiry=10,
-            ),
-            follow_redirects=False,
-            transport=transport,
-        )
+        verify = httpx.create_ssl_context()  # Shared: loading the CA bundle is slow.
+        self.clients = [
+            httpx.AsyncClient(
+                headers={"User-Agent": self.user_agent},
+                timeout=30,
+                # Keep connections warm between a board's requests. The semaphore below
+                # caps active requests, and each host has at most one at a time.
+                limits=httpx.Limits(
+                    max_connections=None, max_keepalive_connections=None, keepalive_expiry=10
+                ),
+                follow_redirects=False,
+                verify=verify,
+                transport=transport,
+            )
+            for _ in range(CLIENTS)
+        ]
         self.validators = validators
         self.requests_timed = 0
         self.request_wait = self.dns_time = self.transfer_time = 0.0
@@ -214,7 +222,12 @@ class PoliteClient:
         return self
 
     async def __aexit__(self, *args):
-        await self.client.aclose()
+        for client in self.clients:
+            await client.aclose()
+
+    def client_for(self, url: str) -> httpx.AsyncClient:
+        """Always the same client for a site, so it keeps its connection and cookies."""
+        return self.clients[hash(site(url)) % CLIENTS]
 
     async def _request(self, url: str, headers: dict[str, str]) -> httpx.Response:
         origin = f"https://{urlsplit(url).netloc}"
@@ -239,7 +252,7 @@ class PoliteClient:
                     fetching = time.monotonic()
                     self.dns_time += fetching - resolving
                 try:
-                    async with self.client.stream("GET", url, headers=headers) as response:
+                    async with self.client_for(url).stream("GET", url, headers=headers) as response:
                         body = bytearray()
                         async for chunk in response.aiter_bytes():
                             body.extend(chunk)

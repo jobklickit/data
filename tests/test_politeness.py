@@ -123,6 +123,31 @@ def test_bom_comments_empty_disallow_and_multiple_agent_lines():
     assert policy.crawl_delay("Other") is None
 
 
+def test_hosts_spread_over_clients_while_a_site_keeps_its_cookies(no_network):
+    # One client for all hosts made httpx scan every cookie and idle connection per request.
+    cookies = []
+
+    def handle(request):
+        cookies.append((request.url.host, request.headers.get("Cookie")))
+        return httpx.Response(200, text="", headers={"Set-Cookie": "session=1; path=/"})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            for host in ("a.example.org", "a.example.org", "b.example.org"):
+                await client._request(f"https://{host}/jobs", {})
+            assert client.client_for("https://firma.de/") is client.client_for(
+                "https://www.firma.de/karriere"
+            )
+            return {id(client.client_for(f"https://firma-{i}.de/")) for i in range(640)}
+
+    assert len(asyncio.run(run())) > 32
+    assert cookies == [
+        ("a.example.org", None),
+        ("a.example.org", "session=1"),
+        ("b.example.org", None),
+    ]
+
+
 def test_robots_403_fails_closed_before_listing_request(no_network):
     paths = []
 
