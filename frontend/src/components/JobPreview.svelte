@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { JobView } from "../lib/types";
+  import type { Filters, JobView } from "../lib/types";
   import { bookmarks } from "../lib/bookmarks.svelte";
   const known = (label: string | null | undefined) => (label && label !== "k. A." ? label : "");
   // "heute", "gestern", "vor 3 Tagen": since the ad was posted, else since we first saw it.
@@ -36,6 +36,7 @@
 </script>
 
 <script lang="ts">
+  import { searchURL } from "../lib/filters";
   import { location } from "../lib/jobGroups";
   import { removeBookmark } from "../lib/bookmarks.svelte";
   import { bookmarked, preferences, reasons, reject, type Reason } from "../lib/preferences.svelte";
@@ -46,10 +47,21 @@
   import { CONTACT } from "./EmployerMailPage.svelte";
   let {
     job,
+    filters,
     group = "",
     standalone = false,
     onGroup,
-  }: { job: JobView; group?: string; standalone?: boolean; onGroup?: () => void } = $props();
+  }: {
+    job: JobView;
+    filters: Filters;
+    group?: string;
+    standalone?: boolean;
+    onGroup?: () => void;
+  } = $props();
+  // The current search, narrowed to this employer.
+  const companyHref = $derived(
+    searchURL(filters, { companies: [...new Set([...filters.companies, job.company_name])], page: 1 }),
+  );
   let asking = $state(false);
   const rejection = $derived(preferences.ratings[job.id]);
   const why = $derived(boosted(job));
@@ -100,7 +112,9 @@
       </h3>{/if}
     <p class="company">
       {#if job.logo}<Logo src={job.logo} name={job.company_name} />{/if}<span
-        ><strong>{job.company_name}</strong>, {location(job)}</span
+        ><a href={companyHref} title="Nur Stellen dieses Arbeitgebers zeigen"
+          ><strong>{job.company_name}</strong></a
+        >, {location(job)}</span
       >
     </p>
     {#if why}<p class="why"><Icon name="up" strokeWidth={3} />{why}</p>{/if}

@@ -772,6 +772,8 @@ def test_company_filters_trim_dedupe_and_match_exact_names_case_insensitively():
     assert filters.companies == ["Celonis"]
     db, ix = an_index({"company": "CELONIS"}, {"company": "Celonis SE"}, {"company": "Randstad"})
     assert passing(db, ix, companies=["celonis"]) == [0]
+    # Some sites put a whole slogan in the name (238 characters, Dec 2026); the website links it.
+    assert passing(db, ix, companies=["x" * 238]) == []
     assert passing(db, ix, excluded_companies=["RANDSTAD", "Unbekannt"]) == [0, 1]
     with pytest.raises(ValueError):
         SearchFilters(companies=[f"c{i}" for i in range(21)])

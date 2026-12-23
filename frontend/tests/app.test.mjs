@@ -767,6 +767,19 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     assert.match(find(".vacancies li").textContent, /Danish/);
   });
 
+  await t.test("the company name narrows the current search to this employer", async () => {
+    await setup("/?q=Computer&companies=Andere+AG&page=2");
+    find(".preview-pane .company a").click();
+    await waitFor(() => find("main").getAttribute("aria-busy") === "false");
+    const params = new URLSearchParams(window.location.search);
+    assert.deepEqual(params.getAll("companies"), ["Andere AG", "Beispiel GmbH"]);
+    assert.equal(params.get("q"), "Computer");
+    assert.equal(params.get("page"), null);
+    const href = new URL(find(".preview-pane .company a").href);
+    assert.deepEqual(href.searchParams.getAll("companies"), ["Andere AG", "Beispiel GmbH"]);
+    await cleanup();
+  });
+
   await t.test("mobile group members open their own detail page", async () => {
     await setup("/?q=Gruppe", { small: true });
     find(".group-toggle").click();

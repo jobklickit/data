@@ -615,7 +615,11 @@
             ><Icon name="arrow-left" />Zurück zur Suche</a
           >
         </p>
-        <JobPreview job={jobDetail.job} standalone />
+        <JobPreview
+          job={jobDetail.job}
+          filters={parseFilters(currentURL.search, config.defaults)}
+          standalone
+        />
       {:else if infoPage}<div class="card"><InfoPage page={infoPage} /></div>
       {:else if loading}<p class="placeholder" role="status">Seite wird geladen …</p>{/if}
     {:else if loading}<p class="placeholder" role="status">Anwendung wird geladen …</p>{/if}

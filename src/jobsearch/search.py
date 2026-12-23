@@ -136,14 +136,14 @@ class SearchFilters(BaseModel):
     # Workplace countries (ISO codes). Every crawled job is stored; this default keeps the
     # DACH focus, and "ANY" includes jobs elsewhere or with an unknown country.
     countries: list[str] = Field(default_factory=lambda: ["DE", "AT", "CH"], max_length=30)
-    companies: list[LocationText] = Field(
+    companies: list[TermText] = Field(
         default_factory=list,
         max_length=20,
         description="Employer names exactly as results give them (company_name), ignoring "
         'case; any of them. No partial match: "Bosch" does not find "Robert Bosch GmbH". '
         "A name the index does not know comes back in hints, with similar names.",
     )
-    excluded_companies: list[LocationText] = Field(
+    excluded_companies: list[TermText] = Field(
         default_factory=list,
         max_length=20,
         description="Employers to leave out; exact names like companies.",

@@ -247,7 +247,12 @@
       </div>{/if}
   </div>
   <section class="preview-pane" aria-label="Vorschau">
-    {#if view.selected_job}<JobPreview job={view.selected_job} group={position} onGroup={openGroup} />{:else}<p
+    {#if view.selected_job}<JobPreview
+        job={view.selected_job}
+        filters={view.filters}
+        group={position}
+        onGroup={openGroup}
+      />{:else}<p
         class="card preview-empty"
       >
         Wähle eine Stelle aus der Liste, um Details zu sehen.
