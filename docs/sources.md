@@ -18,6 +18,7 @@ The registry is one generated, versioned file, [`data/sources.yaml`](../data/sou
 | [`links.txt`](../sources/links.txt) and other `*.txt`: career pages kept by hand (versioned) | the board behind each link | `txt:<file>` |
 | `commoncrawl/*.cdx`, `join/*.cdx` (also `.cdx.gz`, `.cdx.zip`) | ATS boards and career hosts | `commoncrawl:<file>`, `join:<date>` |
 | `wdc/<release>/part_*.gz` | career hosts with JobPosting data | `wdc:<release>` |
+| `moved/<date>.cdx`: where listed sites redirected to, from the crawl logs | ATS boards and career hosts | `moved:<date>` |
 | `*.pdf`: directories of companies | the career hosts beside each website | `pdf:<file>` |
 | `*.csv`: a database export | boards the database knows and no file gives | as exported |
 
@@ -86,8 +87,16 @@ A generic source may also start from a JSON job index (e.g. Breuninger's
 and the detail pages' JSON-LD is parsed as usual.
 
 Generic discovery is capped by `GENERIC_MAX_PAGES` (50) and `GENERIC_MAX_DEPTH` (2);
-SuccessFactors has a separate page budget (100). Parsing and link frontiers have
-additional limits. Discovery and oldest-known posting rechecks share the budget so
+SuccessFactors has a separate page budget (500). Parsing and link frontiers have
+additional limits. Pages a sitemap lists as jobs have their own budget,
+`GENERIC_MAX_JOB_PAGES` (2,000) within `GENERIC_MAX_JOB_MINUTES` (60) per crawl: a sitemap of
+job pages only, or 20 and more job pages in one top folder of a mixed one. All sitemaps are
+read first, then new postings, then the ones seen longest ago, so a larger board fills over
+several crawls. Until 23 December 2026 the same first 500 were read every time, and a single
+menu page in the sitemap cut the budget to 50: `karriere.rewe.de` listed 9,571 postings and
+the index held 792, `karriere.penny.de` 3,856 and 741. A site that answers 429 is left alone
+until the next crawl. A new site whose first 50 listed pages hold no posting is given up for
+that crawl (`job_pages_barren`). Discovery and oldest-known posting rechecks share the budget so
 existing entries do not consume every slot before new jobs are inspected. A cap is
 not a promise to ingest every sitemap entry in one crawl.
 
@@ -98,7 +107,9 @@ that an employer has no vacancies. Both adapters bypass per-resource conditional
 validators: a cached detail's 304 body cannot reconstruct a whole board inventory.
 
 Confirmed 404/410 responses for known posting URLs and explicit `validThrough` expiry
-can close those source memberships without closing the rest of the board. Stored
+can close those source memberships without closing the rest of the board. A posting that
+a job sitemap no longer lists closes too, once every sitemap of the site was read; the pages
+themselves need not all fit the budget. Stored
 expiry deadlines are also reconciled during offline crawl maintenance; this is not
 a background scheduler. A live source observation takes precedence over conflicting
 closure evidence in the same crawl. Canonical jobs remain open when another eligible
@@ -120,7 +131,7 @@ make sources
 
 `cc-ranges` prints `curl` commands for only the index blocks covering
 `*.jobs.personio.de/.com`, `(job-)boards.greenhouse.io`, softgarden, Recruitee, d.vinci, rexx, concludis, Teamtailor, Workable, Lever and Ashby. `extract` lists each
-distinct board (Personio prefers the `.de` host) with that `discovery_source`; existing
+distinct board (Personio prefers the `.de` host; Greenhouse boards hosted in the EU, `job-boards.eu.greenhouse.io`, answer on the same API) with that `discovery_source`; existing
 registry rows, including disabled ones, are never changed. CC-MAIN-2026-43 yielded 2,272
 Personio, 3,839 Greenhouse, 71 softgarden-feed and 274 softgarden.io boards. Teamtailor and
 Workable were added later (CC-MAIN-2026-43: 675 and 3,819 tenants). Workday
@@ -132,7 +143,11 @@ Lever and 1,080 Ashby boards. Probed on 31 October 2026 and not adopted: BambooH
 postings among 368 on 50 sampled boards), Rippling (no description on public pages),
 SmartRecruiters job pages (microdata without description), Factorial, Pinpoint and Kenjo
 (robots `Disallow: /`), crt.sh certificate search (robots `Disallow: /`).
-Discovered boards adopt the employer name their feed reports after a crawl. Older releases add boards the newest one missed.
+Discovered boards adopt the employer name their feed reports after a crawl. Older releases add boards the newest one missed,
+and each new release adds many: on 23 December 2026 the ATS blocks of CC-MAIN-2026-47 and -51
+gave 5,833 and 3,705 boards not listed before. Of 213 sampled from -47, 123 answered (28
+softgarden boards only ran out of the probe's 60 seconds); the d.vinci, softgarden, Personio
+and Recruitee boards with jobs mostly named DACH places, the 6 Workable ones none.
 
 Discovered boards are crawled like seeded ones, with the same robots and rate rules.
 A board whose feed answers 404/410 on two crawls in a row is disabled with status `gone`
@@ -216,6 +231,12 @@ a candidate, like every discovered board.
 | Document | Probe | Result |
 | --- | --- | --- |
 | BIOPRO Baden-Württemberg, Branchenübersicht (PDF, 1,046 pages) | 22 November 2026, 968 websites. Homepages: 20 sampled with the generic adapter. Career hosts: 25 sampled the same way | No posting from any of the 20 homepages (12 read without structured job data, 4 redirect from `www.` to the bare domain, 3 failed TLS, 1 redirects its robots.txt); the same run read 55 postings from 4 of 10 career hosts from Common Crawl. By DNS 76 companies have a career host; of 25 hosts sampled, 3 gave 30 postings as generic sites, 5 point at a supported ATS (SuccessFactors, d.vinci, Recruitee) and are read through its feed, 12 failed (redirect to the main site, TLS, robots). `careers.agilent.com` has no structured job data. **67 career hosts are registered** (aliases of one site once, hosts already in the registry and catch-all zones left out), the homepages are not. |
+
+**Sites that moved** (`moved/<date>.cdx`, read once). A listed site that redirects to another
+host fails as `MovedAway` in every crawl, and the crawl log names the target. Those targets in
+CDX form (`de,example,karriere)/ `) go through the same patterns as Common Crawl; employers
+outside `.de`/`.at`/`.ch` go to `links.txt`. The logs of 17–22 December 2026 gave 76 boards
+and 16 more through `links.txt`.
 
 WDC releases are yearly. Career sites newer than the release come from the current
 Common Crawl URL index: `cc-ranges --career-sites` prints the commands for its whole

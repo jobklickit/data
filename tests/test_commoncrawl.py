@@ -9,6 +9,7 @@ def test_boards_from_cdx_lines_dedupe_and_prefer_german_personio_host():
         "io,greenhouse,job-boards)/celonis/jobs/123 2026 {}",
         "io,greenhouse,boards)/embed/job_board?for=x 2026 {}",
         "io,greenhouse,boards)/hellofresh 2026 {}",
+        "io,greenhouse,eu,job-boards)/avatrgmbh/jobs/4 2026 {}",
         "com,example)/careers 2026 {}",
     ]
     softgarden = boards(
@@ -24,6 +25,11 @@ def test_boards_from_cdx_lines_dedupe_and_prefer_german_personio_host():
         ("softgarden", "https://zmvz-nord.softgarden.io/de/vacancies"),
     ]
     assert [(b.ats_type, b.slug, b.board_url) for b in boards(lines)] == [
+        (
+            "greenhouse",
+            "avatrgmbh",
+            "https://boards-api.greenhouse.io/v1/boards/avatrgmbh/jobs?content=true",
+        ),
         (
             "greenhouse",
             "celonis",

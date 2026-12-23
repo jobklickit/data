@@ -49,7 +49,8 @@ PATTERNS = {
     "lever": re.compile(r"^co,lever,(eu,)?jobs\)/([a-z0-9][a-z0-9_.-]{0,99})(?:[/?\s]|$)"),
     "ashby": re.compile(r"^com,ashbyhq,jobs\)/([a-z0-9][a-z0-9_.-]{0,99})(?:[/?\s]|$)"),
     "greenhouse": re.compile(
-        r"^io,greenhouse,(?:job-)?boards\)/([a-z0-9][a-z0-9_-]{0,99})(?:[/?\s]|$)"
+        # Boards hosted in the EU answer on the same boards-api.greenhouse.io (Dec 2026).
+        r"^io,greenhouse,(?:eu,)?(?:job-)?boards\)/([a-z0-9][a-z0-9_-]{0,99})(?:[/?\s]|$)"
     ),
 }
 PREFIXES = (
@@ -57,6 +58,7 @@ PREFIXES = (
     "de,personio,jobs,",
     "io,greenhouse,boards)",
     "io,greenhouse,job-boards)",
+    "io,greenhouse,eu,",
     "de,softgarden,career,",
     "io,softgarden,",
     "com,recruitee,",

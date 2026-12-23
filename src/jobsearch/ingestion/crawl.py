@@ -50,10 +50,10 @@ logger = logging.getLogger(__name__)
 # A discovered generic site naming more employers than this is a job board or staffing
 # portal, not an employer's own postings.
 MAX_EMPLOYERS = 5
-# discovery_source of boards nobody looked at (Common Crawl, WDC, a PDF directory): judged
-# as possible job boards. A link kept by hand (`make add`, txt:) is not; like them it is
-# named by its host until the postings name the employer.
-JUDGED = ("commoncrawl", "wdc", "pdf:")
+# discovery_source of boards nobody looked at (Common Crawl, WDC, a PDF directory, where a
+# listed site redirected to): judged as possible job boards. A link kept by hand (`make add`,
+# txt:) is not; like them it is named by its host until the postings name the employer.
+JUDGED = ("commoncrawl", "wdc", "pdf:", "moved:")
 DISCOVERED = (*JUDGED, "txt:")
 
 

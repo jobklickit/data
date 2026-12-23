@@ -68,6 +68,16 @@ The hands-on search checklist stays in [search-feedback.md](search-feedback.md).
 - [ ] **Check career sites that hit the depth limit.** Many generic boards stop with
       `discovery_depth_budget` (see `/web/stats`). Compare about 20 with the employer's own
       page. Raise `generic_max_depth` only if jobs are missing and the crawl can afford it.
+- [x] **Read large boards in full.** The generic adapter read the same first 500 job pages of
+      a sitemap every crawl, or 50 pages when the sitemap also listed menu pages. See
+      [sources.md](sources.md#generic-and-successfactors-freshness).
+- [ ] **Add Workday tenants with DACH jobs.** CC-MAIN-2026-47 names 1,896 tenants; 211 have an
+      indexed job URL with a DACH country in it, 170 of them not listed. Their sitemaps list the
+      jobs of all countries and Workday answers 429 after about 100 pages, so read only the URLs
+      that name a DACH place.
+- [ ] **Career pages that list jobs as plain HTML.** Measured, not built: see the last table in
+      [sources.md](sources.md#documented-for-later-not-implemented). Needs a decision on the
+      text exception in CLAUDE.md.
 - [ ] **Decide when an unseen job closes.** Nothing closes by age. On 18 December, 9,015 of
       419,495 open jobs had not been seen for four weeks, 4,491 for six. Closing them needs a
       crawl that reaches every board first, or live jobs disappear.

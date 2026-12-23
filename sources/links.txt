@@ -64,3 +64,24 @@ https://jobs.tu-steuer.de/#stellen
 https://www.brainlab.com/de/jobs-karriere/stellen/
 https://hela.recruitee.com/
 https://www.barmherzige-bieten-zukunft.de/stellenmarkt/stellenboerse
+# Where listed career sites had moved to, outside .de/.at/.ch (redirects in the crawl logs,
+# 23 December 2026). jobs.schwarz, Takeda, Ströer, Hager, RWZ, Peter Hahn and ERGEA gave postings.
+https://jobs.schwarz/
+https://jobs.takeda.com/
+https://karriere.stroeer.com/
+https://careers.hager.com/
+https://karriere.rwz.ag/
+https://jobs.peterhahn.com/
+https://karriere.ergeagroup.com/
+https://career.heidelbergmaterials.com/
+https://careers.liebherr.com/
+https://jobs.zalando.com/
+https://www.jobs-fraport.com/
+https://jobs.apleona.com/
+https://jobs.testo.com/
+https://jobs.buschvacuum.com/
+https://karriere-de.forvismazars.com/
+https://karriere.akquinet.com/
+https://karriere.elsen-logistics.com/
+https://career.fielmann.com/
+https://careers.douglas.group/
