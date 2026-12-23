@@ -37,6 +37,10 @@ Radius = Annotated[int, Field(ge=1, le=500)]
 # Lower end of the website slider; below it a meaning search returns nearly every job.
 MIN_SIMILARITY = 0.75
 LocationText = Annotated[str, Field(max_length=100)]
+TermText = Annotated[str, Field(max_length=300)]
+MAX_ALTERNATIVES = 20  # each one is a full-text query
+# Only standalone operators outside double-quoted phrases.
+OR_OPERATOR = re.compile(r'\s+(?:oder|or)\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', re.I)
 REGION_LABELS = {
     "DE-BW": "Baden-Württemberg",
     "DE-BY": "Bayern",
@@ -71,6 +75,12 @@ SortOrder = Literal[
 ]
 
 
+def alternatives(term: str) -> list[str]:
+    """What a text filter accepts: "Demenz oder Parkinson*" is either; a phrase that contains
+    the word itself stands in quotes ("Forschung oder Entwicklung")."""
+    return [re.sub(r'^"(.+)"$', r"\1", some.strip()) for some in OR_OPERATOR.split(term)]
+
+
 class SearchFilters(BaseModel):
     similar_to: UUID | None = Field(
         None, description="Open job to find alternatives for. A nonempty q starts a text search."
@@ -103,16 +113,17 @@ class SearchFilters(BaseModel):
     include_remote_anywhere: bool = False
     exclude_location_mode: Literal["workplace", "job"] = "workplace"
     located_only: bool = False
-    required_text: list[LocationText] = Field(
+    required_text: list[TermText] = Field(
         default_factory=list,
         max_length=10,
-        description="Phrases every job must contain (all of them), ignoring case. In titles "
+        description="Phrases every job must contain (all of them), ignoring case. "
+        '"oder"/"or" inside one accepts either: "Demenz oder Parkinson*". In titles '
         'literally, also inside a longer word; "PhD" and "Postdoc" in any spelling ("Ph.D."). '
         "In descriptions only as whole words in their stemmed form: "
         '"Neuro" does not find "Neurologie" there. End a term with * to match '
         'word beginnings everywhere: "neuro*". With q, a job must pass both.',
     )
-    excluded_text: list[LocationText] = Field(
+    excluded_text: list[TermText] = Field(
         default_factory=list,
         max_length=10,
         description="Phrases no job may contain; matched like required_text.",
@@ -153,7 +164,11 @@ class SearchFilters(BaseModel):
     employment_type: EmploymentType | None = None
     employment_types: list[EmploymentType] = Field(default_factory=list, max_length=2)
     posted_days: int | None = Field(
-        None, ge=1, le=365, description="Only jobs published within this many days."
+        None,
+        ge=1,
+        le=365,
+        description="Only jobs published within this many days. Leaves out open jobs whose "
+        "posting states no date; every result is open anyway, so omit it to see all.",
     )
     seen_days: int | None = Field(
         None, ge=1, le=365, description="Only jobs a crawl saw open within this many days."
@@ -235,6 +250,8 @@ class SearchFilters(BaseModel):
     def literal_terms(cls, values):
         if not isinstance(values, (list, tuple)) or len(values) > 10:
             raise ValueError("Höchstens zehn Textfilter pro Zustand")
+        if sum(len(alternatives(v)) for v in values if isinstance(v, str)) > MAX_ALTERNATIVES:
+            raise ValueError(f"Höchstens {MAX_ALTERNATIVES} Alternativen pro Textfilter-Liste")
         return [
             value.strip() if isinstance(value, str) else value
             for value in values
@@ -566,7 +583,9 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
                 passing[ix.attributes.get((code, against), EMPTY)] = False
     for required, terms in ((True, filters.required_text), (False, filters.excluded_text)):
         for term in terms:
-            mention = mentions(db, ix, term, filters.text_scope)
+            mention = np.logical_or.reduce(
+                [mentions(db, ix, some, filters.text_scope) for some in alternatives(term)]
+            )
             passing &= mention if required else ~mention
     if "ANY" not in filters.countries:
         # A workplace in a selected country, or no workplace at all (e.g. fully remote
@@ -720,11 +739,39 @@ def search(
     ranking = rank(db, encoder, filters, mode)
     return {
         **page_of(db, ranking, filters.page, grouped=grouped),
-        "hints": hints(ranking.index, filters, len(ranking)),
+        "hints": hints(
+            ranking.index,
+            filters,
+            len(ranking),
+            undated=undated(db, ranking.index, filters),
+            stop_words=stop_words(db, filters),
+        ),
     }
 
 
-def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
+def undated(db: Session, ix: Index, filters: SearchFilters) -> int:
+    """Jobs that posted_days alone leaves out, because their posting states no date."""
+    if not filters.posted_days:
+        return 0
+    others = matching(db, ix, filters.model_copy(update={"posted_days": None}))
+    return int((others & (ix.posted == index.NEVER)).sum())
+
+
+def stop_words(db: Session, filters: SearchFilters) -> list[str]:
+    """Text filters that full text drops as filler words: "ALS" is the German "als"."""
+    terms = [some for term in filters.required_text for some in alternatives(term)]
+    if not terms or filters.text_scope == "title":
+        return []
+    query = text(
+        "SELECT term FROM unnest(CAST(:terms AS text[])) term "
+        "WHERE numnode(phraseto_tsquery('german', term)) = 0"
+    )
+    return list(db.execute(query, {"terms": terms}).scalars())
+
+
+def hints(
+    ix: Index, filters: SearchFilters, found: int, *, undated: int = 0, stop_words=()
+) -> list[str]:
     """Why a search found less than its sender may expect, for API clients and agents: they
     see neither the website's name suggestions nor its filter labels, and read "0 jobs" as
     "no such jobs" (a Nov 2026 chat transcript: "CeGaT" and "Neuro" found nothing, so the
@@ -744,6 +791,18 @@ def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
                 "Index. Der Index deckt nicht alle Arbeitgeber ab; ob dort Stellen offen "
                 "sind, sagt das nicht."
             )
+    for term in stop_words:
+        notes.append(
+            f"„{term}“ gilt in der Volltextsuche als Füllwort: Es trifft nur Titel, in denen "
+            "diese Buchstaben vorkommen, keine Beschreibung. Den Begriff ausschreiben."
+        )
+    if undated:
+        # The search text is not applied to the count.
+        which = "Offene Stellen" if wanted(filters.q.strip()) else f"{undated} passende Stellen"
+        notes.append(
+            f"{which} ohne Veröffentlichungsdatum fehlen, weil posted_days gesetzt ist. Alle "
+            "Treffer sind offen; ohne posted_days suchen, um auch diese zu sehen."
+        )
     if not found and filters.required_text:
         if wanted(filters.q.strip()):
             notes.append(
@@ -781,8 +840,6 @@ def by_meaning(ix: Index, vectors: list, passing: np.ndarray, floor: float):
     return found, similarity
 
 
-# Only standalone operators outside double-quoted phrases.
-OR_OPERATOR = re.compile(r'\s+(?:oder|or)\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', re.I)
 MAX_SEMANTIC_TERMS = 5
 
 

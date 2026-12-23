@@ -153,9 +153,10 @@ adds fully remote jobs. With no positive area, that flag selects only fully remo
 jobs. Exclusion mode and `located_only` still matter; consult the schema.
 Repeated `required_text`/`excluded_text` are phrases scoped with `text_scope`: literal in
 titles, whole stemmed words in descriptions; a trailing `*` matches word beginnings
-(`neuro*`). In `q`, `or`/`oder` between words accepts either. `companies` takes exact
-employer names. The response's `hints` say when a name is unknown or a text filter is why
-nothing matched: read them before concluding that no such jobs exist.
+(`neuro*`). `or`/`oder` between words accepts either, there and in `q`; quote a phrase
+that contains the word. `posted_days` leaves out open jobs whose posting states no date.
+`companies` takes exact employer names. The response's `hints` say when a name is unknown
+or a filter hides jobs: read them before concluding that no such jobs exist.
 Unknown attributes or invalid filters produce 422; missing information stays unknown.
 Radius is approximate straight-line distance, never driving or public-transport time.
 

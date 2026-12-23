@@ -243,8 +243,9 @@ plural group's effective union. A chip removes its choice from that effective un
 clears the legacy scalar and preserves other choices as repeated plural parameters.
 Other groups, geographic/text constraints and pagination-reset rules remain intact.
 
-`required_text`/`excluded_text` lists allow up to ten 100-character phrases
-per polarity, scoped to title, description or both. Matching ignores case; all required
+`required_text`/`excluded_text` lists allow up to ten 300-character phrases
+per polarity, scoped to title, description or both. "oder"/"or" inside a phrase accepts
+either side ("Demenz oder Parkinson*"), up to 20 alternatives per list. Matching ignores case; all required
 phrases and none of the excluded phrases must match within the chosen scope. A title
 matches literally, inside a longer word too, and "PhD" and "Postdoc" in any spelling
 ("Ph.D.", "Post-Doc"); a description matches whole words in their

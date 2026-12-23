@@ -408,7 +408,8 @@ def test_blank_location_rows_keep_their_own_radii_and_defaults_roundtrip():
         {"regions": ["Deutschland"]},
         {"excluded_regions": ["FR"]},
         {"required_text": ["a"] * 11},
-        {"excluded_text": ["a" * 101]},
+        {"excluded_text": ["a" * 301]},
+        {"required_text": [" oder ".join("a" * 21)]},
         {"text_scope": "sql"},
         {"exclude_location_mode": "all"},
     ],
@@ -533,6 +534,31 @@ def test_a_trailing_star_asks_the_full_text_index_for_word_beginnings():
     assert passing(db, ix, excluded_text=["neuro*"]) == [2]
 
 
+def test_oder_inside_a_text_filter_accepts_either_and_quotes_keep_a_phrase():
+    db, ix = an_index(
+        {"title": "Demenzforschung"},
+        {"title": "Laborant"},
+        {"title": "Fahrer"},
+        {"title": "Forschung oder Entwicklung"},
+        described={"parkinson*": [1]},
+    )
+    assert passing(db, ix, required_text=["Demenz oder parkinson*"]) == [0, 1]
+    assert passing(db, ix, required_text=["Demenz OR parkinson*", "Labor"]) == [1]
+    assert passing(db, ix, excluded_text=["Demenz oder parkinson*"]) == [2, 3]
+    assert passing(db, ix, required_text=['"Forschung oder Entwicklung"']) == [3]
+
+
+def test_posted_days_counts_the_undated_jobs_it_alone_leaves_out():
+    db, ix = an_index({"posted": NOW}, {}, {"title": "Fahrer"})
+
+    def undated(**filters):
+        return search_module.undated(db, ix, SearchFilters.model_validate(filters))
+
+    assert undated() == 0
+    assert undated(posted_days=365) == 2
+    assert undated(posted_days=365, required_text=["Fahrer"]) == 1
+
+
 def test_employer_suggestions_rank_exact_then_prefix_then_substring_without_queries():
     db, ix = an_index(
         *[
@@ -563,8 +589,9 @@ def test_employer_suggestions_rank_exact_then_prefix_then_substring_without_quer
 def test_hints_name_what_a_client_cannot_see_and_stay_silent_otherwise():
     _, ix = an_index({"company": "Robert Bosch GmbH", "title": "Neuroradiologe"})
 
-    def said(found, **filters):
-        return search_module.hints(ix, SearchFilters.model_validate(filters), found)
+    def said(found, undated=0, stop_words=(), **filters):
+        values = SearchFilters.model_validate(filters)
+        return search_module.hints(ix, values, found, undated=undated, stop_words=stop_words)
 
     assert said(1) == said(0) == []
     assert said(1, companies=["robert bosch gmbh"], required_text=["x"]) == []
@@ -578,6 +605,10 @@ def test_hints_name_what_a_client_cannot_see_and_stay_silent_otherwise():
     assert said(0, required_text=["neuro*"]) == []
     assert said(0, required_text=["Neuro"], text_scope="title") == []
     assert said(3, q="Forschung", required_text=["Neuro"]) == []
+    # Also when something was found: these filters hide jobs or match the wrong ones.
+    assert "4 passende Stellen ohne" in said(3, undated=4, posted_days=365)[0]
+    assert "Offene Stellen ohne" in said(3, undated=4, posted_days=365, q="Forschung")[0]
+    assert "„ALS“" in said(3, stop_words=["ALS"], required_text=["ALS"])[0]
 
 
 def test_oder_between_keywords_means_either_like_or():

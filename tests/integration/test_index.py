@@ -29,7 +29,7 @@ from jobsearch.db.models import (
 from jobsearch.ingestion import store
 from jobsearch.ingestion.normalize import normalize
 from jobsearch.ingestion.store import persist, refresh_canonical
-from jobsearch.search import SearchFilters, search
+from jobsearch.search import SearchFilters, search, stop_words
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 from jobsearch.stats import index_summary
 
@@ -553,6 +553,8 @@ def test_text_filters_match_titles_literally_and_descriptions_by_whole_words(db)
     assert hits("description", required_text=["Support*"]) == set()
     assert hits("description", excluded_text=["reis*"]) == {description.id}
     assert hits("description", required_text=["der*"]) == set()  # a stop word: nothing, no error
+    assert hits("description", required_text=["Büro oder Praxis"]) == {title.id, other.id}
+    assert stop_words(db, SearchFilters(required_text=["ALS oder Praxis"])) == ["ALS"]
 
 
 def test_keyword_matches_are_those_of_postgres_whichever_way_they_are_read(db):

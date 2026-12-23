@@ -53,7 +53,8 @@ class SearchResponse(BaseModel):
         default_factory=list,
         description="Why the search may have found less than expected (German): an employer "
         "name the index does not know, with similar names; text filters that match "
-        "whole words only. Empty when there is nothing to say.",
+        "whole words only or are filler words; undated jobs that posted_days leaves out. "
+        "Empty when there is nothing to say.",
     )
 
 

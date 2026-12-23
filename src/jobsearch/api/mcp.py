@@ -126,7 +126,8 @@ def build_mcp(
         ['DE-BW'] with include_remote_anywhere=true for BW OR fully remote jobs.
         Required/excluded text rules ignore case: literal substrings in titles, whole
         words in their stemmed form in descriptions; end a term with * for word
-        beginnings ("neuro*"). 'companies' takes exact employer names. Read 'hints'
+        beginnings ("neuro*"), and join terms with "oder" to accept either. posted_days
+        leaves out undated jobs. 'companies' takes exact employer names. Read 'hints'
         before concluding that no such jobs exist.
         Result ranks are retrieval ranks, not probabilities. Pages hold 100 jobs;
         candidate_count is the total number of matching jobs.
