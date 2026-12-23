@@ -962,6 +962,34 @@ def test_bulk_ingestion_deadline_replacement_and_stability(db):
     assert db.get(JobSource, (company.id, "1")).closed_at == deadline
 
 
+def test_an_unlinked_ad_closes_after_two_crawls_and_unread_ones_keep_their_date(db):
+    company = make_company(db, "generic")
+
+    def crawl(jobs, unlinked=(), status=None):
+        entry = CrawlRun(company_id=company.id, scope=company.board_url)
+        db.add(entry)
+        db.flush()
+        if status:
+            entry.status = status  # A failed crawl saves nothing.
+        else:
+            result = CrawlResult(jobs, complete=False, unlinked_source_ids=list(unlinked))
+            persist(db, company, entry, result)
+        db.flush()
+
+    crawl([source_job("1"), source_job("2")])
+    seen = {key: db.get(JobSource, (company.id, key)) for key in ("1", "2")}
+    before = db.get(Job, seen["2"].job_id).last_seen_at
+    crawl([], status="failed")
+    crawl([source_job("1")], unlinked=["2"])
+    db.expire_all()
+    assert seen["2"].closed_at is None  # Missing once, a failed crawl does not count.
+    assert db.get(Job, seen["2"].job_id).last_seen_at == before
+    assert db.get(Job, seen["1"].job_id).last_seen_at > before
+    crawl([source_job("1")], unlinked=["2"])
+    db.expire_all()
+    assert seen["2"].closed_at is not None and seen["1"].closed_at is None
+
+
 def test_join_reuse_preserves_membership_without_extending_detail_age(db):
     from jobsearch.ingestion.crawl import recent_join_details
 

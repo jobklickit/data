@@ -75,9 +75,9 @@ The hands-on search checklist stays in [search-feedback.md](search-feedback.md).
       indexed job URL with a DACH country in it, 170 of them not listed. Their sitemaps list the
       jobs of all countries and Workday answers 429 after about 100 pages, so read only the URLs
       that name a DACH place.
-- [ ] **Career pages that list jobs as plain HTML.** Measured, not built: see the last table in
-      [sources.md](sources.md#documented-for-later-not-implemented). Needs a decision on the
-      text exception in CLAUDE.md.
+- [x] **Career pages that link to jobs without markup.** Read as text since 23 December 2026, see
+      [sources.md](sources.md#job-pages-only-a-career-page-links-to). Check after the first full
+      crawl how many such jobs came in and how many of them closed again.
 - [ ] **Decide when an unseen job closes.** Nothing closes by age. On 18 December, 9,015 of
       419,495 open jobs had not been seen for four weeks, 4,491 for six. Closing them needs a
       crawl that reaches every board first, or live jobs disappear.

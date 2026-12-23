@@ -817,3 +817,70 @@ def test_a_throttling_site_is_left_alone_for_the_rest_of_the_crawl():
     result = asyncio.run(Generic().crawl(fetcher, seed, "Markt"))
     assert "throttled" in result.warnings and len(result.jobs) == 5
     assert sum(url in postings for url in fetcher.calls) == 6
+
+
+def linked_ad(title, body="", head=""):
+    return (
+        f"<head><title>Firma</title>{head}</head><h1>{title}</h1>"
+        f"<p>Wir suchen ab sofort. {body}</p>"
+        f"<h2>Aufgaben</h2><p>{'Maschinen warten und Kollegen anleiten. ' * 10}</p>"
+        "<h2>Profil</h2><p>Abgeschlossene Ausbildung.</p>"
+    ).encode()
+
+
+def test_ads_the_career_page_links_to_are_read_as_text_and_reported_once_unlinked():
+    seed = "https://firma.de/karriere"
+    ad, gone, filled, start, story = (
+        f"{seed}/{name}" for name in ("schlosser", "dreher", "fahrer", "initiativ", "team")
+    )
+    pages = {
+        seed: "".join(f'<a href="{url}">Mehr</a>' for url in (ad, filled, start, story)).encode(),
+        ad: linked_ad("Schlosser (m/w/d)", "Einsatzort: 50667 Köln"),
+        gone: linked_ad("Dreher (m/w/d)"),  # still answers, but nothing links to it
+        filled: linked_ad("Fahrer (m/w/d) – bereits besetzt"),
+        start: linked_ad("Initiativbewerbung (m/w/d)"),
+        story: linked_ad("Unsere Kolleg*innen"),
+    }
+    fetcher = RecordedFetcher(pages, {gone: "gone", filled: "filled", ad: "ad"})
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Firma"))
+    assert [(job.source_job_id, job.title) for job in result.jobs] == [("ad", "Schlosser (m/w/d)")]
+    assert result.jobs[0].locations[0].postal_code == "50667"
+    assert result.unlinked_source_ids == ["filled", "gone"] and result.closed_source_ids == []
+    # A dead link elsewhere changes nothing; a page that fails for now may have linked to it.
+    for status, unlinked in ((404, ["gone"]), (503, [])):
+        pages[seed] = f'<a href="{ad}">Mehr</a><a href="{seed}/seite-2">2</a>'.encode()
+        pages[f"{seed}/seite-2"] = (status, b"")
+        result = asyncio.run(Generic().crawl(RecordedFetcher(pages, {gone: "gone"}), seed, "Firma"))
+        assert len(result.jobs) == 1 and result.unlinked_source_ids == unlinked
+    # A career page that names no ad at all may be broken: nothing is reported.
+    pages[seed] = b"Wartung"
+    fetcher = RecordedFetcher(pages, {gone: "gone"})
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Firma"))
+    assert result.jobs == [] and result.unlinked_source_ids == []
+
+
+def test_a_linked_ad_needs_its_own_employer_a_marker_and_a_change_within_a_year():
+    from datetime import UTC, datetime
+
+    from jobsearch.sources.pagetext import linked_vacancy, stated_places
+
+    def read(title, url="https://firma.de/karriere/1", head=""):
+        now = datetime(2026, 12, 23, tzinfo=UTC)
+        return linked_vacancy(linked_ad(title, head=head), url, "Firma", now=now)
+
+    stamp = '<meta property="article:{}_time" content="{}T08:00:00+01:00">'
+    old = stamp.format("published", "2022-10-24")
+    assert read("Koch (m/w/d)", head=old).reason == "unchanged_for_a_year"
+    kept = read("Koch (m/w/d)", head=old + stamp.format("modified", "2026-11-02"))
+    assert kept.job.posted_at.year == 2022
+    assert read("Koch").reason == "no_marker"
+    page = linked_ad("Koch (m/w/d)").replace(b"<title>", b"<title>Koch (m/w/d) in Herford | ")
+    job = linked_vacancy(page, "https://firma.de/karriere/1", "Firma").job
+    assert (job.title, job.locations[0].city) == ("Koch (m/w/d)", "Herford")
+    assert read("Koch (m/w/d)", "https://jobportal.hs-ruhrwest.de/Job/1").reason == "portal_host"
+
+    office = "Kontakt: Südfeldstraße 3\n31832 Springe"
+    assert stated_places("Verkäuferin (m/w/d) in Ingolstadt", office)[0].city == "Ingolstadt"
+    assert stated_places("Disponent (m/w/d)", "Standort: Gießen\n" + office)[0].city == "Gießen"
+    assert stated_places("Techniker*in Verfahrenstechnik in Vollzeit", office)[0].city == "Springe"
+    assert stated_places("Techniker (m/w/d)", "die IATF 16949 Erstzertifizierung") == []

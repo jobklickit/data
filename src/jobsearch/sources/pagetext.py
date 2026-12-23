@@ -1,5 +1,6 @@
-"""A job page without JobPosting markup, read as text (job sitemap pages only: a job
-post-type sitemap, or a job host's plain sitemap of job pages; see generic.py).
+"""A job page without JobPosting markup, read as text: pages of a job sitemap (a job
+post-type sitemap, or a job host's plain sitemap of job pages), and under stricter rules
+(`linked_vacancy`) pages the career page links to; see generic.py.
 
 Only generic page parts are used: <title>, the Organization name or og:site_name,
 the main text and a postcode+city the text states. Never site-specific selectors.
@@ -8,7 +9,8 @@ the main text and a postcode+city the text states. Never site-specific selectors
 import html
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
@@ -30,9 +32,11 @@ PORTAL_LABEL = re.compile(
     r"^(?:bewerbungs|karriere|stellen|job)?portal$|^(?:karriere|jobs?|careers?|stellenangebote)$",
     re.I,
 )
-# "82418 Murnau", "60311 Frankfurt am Main"; not the tail of a phone number ("069 212 48793").
+# "82418 Murnau", "60311 Frankfurt am Main"; not the tail of a phone number ("069 212 48793")
+# nor a standard ("IATF 16949 Erstzertifizierung").
 POSTCODE = re.compile(
-    r"(?<![\d+])(?<!\d[ /-])\b(\d{5})\s+((?:Bad |St\. )?[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)*"
+    r"(?<![\d+])(?<!\d[ /-])(?<!IATF )(?<!ISO )(?<!DIN )(?<!EN )\b(\d{5})\s+"
+    r"((?:Bad |St\. )?[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)*"
     r"(?: (?:am|an der|im|in der|bei|ob der|vor der|unter|auf) [A-ZÄÖÜ][a-zäöüß]+)?)\b"
 )
 
@@ -57,7 +61,9 @@ PROFILE = re.compile(
     r"\b(profil|anforderungen|qualifikationen|requirements|qualifications)\b", re.I
 )
 APPLY = re.compile(r"\b(bewerben|bewerbung starten|apply(?: now)?)\b", re.I)
-HIRING = re.compile(r"\b(wir suchen|wir stellen ein|we are hiring|we['’]re looking for)\b", re.I)
+HIRING = re.compile(
+    r"\b(wir suchen|suchen wir|wir stellen ein|we are hiring|we['’]re looking for)\b", re.I
+)
 
 
 def placeholder_title(title: str) -> bool:
@@ -86,6 +92,42 @@ GENDER = re.compile(
     r"|\w[*:](?:in|innen|mann|frau)\b",
     re.I,
 )
+# The explicit marker alone: "Lerne die Kolleg*innen kennen" is no vacancy.
+MARKER = re.compile(r"\((?:[mwfdxi]\s*[/|,]\s*){1,3}[mwfdxi]\*?\)|\(gn\*?\)|all genders", re.I)
+OPEN_APPLICATION = re.compile(r"\b(?:initiativ|spontan|blind)[- ]?bewerbung", re.I)
+# "bereits erfolgreich besetzt – Projektmanager:in (m/w/d)" stays online on relevant-mb.de.
+FILLED = re.compile(
+    r"\b(?:bereits|schon|leider|erfolgreich|aktuell|derzeit|ist) (?:\w+ )?besetzt\b"
+    r"|\bnicht mehr (?:verfügbar|ausgeschrieben|vakant|aktuell)\b",
+    re.I,
+)
+# A site for other employers' ads; its pages don't say whose job it is in any generic part.
+PORTAL_HOST = re.compile(
+    r"job-?(?:portal|b(?:oe|ö)rse|markt|anzeiger)|stellen-?(?:markt|b(?:oe|ö)rse|anzeiger)", re.I
+)
+# An ad found by its link only, untouched for longer, is more likely forgotten than open.
+MAX_UNCHANGED = timedelta(days=365)
+# "Verkäuferin (m/w/d) in Ingolstadt", "Einsatzort: Helmbrechts".
+_TOWN = (
+    r"((?:Bad |St\. |Sankt )?[A-ZÄÖÜ][a-zäöüß]{2,}(?:-[A-ZÄÖÜ][a-zäöüß]+)*"
+    r"(?: (?:am|an der|im|in der|bei|ob der|vor der) [A-ZÄÖÜ][a-zäöüß]+)?)"
+)
+# Not "Techniker*in Verfahrenstechnik". A label's value must be all there is.
+TITLE_TOWN = re.compile(r"(?<![\w*:/_-])(?:in|Raum|Standort) " + _TOWN)
+LABELLED_TOWN = re.compile(
+    r"\b(?:Einsatzort|Arbeitsort|Dienstort|Standort)(?:e|\(e\))?[ \t]*:\s*(?:\d{5} )?"
+    + _TOWN
+    + r"(?=[ \t]*(?:$|[,(/|]))",
+    re.M,
+)
+# What else follows "in" in a German job title.
+NO_TOWN = re.compile(
+    r"^(?:Voll|Teil|Eltern|Dauer|Alters|Gleit)?zeit|^(?:Voll|Teil)$|^(?:Fest|Direkt)?anstellung"
+    r"|^(?:Vertretung|Schicht|Ausbildung|Leitung|Führung|Kooperation|Kombination|Deutschland)",
+    re.I,
+)
+
+
 # Archive pages of a job post type: /job-kategorie/pflege/, /job-dauer/unbefristet/.
 LISTING_PATH = re.compile(
     r"/job[-_]?(?:kategorie|categor(?:y|ies)|dauer|art|typ|type|tags?|standort|location|bereich)/",
@@ -162,6 +204,74 @@ def postcode_places(text: str) -> list[Location]:
     if not match:
         return []
     return [Location(city=match.group(2), postal_code=match.group(1), country="DE")]
+
+
+def stated_places(title: str, text: str) -> list[Location]:
+    """The town the title or a label names; the first address in the text often is the head
+    office (astorga.de: Springe for a job in Ingolstadt), so it counts only without one."""
+    address = postcode_places(text)
+    for match in (TITLE_TOWN.search(title), LABELLED_TOWN.search(text)):
+        if match and not NO_TOWN.search(match.group(1)):
+            town = match.group(1)
+            same = address and town.split()[0] in (address[0].city or "")
+            return address if same else [Location(city=town)]
+    return address
+
+
+def _page_dates(soup: BeautifulSoup, nodes: list[dict]) -> tuple[datetime | None, datetime | None]:
+    """When the page says it was published and last changed."""
+    stated: dict[str, list[datetime]] = {"published": [], "modified": []}
+    values = [
+        ("modified" if "modified" in name or "updated" in name else "published", tag.get("content"))
+        for tag in soup.find_all("meta", property=True)
+        if (name := str(tag["property"]))
+        in {"article:published_time", "article:modified_time", "og:updated_time"}
+    ]
+    for node in nodes:
+        values += [("published", node.get("datePublished")), ("modified", node.get("dateModified"))]
+    for kind, value in values:
+        try:
+            moment = datetime.fromisoformat(str(value).strip())
+        except ValueError:
+            continue
+        stated[kind].append(moment if moment.tzinfo else moment.replace(tzinfo=UTC))
+    published, modified = (max(stated[kind], default=None) for kind in ("published", "modified"))
+    return published, modified or published
+
+
+def linked_vacancy(
+    content: bytes, url: str, company: str, *, now: datetime | None = None
+) -> PageDecision:
+    """An ad only a link leads to (no sitemap lists it, no JobPosting): stricter than
+    `classify_page`, since any page of the site can be linked."""
+    if PORTAL_HOST.search(urlsplit(url).hostname or ""):
+        return PageDecision("uncertain", "portal_host")
+    decision = classify_page(content, url, company)
+    if decision.job is None:
+        return decision
+    soup = BeautifulSoup(content, "html.parser")
+    heading = soup.find("h1")
+    heading = _squash(heading.get_text(" ")) if heading else ""
+    title = decision.job.title
+    if MARKER.search(heading) and (not MARKER.search(title) or title.startswith(heading)):
+        title = heading[:500]  # alpenhain.de titles every page "Alpenhain"
+    if not MARKER.search(title):
+        return PageDecision("uncertain", "no_marker")
+    if OPEN_APPLICATION.search(title):
+        return PageDecision("overview", "open_application", hrefs=[])
+    if FILLED.search(f"{title} {heading}") or FILLED.search(decision.job.description[:500]):
+        return PageDecision("uncertain", "filled")
+    published, changed = _page_dates(soup, _graph(soup))
+    if changed and changed < (now or datetime.now(UTC)) - MAX_UNCHANGED:
+        return PageDecision("uncertain", "unchanged_for_a_year")
+    text = decision.job.description
+    job = replace(
+        decision.job,
+        title=title,
+        posted_at=published,
+        locations=stated_places(f"{decision.job.title} {heading}", text),
+    )
+    return PageDecision("vacancy", "linked", job=job)
 
 
 def classify_page(content: bytes, url: str, company: str) -> PageDecision:

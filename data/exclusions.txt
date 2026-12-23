@@ -26,3 +26,5 @@ https://www.select-gmbh.de
 https://demorecruiting.jobs.personio.com
 # Too many outdated jobs (Dec 2026)
 https://ssvar.ch
+# Info portal with job ads of many health insurers, whose names its pages don't mark (Dec 2026)
+https://www.krankenkassen-direkt.de

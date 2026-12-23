@@ -30040,7 +30040,6 @@ boards:
 - {name: koenigsguetler.de, ats_type: generic, board_url: 'https://koenigsguetler.de/', discovery_source: 'wdc:2024-12'}
 - {name: kraemerbau.stthomas.de, ats_type: generic, board_url: 'https://kraemerbau.stthomas.de/', discovery_source: 'wdc:2024-12'}
 - {name: krampfert-bau.de, ats_type: generic, board_url: 'https://krampfert-bau.de/', discovery_source: 'wdc:2024-12'}
-- {name: krankenkassen-direkt.de, ats_type: generic, board_url: 'https://krankenkassen-direkt.de/', discovery_source: 'wdc:2024-12'}
 - {name: kruesselmann.de, ats_type: generic, board_url: 'https://kruesselmann.de/', discovery_source: 'wdc:2024-12'}
 - {name: krumpen-keulen.de, ats_type: generic, board_url: 'https://krumpen-keulen.de/', discovery_source: 'wdc:2024-12'}
 - {name: kulturpersonal.de, ats_type: generic, board_url: 'https://kulturpersonal.de/', discovery_source: 'wdc:2024-12'}

@@ -292,6 +292,24 @@ seconds between requests. A 429 doubles the interval up to eight seconds and sha
 the retry deadline. Each 20 successful responses reduce the interval by 20 percent
 down to the minimum. Each tenant retains its own robots policy and crawl delay.
 
+### Job pages only a career page links to
+
+Many small employers give each job a page without JobPosting and without a job sitemap. The
+generic adapter reads such a page as text (`pagetext.linked_vacancy`) when another page of the
+site, one that is no job ad itself, links to it. The conditions are in CLAUDE.md. The place is
+the town the title or a label ("Einsatzort:") names, else a postcode and town in the text, else
+none; the address in the footer is never used. The publishing date is the page's own
+`article:published_time` or `datePublished`, if any.
+
+Measured on 23 December 2026 on 600 random generic sites without an open job, at most 14 pages
+each; 520 could be read. 73 of them (14 percent) had 172 such ads. By hand: three belonged to
+another employer (a portal, excluded since, and a shopping centre's shops), about five were
+second copies (another language or working time). 17 are training places that name no starting
+year, so a free place can't be confirmed from outside. 89 name no place we can read. Not
+covered: sites that keep all jobs on one page or name them without "(m/w/d)", and ads whose
+text shows no sign of hiring. Of 48 such pages with "(m/w/d)" in the title or heading, about
+ten were portals, application forms, overviews, copies or out of date.
+
 ### Aggregators and exclusions
 
 A discovered generic board whose crawl names more than five employers is a job board,
@@ -469,7 +487,6 @@ more specific input. Unsupported localities can still reduce ingestion coverage.
 | SmartRecruiters | `https://api.smartrecruiters.com/v1/companies/{slug}/postings`, then `/{postingId}` | API-host robots disallowed crawling. A documented endpoint alone does not satisfy this project's access policy. [Vendor documentation](https://developers.smartrecruiters.com/docs/endpoints). |
 
 | Following links from a company page to its job board | Fetch a homepage, its career page, and read the outbound links for a supported ATS | Measured on the BIOPRO directory, 22 November 2026: of 40 homepages without a career host, 31 could be read, 20 had a career page and 1 led to a supported ATS (Personio); the others list jobs as plain HTML. From 25 career hosts, no link led to a board not already found by its CNAME; `careers.agilent.com` links to Workday (`myworkdayjobs.com`), which is read through the sitemaps its robots.txt names. A lower bound: only `<a>` and iframe links of the homepage and two career pages were read. At extraction that is about 2,000 requests for some 25 boards; inside the generic adapter it would cost none, since those pages are fetched anyway. Measured, not built. |
-| Reading career pages that list jobs as plain HTML | Take the ads from a career page without JobPosting and without a job sitemap | Measured on 30 November 2026 on 60 of the 11,873 generic boards whose last crawl was partial and left no open job (12 pages each): 27 show job ads as plain HTML (three or more "(m/w/d)" mentions, no markup), 24 show no sign of an ad on the pages read, 5 carry JobPosting markup that is rightly dropped (no title or description, or expired in 2019), 3 fail now, at least 1 links to Workday. So nothing here is a parser fault, and about half would need the text exception widened to pages no sitemap lists. Of those 27, read again with 25 pages each, 18 give every ad a page of its own with "(m/w/d)" or the like in `<title>` or `<h1>`: 120 such pages, all read by `text_posting` as it is (1,000 to 4,800 characters of text, median 2,600), 38 with a postcode and city, 37 with the marker only in `<h1>` (the `<title>` is then sometimes just the site name). The other 9 keep all ads on one page or name them without such a marker. What these pages lack is not text but an inventory: nothing says when an ad is gone except its link leaving the career page or a 404. Measured, not built. |
 
 Scheduled source polling and nationwide completeness
 remain future work.

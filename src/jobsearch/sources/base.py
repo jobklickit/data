@@ -51,6 +51,8 @@ class CrawlResult:
     unchanged: bool = False
     closed_source_ids: list[str] = field(default_factory=list)
     closed_urls: list[str] = field(default_factory=list)
+    # Known postings no career page links to any more; closed when it happens twice in a row.
+    unlinked_source_ids: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     listing_hashes: dict[str, str] = field(default_factory=dict)
     reused_source_ids: set[str] = field(default_factory=set)

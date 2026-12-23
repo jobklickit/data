@@ -16,14 +16,19 @@ answer is "a draft standard" or "might be useful", don't build it — ask first.
 
 - Only structured sources: ATS feeds/APIs, schema.org JobPosting (JSON-LD/microdata).
   No aggregator portals (StepStone, Indeed, etc.).
-- One exception (decided Nov 2026, for coverage): a page listed in an employer's job
+- First exception (decided Nov 2026, for coverage): a page listed in an employer's job
   post-type sitemap (`job-sitemap.xml`, `stellenanzeigen-sitemap.xml`, …) may be read
   as text when it has no JobPosting. So may a page in the plain sitemap of a dedicated job
   host (`jobs.`/`karriere.`/`bewerbung.`…) that lists nothing but job pages and its start
   page (ATS sites such as MHM HR; widened Nov 2026). The sitemap is the inventory; only generic page
   parts are used (title, Organization name, main text), never site-specific selectors.
   An optional on-device model may add fields, but only values found verbatim in the page.
-  No HTML scraping beyond that: scraped markup breaks constantly (lesson from kiwi-cook).
+- Second exception (decided Dec 2026): a job's own page that a page of the employer's site
+  links to, read with the same generic parts. The title or main heading must carry "(m/w/d)" or
+  the like; open applications, filled jobs, job portals and pages unchanged for a year stay out.
+  It closes on a 404, or when nothing links to it in two successful crawls in a row.
+- No HTML scraping beyond that, so sites with all jobs on one page stay out: scraped markup
+  breaks constantly (lesson from kiwi-cook).
 - robots.txt and terms are checked per source; never bypass a 403/disallow.
   New sources get a row in docs/sources.md with the probe date.
 

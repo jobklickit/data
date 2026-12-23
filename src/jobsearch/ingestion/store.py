@@ -306,6 +306,24 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
                     .returning(JobSource.job_id)
                 )
             )
+    if result.unlinked_source_ids:
+        # Unseen in an earlier successful run too: gone, not one odd page.
+        closed_ids.update(
+            db.scalars(
+                select(JobSource.source_job_id).where(
+                    JobSource.company_id == company.id,
+                    JobSource.source_job_id.in_(result.unlinked_source_ids),
+                    select(CrawlRun.id)
+                    .where(
+                        CrawlRun.company_id == company.id,
+                        CrawlRun.id > func.coalesce(JobSource.last_run_id, 0),
+                        CrawlRun.id < run.id,
+                        CrawlRun.status.in_(("success", "partial")),
+                    )
+                    .exists(),
+                )
+            )
+        )
     closed_ids.difference_update(observed_ids)
     if closed_ids or result.closed_urls:
         closing = (
@@ -330,7 +348,13 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
         .scalar_subquery()
     )
     # A job seen unchanged only gets fresher; this source was just seen, so it is the newest.
-    db.execute(update(Job).where(Job.id.in_(open_jobs)).values(last_seen_at=now))
+    # Only jobs of this run: a partial board leaves some unread, and users see the date.
+    seen_now = select(JobSource.job_id).where(
+        JobSource.company_id == company.id,
+        JobSource.closed_at.is_(None),
+        JobSource.last_run_id == run.id,
+    )
+    db.execute(update(Job).where(Job.id.in_(seen_now)).values(last_seen_at=now))
     # Generic discovery never claims a complete feed. Only count a search that
     # exhausted its candidates without errors, truncation or known closures.
     if (

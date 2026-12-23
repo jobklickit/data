@@ -33,7 +33,13 @@ from jobsearch.sources.http import (
     describe,
 )
 from jobsearch.sources.identity import PostingIdentities
-from jobsearch.sources.pagetext import PageDecision, classify_page, placeholder_title
+from jobsearch.sources.pagetext import (
+    MARKER,
+    PageDecision,
+    classify_page,
+    linked_vacancy,
+    placeholder_title,
+)
 from jobsearch.sources.parsing import parse_html
 from jobsearch.sources.schemaorg import parse_page
 from jobsearch.sources.sitemaps import decode_sitemap_content
@@ -191,10 +197,10 @@ def _key(url: str) -> tuple:
     return (parts.hostname or "").removeprefix("www."), parts.path.rstrip("/")
 
 
-async def _text_job(content: bytes, url: str, company: str) -> PageDecision:
+async def _text_job(content: bytes, url: str, company: str, reader=classify_page) -> PageDecision:
     if b"JobPosting" in content:
         return PageDecision("uncertain", "broken_markup")
-    decision = await parse_html(classify_page, content, url, company)
+    decision = await parse_html(reader, content, url, company)
     job = decision.job
     if job is None:
         return decision
@@ -337,6 +343,10 @@ class Generic:
         job_listings: dict[str, tuple[list[str], str | None]] = {}
         listing_cut = False
         unsorted = False
+        linked: set[tuple] = set()  # What the pages that are no ads themselves link to.
+        linked_ads: list[tuple] = []  # (job, requested URL, final URL)
+        unproven: dict[str, str] = {}  # Known postings whose page reads as no ad: URL -> ID.
+        unreachable = False  # A page failed for now, and may have linked to more.
         unread_html: dict[tuple, str] = {}  # HTML pages read before a job sitemap listed them.
         while True:
             job_turn = bool(
@@ -450,6 +460,14 @@ class Generic:
                         hrefs = decision.hrefs
                     elif not recognized:
                         unread_html[_key(current)] = current
+                        known = current in known_sources
+                        if current != seed and (known or MARKER.search(content.decode("latin-1"))):
+                            decision = await _text_job(content, final_url, company, linked_vacancy)
+                            if decision.job is not None:
+                                linked_ads.append((decision.job, current, final_url))
+                                continue
+                            if known and decision.reason != "broken_markup":
+                                unproven[current] = known_sources[current]
                 if depth >= max_depth or recognized:
                     if depth >= max_depth and not recognized:
                         warnings.add("discovery_depth_budget")
@@ -492,6 +510,8 @@ class Generic:
                     unsorted = True
                 if inventory:
                     continue
+                if not _is_sitemap(content):
+                    linked.update(map(_key, links))
                 for target in links:
                     if target in known_sources:
                         continue  # Refresh existing postings in oldest-observation order instead.
@@ -528,6 +548,7 @@ class Generic:
                     continue  # Only a conventional guess; many portals simply have none.
                 if current == seed and not jobs and not queue:
                     raise
+                unreachable = unreachable or not (gone or isinstance(exc, RobotsDisallowed))
                 if isinstance(exc, (Forbidden, PlatformBlocked)) or (
                     isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403
                 ):
@@ -553,6 +574,17 @@ class Generic:
                 if not fallback:
                     warnings.add("resource_unavailable")
                     listing_cut = listing_cut or _sitemap_url(current)
+        # Decided last: a known ad may be read before the career page that links to it.
+        for job, requested, actual in linked_ads:
+            if _key(requested) in job_pages:
+                continue  # Read again as a listed page.
+            if _key(requested) in linked:
+                identities.merge(jobs, [job], requested, actual, allow_rebind=True)
+                warnings.add("text_linked")
+            elif requested in known_sources:
+                unproven[requested] = known_sources[requested]
+        if not linked or unreachable or "resource_304_without_body" in warnings:
+            unproven.clear()  # The career page itself may be what is missing.
         if queue or known_queue:
             warnings.add("discovery_page_budget")
         if job_queue:
@@ -585,5 +617,9 @@ class Generic:
             complete=False,
             closed_source_ids=sorted(closed - jobs.keys()),
             closed_urls=sorted(closed_urls),
+            unlinked_source_ids=sorted(
+                {source_id for page, source_id in unproven.items() if _key(page) not in job_pages}
+                - jobs.keys()
+            ),
             warnings=sorted(warnings),
         )
