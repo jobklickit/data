@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from jobsearch.sources.schemaorg import parse_document, parse_job_postings
+from jobsearch.web.presentation import salary_label
 
 FIXTURES = Path(__file__).parent / "fixtures" / "schemaorg"
 NOW = datetime(2026, 10, 24, tzinfo=UTC)
@@ -44,6 +45,28 @@ def test_zero_salary_placeholder_does_not_hide_a_real_bound():
     salary = {"value": {"value": 0, "minValue": "0", "maxValue": 5000}}
     (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
     assert job.salary_min is None and job.salary_max == 5000
+
+
+@pytest.mark.parametrize("low, high", [("98'000", "108'000"), ("98’000", "108’000")])
+def test_swiss_salary_is_read_and_shown_in_francs(low, high):
+    # Kinderspital Zürich (stellen.kispi-jobs.ch, 2026-12): grouped amounts, one-item lists.
+    salary = {
+        "currency": ["CHF"],
+        "value": {"minValue": low, "maxValue": high, "unitText": ["YEAR"]},
+    }
+    (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
+    assert (job.salary_min, job.salary_max) == (Decimal(98000), Decimal(108000))
+    assert job.salary_currency == "CHF" and job.salary_period == "year"
+    assert salary_label(asdict(job)) == "98.000–108.000 CHF / Jahr"
+
+
+def test_salary_with_several_currencies_does_not_pick_one():
+    salary = {"currency": ["CHF", "EUR"], "value": {"value": "1'2"}}
+    (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
+    assert job.salary_min is None  # an apostrophe that groups no thousands is no amount
+    salary["value"] = {"value": 98000}
+    (job,) = parse_job_postings(document(posting(baseSalary=salary)), URL, "Registry")
+    assert job.salary_min == 98000 and job.salary_currency is None
 
 
 def test_graph_arrays_references_addresses_salary_and_explicit_expiry():

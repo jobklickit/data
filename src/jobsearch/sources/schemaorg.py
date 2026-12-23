@@ -62,6 +62,11 @@ def _many(value) -> list:
     return value if isinstance(value, list) else [value] if value is not None else []
 
 
+def _single(value) -> str:
+    """The text of a value or of a one-item list (["CHF"]); several values stay unknown."""
+    return _text(value[0] if isinstance(value, list) and len(value) == 1 else value)
+
+
 def _tokens(value) -> list[str]:
     return value if isinstance(value, list) else str(value or "").split()
 
@@ -163,10 +168,10 @@ def _salary(value) -> dict:
         exact = _money(quantity.get("value"))
         low = _money(quantity.get("minValue"))
         high = _money(quantity.get("maxValue"))
-        unit = _text(quantity.get("unitText") or value.get("unitText")).upper()
+        unit = _single(quantity.get("unitText") or value.get("unitText")).upper()
     else:
         exact, low, high = _money(quantity), None, None
-        unit = _text(value.get("unitText")).upper()
+        unit = _single(value.get("unitText")).upper()
     low, high = (exact, exact) if exact is not None else (low, high)
     if (low is not None and low < 0) or (high is not None and high < 0):
         return {}
@@ -174,7 +179,7 @@ def _salary(value) -> dict:
         return {}
     if low is None and high is None:
         return {}
-    currency = _text(value.get("currency")).upper()
+    currency = _single(value.get("currency")).upper()
     periods = {"HOUR": "hour", "DAY": "day", "WEEK": "week", "MONTH": "month", "YEAR": "year"}
     return {
         "salary_min": low,
@@ -188,7 +193,8 @@ def _money(value) -> Decimal | None:
     if isinstance(value, bool):
         return None
     try:
-        number = Decimal(str(value))
+        # Swiss sites group thousands with an apostrophe: "98'000", "1’200’000".
+        number = Decimal(re.sub(r"(?<=\d)['’](?=\d{3}(?!\d))", "", str(value)))
     except (InvalidOperation, TypeError, ValueError):
         return None
     return number if number.is_finite() and number != 0 else None
