@@ -1,6 +1,7 @@
 """Employer logos: only what a posting states as its employer's logo (hiringOrganization.logo),
-so name and picture come from the same record. Never a favicon or a guess: on hosted boards
-those are the platform's, on group sites the parent company's (sampled Dec 2026)."""
+or a JOIN company page as its own, so name and picture come from the same record. Never a
+favicon or a guess: on hosted boards those are the platform's, on group sites the parent
+company's (sampled Dec 2026)."""
 
 import hashlib
 import logging
@@ -56,13 +57,16 @@ def image_type(data: bytes) -> str | None:
     return None
 
 
-def due(db: Session, company_id: int, jobs: list[SourceJob]) -> list[tuple[str, str]]:
-    """(employer, logo URL) pairs of this crawl that are new, changed or not checked lately."""
+def due(
+    db: Session, company_id: int, jobs: list[SourceJob], board: dict[str, str] | None = None
+) -> list[tuple[str, str]]:
+    """(employer, logo URL) pairs of this crawl that are new, changed or not checked lately.
+    `board` holds those the board states itself (CrawlResult.logos)."""
     stated: dict[str, Counter[str]] = defaultdict(Counter)
-    for job in jobs:
-        if job.logo_url:
+    for name, url in [*((job.company_name, job.logo_url) for job in jobs), *(board or {}).items()]:
+        if url:
             # The name the job is stored and shown with.
-            stated[clean_text(job.company_name, remove_contact_sections=False)][job.logo_url] += 1
+            stated[clean_text(name, remove_contact_sections=False)][url] += 1
     if not stated:
         return []
     known = {

@@ -56,6 +56,8 @@ class CrawlResult:
     warnings: list[str] = field(default_factory=list)
     listing_hashes: dict[str, str] = field(default_factory=dict)
     reused_source_ids: set[str] = field(default_factory=set)
+    # Employer -> logo, stated together by the board itself: reused postings are not read again.
+    logos: dict[str, str] = field(default_factory=dict)
 
 
 class Fetcher(Protocol):

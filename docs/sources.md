@@ -385,7 +385,9 @@ The next crawl closes the open jobs of every disabled board.
 
 A logo comes only from the posting itself: `hiringOrganization.logo`, next to the employer's
 name in the same JobPosting. That covers JOIN, softgarden's feed and sites with their own
-JobPosting data. It is stored per board and employer (`employer_logos`), so employers with the
+JobPosting data. JOIN's company page repeats name and logo in one Organization record, which is
+read too: unchanged JOIN jobs are not opened again, so until 23 December 2026 their employers
+stayed without a logo. It is stored per board and employer (`employer_logos`), so employers with the
 same name never share one, and shown only for that employer's jobs from that board. When
 several boards carry the same job, only the board whose posting is shown counts. Site
 icons are not used: in a sample of 57 employer sites (22 December 2026), 42 stated a logo and

@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from jobsearch.sources.commoncrawl import boards
-from jobsearch.sources.join import Join, listing
+from jobsearch.sources.join import Join, employer_logo, listing
 
 
 def page(items, page_count, key="initialState"):
@@ -79,6 +79,22 @@ def test_discovery_registers_join_companies():
     ]
 
 
+# As served for join.com/companies/jobbusters on 2026-12-23.
+ORGANIZATION = (
+    '<script type="application/ld+json" id="organization" nonce="x">{"@type": "Organization",'
+    ' "name": "Test® GmbH", "logo": "https://cdn.join.com/m.png"}</script>'
+).encode()
+
+
+@pytest.mark.parametrize(
+    "record", ["{broken", "[]", '{"name": null, "logo": "https://a.org/l.png"}', '{"name": "A"}']
+)
+def test_an_unusable_logo_record_never_costs_the_board(record):
+    html = f'<script type="application/ld+json" id="organization">{record}</script>'.encode()
+    assert employer_logo(html, "https://join.com/companies/test") == {}
+    assert employer_logo(b"<html></html>", "https://join.com/companies/test") == {}
+
+
 def test_join_reuses_only_identical_entries_and_still_reads_every_listing_page():
     base = "https://join.com/companies/test"
     items = [{"id": n, "idParam": f"{n}-job", "title": "Dev"} for n in (1, 2)]
@@ -91,7 +107,7 @@ def test_join_reuses_only_identical_entries_and_still_reads_every_listing_page()
         async def get_unconditional(self, url):
             calls.append(url)
             if url == base:
-                body = page(items[:1], 2)
+                body = ORGANIZATION + page(items[:1], 2)
             elif url == base + "?page=2":
                 body = page(items[1:], 2)
             else:
@@ -106,5 +122,7 @@ def test_join_reuses_only_identical_entries_and_still_reads_every_listing_page()
     assert second.complete and second.reused_source_ids == {"1"}
     assert [job.source_job_id for job in second.jobs] == ["2"]
     assert calls == [base, base + "?page=2", base + "/2-job"]
+    # The company page states the logo, so a board of unchanged ads has one too.
+    assert second.logos == {"Test® GmbH": "https://cdn.join.com/m.png"}
     items[1] = items[0]
     assert not asyncio.run(Join(first.listing_hashes).crawl(Fetcher(), base, "Test")).complete

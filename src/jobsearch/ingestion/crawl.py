@@ -418,7 +418,7 @@ def store(company, run_id: int, result, pending) -> dict:
             names = Counter(job.company_name for job in result.jobs)
             board.name = names.most_common(1)[0][0][:300]
         if summary.get("accepted"):
-            summary["logos"] = logos.due(db, board.id, result.jobs)
+            summary["logos"] = logos.due(db, board.id, result.jobs, result.logos)
         # Save validators atomically with membership, never before parsing/ingestion.
         if result.complete and pending:
             # One statement: merge() asked for every URL first, a round trip per page.

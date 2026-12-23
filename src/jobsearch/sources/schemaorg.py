@@ -105,7 +105,7 @@ def _url(value, page_url: str) -> str | None:
     return safe_url(urljoin(page_url, value.strip()))
 
 
-def _logo(employer: dict, page_url: str, references: dict) -> str | None:
+def stated_logo(employer: dict, page_url: str, references: dict) -> str | None:
     """The logo a posting states for its employer. An unusable one never costs the posting."""
     logo = _resolve(next(iter(_many(employer.get("logo"))), None), references)
     if isinstance(logo, dict):
@@ -221,7 +221,7 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
         raise FeedError("Incomplete JobPosting")
     identifier, canonical = _identity(node, url, fallback)
     employer = _resolve(node.get("hiringOrganization", {}), references)
-    logo = _logo(employer, url, references) if isinstance(employer, dict) else None
+    logo = stated_logo(employer, url, references) if isinstance(employer, dict) else None
     # Also plain text, as on every SuccessFactors page ("ZURZACH Care"); not a bare URL or
     # a paragraph about the employer.
     employer = _text(employer.get("name") if isinstance(employer, dict) else employer)

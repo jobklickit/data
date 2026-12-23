@@ -16,11 +16,14 @@ import httpx
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, SourceJob
 from jobsearch.sources.http import bare_url
 from jobsearch.sources.parsing import parse_html
-from jobsearch.sources.schemaorg import parse_job_postings
+from jobsearch.sources.schemaorg import parse_job_postings, stated_logo
 
 logger = logging.getLogger(__name__)
 PAGE_DATA = re.compile(
     rb'<script[^>]*\bid="(?:__NEXT_DATA__|island-page-data)"[^>]*>(.*?)</script>', re.S
+)
+ORGANIZATION = re.compile(
+    rb'<script[^>]*\btype="application/ld\+json"[^>]*\bid="organization"[^>]*>(.*?)</script>', re.S
 )
 MAX_PAGES = 20
 MAX_JOBS = 100
@@ -40,6 +43,19 @@ def listing(content: bytes) -> tuple[list[dict], int]:
     if not isinstance(jobs, dict) or not isinstance(jobs.get("items"), list):
         raise FeedError("JOIN page without a job list")
     return jobs["items"], int((jobs.get("pagination") or {}).get("pageCount") or 1)
+
+
+def employer_logo(content: bytes, url: str) -> dict[str, str]:
+    """The name and logo of the company page's own Organization record; every ad repeats them."""
+    match = ORGANIZATION.search(content)
+    try:
+        employer = json.loads(match[1]) if match else None
+    except ValueError:
+        return {}
+    if not isinstance(employer, dict) or not isinstance(name := employer.get("name"), str):
+        return {}
+    logo = stated_logo(employer, url, {})
+    return {name: logo} if name.strip() and logo else {}
 
 
 class Join:
@@ -97,4 +113,5 @@ class Join:
             warnings=[] if complete else ["join_partial"],
             listing_hashes=hashes,
             reused_source_ids=reused,
+            logos=employer_logo(response.content, base),
         )
