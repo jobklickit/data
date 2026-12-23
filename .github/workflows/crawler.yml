@@ -55,8 +55,12 @@ jobs:
       # Native runners and the engine's bundled builder avoid Docker Hub bootstrap pulls.
       - name: Build and smoke-test native crawler
         run: |
+          # Any of these registries can refuse a shared runner (429: Data limit exceeded).
+          for python in public.ecr.aws/docker/library/python mirror.gcr.io/library/python python; do
+            if docker pull --quiet "$python:3.12-slim"; then break; fi
+          done
           docker buildx build --builder default --platform "linux/$ARCH" \
-            --build-arg PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.12-slim \
+            --build-arg PYTHON_IMAGE="$python:3.12-slim" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --file Dockerfile.crawler --tag "$IMAGE:run-$GITHUB_RUN_ID-$ARCH" --load .
