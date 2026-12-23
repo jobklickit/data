@@ -33120,7 +33120,6 @@ boards:
 - {name: speditionweise.de, ats_type: generic, board_url: 'https://speditionweise.de/', discovery_source: 'wdc:2024-12'}
 - {name: squareplan.de, ats_type: generic, board_url: 'https://squareplan.de/', discovery_source: 'wdc:2024-12'}
 - {name: ssg-marburg.de, ats_type: generic, board_url: 'https://ssg-marburg.de/', discovery_source: 'wdc:2024-12'}
-- {name: ssvar.ch, ats_type: generic, board_url: 'https://ssvar.ch/', discovery_source: 'wdc:2024-12'}
 - {name: st-marienstift.de, ats_type: generic, board_url: 'https://st-marienstift.de/', discovery_source: 'wdc:2024-12'}
 - {name: staging.autohaus-spielvogel.de, ats_type: generic, board_url: 'https://staging.autohaus-spielvogel.de/', discovery_source: 'wdc:2024-12'}
 - {name: staging.consertis.at, ats_type: generic, board_url: 'https://staging.consertis.at/', discovery_source: 'wdc:2024-12'}

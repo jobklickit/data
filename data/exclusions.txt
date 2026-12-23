@@ -24,3 +24,5 @@ https://flagma.ch
 https://www.select-gmbh.de
 # Dummy website (Dec 2026)
 https://demorecruiting.jobs.personio.com
+# Too many outdated jobs (Dec 2026)
+https://ssvar.ch
