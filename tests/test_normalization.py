@@ -139,6 +139,12 @@ def test_snippet_starts_at_the_tasks_and_keeps_line_breaks():
     shared = "Über uns\nTolles Team\nDeine Aufgaben: Recherche und Bewertung"
     assert snippet(shared) == "Recherche und Bewertung"
     assert snippet("Was dich erwartet\nCode schreiben").startswith("Code schreiben")
+    # jobs.msf.de: the heading is the ad's own, in lower case and with two nouns.
+    msf = "MSF is a relief organisation.\nPharmacist\ntasks and responsibilities\nOrder medicines"
+    assert snippet(msf) == "Order medicines"
+    for heading in ("Your tasks and responsibilities:", "Key Responsibilities", "What you’ll do"):
+        assert snippet(f"About us\n{heading}\nWrite code") == "Write code"
+    assert snippet("About us\nDuties as assigned") == "About us\nDuties as assigned"
     # Without a tasks heading: from the start, as before.
     assert snippet("Wir suchen dich\nfür unser Team") == "Wir suchen dich\nfür unser Team"
     # A mention inside a sentence is no heading.

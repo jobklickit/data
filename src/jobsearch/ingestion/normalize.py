@@ -98,8 +98,13 @@ TASKS = re.compile(
     r"|^das\s+(?:erwartet|erwarten)\s+(?:dich|sie|euch)\b"
     r"|^was\s+(?:dich|sie|euch)\s+(?:erwartet|erwarten)\b"
     r"|^(?:dein|ihr|euer)\s+(?:job|aufgabengebiet|einsatzgebiet|verantwortungsbereich)\b"
-    r"|^(?:what you(?:'ll| will) do|your (?:tasks|role|responsibilities))\b"
-    r"|^(?:responsibilities|the role)\b",
+    r"|^(?:what you(?:['’]ll| will) do|the role|your role)\b"
+    r"|^(?:(?:your|our|the|key|main)\s+)*(?:"
+    # "Tasks and responsibilities" is one heading. Alone, "tasks" and "duties" also open
+    # sentences ("Duties as assigned"), so they need the end of the line or a colon.
+    r"(?:tasks|duties|responsibilities)\s*(?:and|&|/)\s*(?:tasks|duties|responsibilities)\b"
+    r"|responsibilities\b|(?:tasks|duties)(?=\s*(?::|$)))"
+    r"|^your tasks\b",
     re.I,
 )
 SNIPPET = 280
