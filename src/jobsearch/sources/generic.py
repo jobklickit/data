@@ -614,7 +614,8 @@ class Generic:
         if placeless and imprint and "throttled" not in warnings:
             addresses = await _imprint(fetcher, imprint)
             for job, title in placeless:
-                job.locations = named_places(f"{title}\n{job.description}", addresses)
+                ad = f"{title}\n{job.description}"
+                job.locations = await parse_html(named_places, ad, addresses)
         # Decided last: a known ad may be read before the career page that links to it.
         for job, requested, actual, _ in linked_ads:
             if _key(requested) in job_pages:

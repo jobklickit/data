@@ -885,6 +885,15 @@ def test_the_impressum_gives_the_address_of_a_town_the_ad_names():
     assert places() == {"Dreh": [], "Koch": []}
 
 
+def test_a_hostile_impressum_cannot_multiply_the_work_per_ad():
+    from jobsearch.sources.pagetext import MAX_AD_SEARCH, imprint_places, named_places
+
+    names = ["Ort" + chr(97 + a) + chr(97 + b) for a in range(26) for b in range(26)]
+    places = imprint_places("".join(f"<p>10115 {name}</p>" for name in names).encode())
+    assert [place.city for place in places] == names[:50]
+    assert named_places("x " * MAX_AD_SEARCH + names[0], places) == []
+
+
 def test_a_linked_ad_needs_its_own_employer_a_marker_and_a_change_within_a_year():
     from datetime import UTC, datetime
 

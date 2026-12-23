@@ -219,8 +219,14 @@ def stated_places(title: str, text: str) -> list[Location]:
     return address
 
 
+# Untrusted pages: every address is searched in every ad. The longest of 121 ads had 8,826
+# characters; 20,000 addresses against one of 1.4 million were not done after two minutes.
+MAX_IMPRINT_PLACES = 50
+MAX_AD_SEARCH = 50_000
+
+
 def imprint_places(content: bytes) -> list[Location]:
-    """Every postal address on the site's Impressum, those of authorities included."""
+    """The postal addresses on the site's Impressum, those of authorities included."""
     soup = BeautifulSoup(content, "html.parser")
     for tag in soup.find_all(["script", "style"]):
         tag.decompose()
@@ -229,12 +235,15 @@ def imprint_places(content: bytes) -> list[Location]:
     for line in _main_text(soup).splitlines():
         for code, town in POSTCODE.findall(line):
             places.setdefault(town, Location(city=town, postal_code=code, country="DE"))
+            if len(places) == MAX_IMPRINT_PLACES:
+                return list(places.values())
     return list(places.values())
 
 
 def named_places(ad: str, addresses: list[Location]) -> list[Location]:
     """The addresses whose town the ad itself names ("Vollzeit | Unterthingau"). One it does
     not name proves nothing: arnsbergerbund.de sits in Arnsberg, the job is in Wesel."""
+    ad = ad[:MAX_AD_SEARCH]
     return [
         place
         for place in addresses
