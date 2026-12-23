@@ -7,7 +7,12 @@ import pytest
 from sqlalchemy.orm import Session
 
 from jobsearch.db.models import Company, CrawlRun, JobSource, Place
-from jobsearch.ingestion.geocode import lookup_places, supported_locations, unique_points
+from jobsearch.ingestion.geocode import (
+    job_locations,
+    lookup_places,
+    supported_locations,
+    unique_points,
+)
 from jobsearch.search import SearchFilters, search_areas
 from jobsearch.sources.base import CrawlResult, Location, SourceJob
 
@@ -280,7 +285,6 @@ def test_austrian_and_swiss_workplaces_are_kept_but_other_countries_are_not():
 
 
 def test_malta_is_the_country_not_the_village_in_carinthia():
-    from jobsearch.ingestion.geocode import job_locations
 
     village = place("Malta", "9854", lat=46.95, lon=13.5, region="AT-2")
     village.country = "AT"
@@ -293,7 +297,6 @@ def test_malta_is_the_country_not_the_village_in_carinthia():
 
 
 def test_job_locations_keep_every_named_workplace():
-    from jobsearch.ingestion.geocode import job_locations
 
     berlin = place("Berlin")
     berlin.country = "DE"
@@ -455,3 +458,28 @@ def test_office_text_states_the_work_model():
     assert remote_type("Solutions Architect Remote - Europe") == "remote"
     assert remote_type("Engineer Berlin (Hybrid)") == "hybrid"
     assert remote_type("Engineer Cambridge, England") == "unknown"
+
+
+def test_a_us_state_after_a_town_rules_out_the_same_named_dach_village():
+    village = place("Philadelphia", "15859", region="DE-BB")
+    canton = place("Herisau", "9100", region="CH-AR")
+    canton.country = "CH"
+    code = place("IN", "4680", region="AT-4")
+    code.country = "AT"
+    db = database([village, canton, code, place("Berlin")])
+
+    def countries(text):
+        return [loc.country for loc in job_locations(db, [Location(text)])]
+
+    for text in (
+        "Philadelphia, PA",
+        "Philadelphia, Pennsylvania",
+        "Philadelphia, PA, United States",
+        "Clinic - Philadelphia, PA",
+        "Indianapolis, IN",
+    ):
+        assert countries(text) == ["US"], text
+    assert countries("Philadelphia") == ["DE"]
+    assert countries("Herisau, AR") == ["CH"]  # the canton, not Arkansas
+    assert countries("Berlin, New York") == ["DE"]  # two cities
+    assert countries("Berlin / New York, NY") == ["DE"]

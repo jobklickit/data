@@ -221,11 +221,10 @@ US_STATES = {
     "wyoming": "WY",
     "district of columbia": "DC",
 }
+US_STATE_PARTS = (set(US_STATES.values()) | {"GA"}) - {"DE"}
 # "Annapolis, MD", "Mountain View, CA (Remote)"; not DE (Germany) or anything after a city
 # a DACH place lookup already resolved.
-US_STATE_CODE = re.compile(
-    r",\s*(" + "|".join(sorted((set(US_STATES.values()) | {"GA"}) - {"DE"})) + r")\b(?!-)"
-)
+US_STATE_CODE = re.compile(r",\s*(" + "|".join(sorted(US_STATE_PARTS)) + r")\b(?!-)")
 # "57 Spring Gardens, Manchester, M2 2BY", "London EC1A 1BB".
 UK_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b")
 FOREIGN = set(FOREIGN_CODES)
@@ -235,6 +234,12 @@ EUROPE = frozenset(
     "EU AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GI GR HR HU IE IS IT LI LT LU LV MC "
     "MD ME MK MT NL NO PL PT RO RS SE SI SK SM UA VA XK".split()
 )
+
+
+def us_state(part: str) -> bool:
+    """Whether a part of a place text is a US state: "PA", "Washington". Not "New York":
+    "Berlin, New York" lists two cities."""
+    return part in US_STATE_PARTS or (part.casefold() in US_STATES and part != "New York")
 
 
 def foreign_code(value: str | None) -> str:
@@ -420,6 +425,14 @@ def supported_locations(db: Session, locations: list[Location]) -> list[Location
         places = unique_points(
             lookup_places(db, city=city, postal_code=loc.postal_code or "", country=country or "")
         )
+        # "Philadelphia, PA" is no village in Brandenburg; "Herisau, AR" is the canton's.
+        if (
+            not explicit
+            and len(parts) > 1
+            and us_state(parts[1])
+            and all(p.region != f"CH-{parts[1]}" for p in places)
+        ):
+            continue
         exact = candidates = places
         code = (loc.postal_code or "").strip()
         if not (code and places and all(p.postal_code == code for p in places)):
@@ -533,6 +546,12 @@ def place_candidates(text: str) -> list[str]:
     bare = re.sub(r"\s*\([^)]*\)", "", text).strip()
     bare = re.sub(r"^[A-Z]{2}-(?=[A-ZÄÖÜ][a-zäöüß])", "", bare)
     pieces = re.split(r"\s+(?:-|–|&|und|and|/|bei|near)\s+|\s*/\s*|,\s*", bare)
+    # A US state stays with its town ("Hospital - Bozeman, Montana") and is no place itself.
+    pieces = [
+        f"{piece}, {after}" if us_state(after) else piece
+        for piece, after in zip(pieces, [*pieces[1:], ""], strict=True)
+        if not us_state(piece)
+    ]
     postcode = [m[0] for m in re.finditer(r"\b\d{5}\s+[A-ZÄÖÜ][\wäöüß. -]+", bare)]
     return list(dict.fromkeys(p.strip() for p in [bare, *postcode, *pieces] if p.strip()))
 
