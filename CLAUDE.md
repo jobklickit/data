@@ -27,6 +27,7 @@ answer is "a draft standard" or "might be useful", don't build it — ask first.
   links to, read with the same generic parts. The title or main heading must carry "(m/w/d)" or
   the like; open applications, filled jobs, job portals and pages unchanged for a year stay out.
   It closes on a 404, or when nothing links to it in two successful crawls in a row.
+  The Impressum only adds the address of a town the ad itself names; it is no workplace by itself.
 - No HTML scraping beyond that, so sites with all jobs on one page stay out: scraped markup
   breaks constantly (lesson from kiwi-cook).
 - robots.txt and terms are checked per source; never bypass a 403/disallow.

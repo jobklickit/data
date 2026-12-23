@@ -859,6 +859,32 @@ def test_ads_the_career_page_links_to_are_read_as_text_and_reported_once_unlinke
     assert result.jobs == [] and result.unlinked_source_ids == []
 
 
+def test_the_impressum_gives_the_address_of_a_town_the_ad_names():
+    seed, imprint = "https://firma.de/karriere", "https://firma.de/impressum"
+    ads = {
+        f"{seed}/dreher": linked_ad("Dreher (m/w/d)", "Vollzeit, Wetter (Ruhr) und Schwelm."),
+        "https://firma.de/koch-m-w-d/": linked_ad(
+            "Koch (m/w/d)", "Für den Raum Wesel. Der Arnsberger Bund."
+        ),
+    }
+    home = "".join(f'<a href="{url}">Mehr</a>' for url in (*ads, "/impressum")).encode()
+    pages = ads | {
+        seed: home,
+        imprint: b"<p>Weg 1<br>58300 Wetter (Ruhr)</p><p>58332 Schwelm</p><p>59759 Arnsberg</p>"
+        b"<p>HRB 17128</p><p>Vollzeit</p>",
+    }
+
+    def places():
+        fetcher = RecordedFetcher(pages)
+        jobs = asyncio.run(Generic().crawl(fetcher, seed, "Firma")).jobs
+        assert len(jobs) == 2 and fetcher.calls.count(imprint) == 1
+        return {job.title[:4]: [place.postal_code for place in job.locations] for job in jobs}
+
+    assert places() == {"Dreh": ["58300", "58332"], "Koch": []}
+    pages[imprint] = (503, b"")  # The ads count without it too.
+    assert places() == {"Dreh": [], "Koch": []}
+
+
 def test_a_linked_ad_needs_its_own_employer_a_marker_and_a_change_within_a_year():
     from datetime import UTC, datetime
 

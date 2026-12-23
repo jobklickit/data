@@ -37,7 +37,9 @@ from jobsearch.sources.pagetext import (
     MARKER,
     PageDecision,
     classify_page,
+    imprint_places,
     linked_vacancy,
+    named_places,
     placeholder_title,
 )
 from jobsearch.sources.parsing import parse_html
@@ -46,9 +48,12 @@ from jobsearch.sources.sitemaps import decode_sitemap_content
 from jobsearch.sources.urls import safe_url
 
 logger = logging.getLogger(__name__)
-# Job-ish path words, plus rexx detail pages ("/Teamleiterin-Ausbildungsberatung-mwd-de-j76.html").
+# Job-ish path words, plus rexx detail pages ("/Teamleiterin-Ausbildungsberatung-mwd-de-j76.html")
+# and ads at the top level ("dwe.de/senior-controller-m-w-d/").
 JOB_PATH = re.compile(
-    r"(?:job|career|karriere|stellen|vacanc|position|recruit|ausbildung)|-j\d+\.html$", re.I
+    r"(?:job|career|karriere|stellen|vacanc|position|recruit|ausbildung)|-j\d+\.html$"
+    r"|[-_/(](?:m[-_/]?w|w[-_/]?m)[-_/]?[dx](?![a-z])",
+    re.I,
 )
 JOB_SITEMAP = re.compile(r"job|stellen|karriere|career|vacanc|offene", re.I)
 # Taxonomy children of a job post type (job-category-sitemap.xml) list archives, not jobs.
@@ -66,6 +71,7 @@ EMPLOYER_INDEX_WARNING = "employer_index"
 # elsewhere it may be a product, so the word is not part of JOB_PATH.
 JOB_HOST = re.compile(r"^(?:jobs?|karriere|bewerbung|careers?|stellen)\.", re.I)
 OFFER_PATH = re.compile(r"/offers?/", re.I)
+IMPRINT = re.compile(r"impressum|imprint", re.I)
 ASSET = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|pdf|zip|css|js|woff2?)(?:$|\?)", re.I)
 
 
@@ -221,6 +227,28 @@ async def _text_job(content: bytes, url: str, company: str, reader=classify_page
     return decision
 
 
+def _imprint_link(hrefs: list[str], current: str) -> str | None:
+    for href in hrefs:
+        if IMPRINT.search(href):
+            try:
+                url = safe_url(urljoin(current, href))
+            except ValueError:
+                continue
+            if _origin(url) == _origin(current):
+                return url
+    return None
+
+
+async def _imprint(fetcher, url: str) -> list[Location]:
+    try:
+        response = await fetcher.get_unconditional(url, same_origin=True)
+        response.raise_for_status()
+    except (httpx.HTTPError, CrawlDenied, ValueError) as exc:
+        logger.info("Impressum not read: %s", describe(exc))
+        return []
+    return await parse_html(imprint_places, response.content)
+
+
 def _json(content: bytes):
     """A JSON job index such as Breuninger's /de/joboffers.json, or None."""
     if content.lstrip()[:1] not in (b"{", b"["):
@@ -344,8 +372,9 @@ class Generic:
         listing_cut = False
         unsorted = False
         linked: set[tuple] = set()  # What the pages that are no ads themselves link to.
-        linked_ads: list[tuple] = []  # (job, requested URL, final URL)
+        linked_ads: list[tuple] = []  # (job, requested URL, final URL, page title)
         unproven: dict[str, str] = {}  # Known postings whose page reads as no ad: URL -> ID.
+        imprint = None
         unreachable = False  # A page failed for now, and may have linked to more.
         unread_html: dict[tuple, str] = {}  # HTML pages read before a job sitemap listed them.
         while True:
@@ -464,7 +493,9 @@ class Generic:
                         if current != seed and (known or MARKER.search(content.decode("latin-1"))):
                             decision = await _text_job(content, final_url, company, linked_vacancy)
                             if decision.job is not None:
-                                linked_ads.append((decision.job, current, final_url))
+                                linked_ads.append(
+                                    (decision.job, current, final_url, decision.page_title)
+                                )
                                 continue
                             if known and decision.reason != "broken_markup":
                                 unproven[current] = known_sources[current]
@@ -475,6 +506,7 @@ class Generic:
                 links, truncated = _links(content, final_url, seed, data, hrefs=hrefs)
                 if truncated:
                     warnings.add("discovery_link_budget")
+                imprint = imprint or _imprint_link(hrefs or [], final_url)
                 if any(EMPLOYER_INDEX.search(urlsplit(link).path) for link in links):
                     warnings.add(EMPLOYER_INDEX_WARNING)
                 job_host = False
@@ -574,8 +606,17 @@ class Generic:
                 if not fallback:
                     warnings.add("resource_unavailable")
                     listing_cut = listing_cut or _sitemap_url(current)
+        placeless = [
+            (job, title)
+            for job, requested, _, title in linked_ads
+            if not job.locations and _key(requested) in linked and _key(requested) not in job_pages
+        ]
+        if placeless and imprint and "throttled" not in warnings:
+            addresses = await _imprint(fetcher, imprint)
+            for job, title in placeless:
+                job.locations = named_places(f"{title}\n{job.description}", addresses)
         # Decided last: a known ad may be read before the career page that links to it.
-        for job, requested, actual in linked_ads:
+        for job, requested, actual, _ in linked_ads:
             if _key(requested) in job_pages:
                 continue  # Read again as a listed page.
             if _key(requested) in linked:

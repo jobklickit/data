@@ -36,7 +36,7 @@ PORTAL_LABEL = re.compile(
 # nor a standard ("IATF 16949 Erstzertifizierung").
 POSTCODE = re.compile(
     r"(?<![\d+])(?<!\d[ /-])(?<!IATF )(?<!ISO )(?<!DIN )(?<!EN )\b(\d{5})\s+"
-    r"((?:Bad |St\. )?[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)*"
+    r"((?:Bad |St\. |Neu )?[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)*"
     r"(?: (?:am|an der|im|in der|bei|ob der|vor der|unter|auf) [A-ZÄÖÜ][a-zäöüß]+)?)\b"
 )
 
@@ -84,6 +84,7 @@ class PageDecision:
     reason: str
     job: SourceJob | None = None
     hrefs: list[str] | None = None
+    page_title: str = ""  # A linked ad's <title>, which may name the town its heading leaves out.
 
 
 # One posting names who is meant: "(m/w/d)", "(w|m|d)", "(gn)", "all genders", "Kauffrau*mann".
@@ -218,6 +219,30 @@ def stated_places(title: str, text: str) -> list[Location]:
     return address
 
 
+def imprint_places(content: bytes) -> list[Location]:
+    """Every postal address on the site's Impressum, those of authorities included."""
+    soup = BeautifulSoup(content, "html.parser")
+    for tag in soup.find_all(["script", "style"]):
+        tag.decompose()
+    places: dict[str, Location] = {}
+    # Within a line: "USt-IdNr. DE 123 4 17128\nUmsatzsteuer" is no address.
+    for line in _main_text(soup).splitlines():
+        for code, town in POSTCODE.findall(line):
+            places.setdefault(town, Location(city=town, postal_code=code, country="DE"))
+    return list(places.values())
+
+
+def named_places(ad: str, addresses: list[Location]) -> list[Location]:
+    """The addresses whose town the ad itself names ("Vollzeit | Unterthingau"). One it does
+    not name proves nothing: arnsbergerbund.de sits in Arnsberg, the job is in Wesel."""
+    return [
+        place
+        for place in addresses
+        # "Frankfurt am Main" is named by "Frankfurt" too.
+        if re.search(rf"(?<!\w){re.escape(re.split(r' (?=[a-z])', place.city)[0])}(?!\w)", ad)
+    ]
+
+
 def _page_dates(soup: BeautifulSoup, nodes: list[dict]) -> tuple[datetime | None, datetime | None]:
     """When the page says it was published and last changed."""
     stated: dict[str, list[datetime]] = {"published": [], "modified": []}
@@ -271,7 +296,7 @@ def linked_vacancy(
         posted_at=published,
         locations=stated_places(f"{decision.job.title} {heading}", text),
     )
-    return PageDecision("vacancy", "linked", job=job)
+    return PageDecision("vacancy", "linked", job=job, page_title=decision.job.title)
 
 
 def classify_page(content: bytes, url: str, company: str) -> PageDecision:
