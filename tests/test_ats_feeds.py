@@ -93,6 +93,22 @@ def test_dvinci_publication_maps_fields_and_never_contact_person():
         DVinci.parse({"jobs": []}, "x")
 
 
+@pytest.mark.parametrize(
+    ("company", "unit", "url", "employer"),
+    [
+        # The company wins over the unit; a unit is often a department, a town or "Global".
+        ("Harry Süd GmbH", "Ratingen", "https://jobs-harry-brot.dvinci-hr.com/1", "Harry Süd GmbH"),
+        (None, "Desitin", "https://jobs.desitin.de/de/jobs/1", "Desitin"),
+        (None, "Bonn", "https://jobs.dzne.de/de/jobs/1", "jobs.dzne.de"),
+        (None, "Global", "https://bnu-jobs.dvinci-hr.com/de/jobs/1", "bnu-jobs"),
+    ],
+)
+def test_dvinci_employer_is_the_company_not_the_org_unit(company, unit, url, employer):
+    opening = {"company": company and {"name": company}, "orgUnit": {"name": unit}}
+    item = {**PUBLICATION, "jobPublicationURL": url, "jobOpening": opening}
+    assert DVinci.parse([item], "x")[0].company_name == employer
+
+
 def test_discovery_registers_recruitee_and_dvinci_tenants():
     found = boards(
         [

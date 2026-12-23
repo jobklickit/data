@@ -1,4 +1,6 @@
+import re
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location, SourceJob
 
@@ -9,6 +11,19 @@ def _date(value) -> datetime | None:
 
 def _names(items) -> str:
     return " ".join(item.get("name", "") for item in items or [] if isinstance(item, dict))
+
+
+def _employer(opening: dict, url: str) -> str:
+    """The company a job states. Without one, the org unit counts only if the site's address
+    shares a word with it ("Desitin" on jobs.desitin.de): most units are a department, a town
+    ("Bonn" on jobs.dzne.de) or "Global". Otherwise the site itself, as discovery names it."""
+    if company := (opening.get("company") or {}).get("name"):
+        return company
+    host = urlsplit(url).hostname or ""
+    unit = (opening.get("orgUnit") or {}).get("name") or ""
+    if any(word in host for word in re.findall(r"\w{3,}", unit.casefold())):
+        return unit
+    return re.sub(r"\.dvinci-(?:easy|hr)\.com$", "", host)
 
 
 class DVinci:
@@ -46,7 +61,7 @@ class DVinci:
                 SourceJob(
                     source_job_id=str(item["id"]),
                     title=item["position"],
-                    company_name=(opening.get("orgUnit") or {}).get("name") or company,
+                    company_name=_employer(opening, item["jobPublicationURL"]) or company,
                     description="\n".join(
                         item.get(key) or ""
                         for key in ("introduction", "tasks", "profile", "weOffer", "closingText")
