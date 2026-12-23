@@ -10,8 +10,10 @@ closed by URL.
 import asyncio
 import json
 import logging
+import random
 import re
-from collections import deque
+import time
+from collections import Counter, deque
 from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import ParseError
 
@@ -27,6 +29,7 @@ from jobsearch.sources.http import (
     MovedAway,
     PlatformBlocked,
     RobotsDisallowed,
+    Throttled,
     describe,
 )
 from jobsearch.sources.identity import PostingIdentities
@@ -99,6 +102,14 @@ def _is_sitemap(content: bytes) -> bool:
     return bool(re.search(rb"<(?:[\w.-]+:)?(?:urlset|sitemapindex)(?:\s|>)", stripped[:2048]))
 
 
+def _is_urlset(content: bytes) -> bool:
+    return bool(re.search(rb"<(?:[\w.-]+:)?urlset(?:\s|>)", content.lstrip()[:2048]))
+
+
+def _sitemap_url(url: str) -> bool:
+    return urlsplit(url).path.lower().endswith((".xml", ".xml.gz"))
+
+
 def _job_sitemap(content: bytes, url: str) -> bool:
     """A urlset whose file name says it lists one job post type (stellenanzeigen-sitemap.xml)."""
     name = urlsplit(url).path.rsplit("/", 1)[-1]
@@ -139,6 +150,25 @@ def _job_host_listing(content: bytes, url: str, links: list[str]) -> list[str] |
     ):
         return None
     return postings
+
+
+# The sitemap protocol's own limit per file. Real ones are long: karriere.rewe.de lists 9,644.
+MAX_SITEMAP_URLS = 50_000
+MIN_FOLDER_PAGES = 20
+# Listed pages read without a single posting before the rest is given up as landing pages.
+MAX_BARREN_PAGES = 50
+
+
+def _job_folders(links: list[str]) -> list[str]:
+    """The job pages of a sitemap that lists other pages too: karriere.rewe.de has 9,500 below
+    /jobs/ beside 56 menu pages. Many pages in one top folder are an inventory, not a menu."""
+    folders = [urlsplit(url).path.strip("/").partition("/") for url in links]
+    sizes = Counter(top for top, slash, _ in folders if slash)
+    return [
+        url
+        for url, (top, slash, _) in zip(links, folders, strict=True)
+        if slash and sizes[top] >= MIN_FOLDER_PAGES
+    ]
 
 
 def _prefix(urls: list[str]) -> str | None:
@@ -232,18 +262,18 @@ def _links(
         for element in root.iter():
             if element.tag.rsplit("}", 1)[-1] == "loc":
                 candidates.append(element.text or "")
-                if len(candidates) > 5000:
+                if len(candidates) > MAX_SITEMAP_URLS:
                     break
         urls = [
             url
-            for href in candidates[:5000]
+            for href in candidates[:MAX_SITEMAP_URLS]
             if (url := _candidate(href, current, seed, sitemap=kind == "sitemapindex"))
         ]
         if kind == "sitemapindex":
             # A job post-type child (job-sitemap.xml, stellenanzeigen-sitemap.xml) first:
             # post/page/category children would otherwise spend the page budget.
             urls.sort(key=lambda url: not JOB_SITEMAP.search(url.rsplit("/", 1)[-1]))
-        return urls, len(candidates) > 5000
+        return urls, len(candidates) > MAX_SITEMAP_URLS
     if hrefs is None:
         _, hrefs = parse_page(content, current, "", links=True)
     urls = [url for href in hrefs[:5000] if (url := _candidate(href, current, seed))]
@@ -264,8 +294,10 @@ class Generic:
         # first, with their own budget, so menu pages can't crowd them out (kitafrankfurt:
         # 25 of 50 fetches went to /jobs-und-ausbildung/ overview pages, Nov 2026).
         max_job_pages = getattr(config, "generic_max_job_pages", 500)
+        job_deadline = time.monotonic() + 60 * getattr(config, "generic_max_job_minutes", 60)
         job_queue: deque = deque()
         job_fetched = 0
+        productive = False  # A listed page held a posting, open or expired.
         queue = deque([(seed, 0)])
         guessed_sitemap = None
         warnings = {"generic_partial_discovery"}
@@ -286,6 +318,9 @@ class Generic:
         closed_urls = set()
         known_sources = getattr(fetcher, "known_sources", {})
         identities = PostingIdentities(known_sources)
+        # New postings first, then the longest unseen. In sitemap order a board with more pages
+        # than the budget had the same first 500 read in every crawl (Dec 2026).
+        age = {_key(known_url): number for number, known_url in enumerate(known_sources)}
         known_queue = deque()
         for known_url in known_sources:
             try:
@@ -301,16 +336,36 @@ class Generic:
         job_pages: dict[tuple, str | None] = {}  # Page key -> its job sitemap's post-type path.
         job_listings: dict[str, tuple[list[str], str | None]] = {}
         listing_cut = False
+        unsorted = False
         unread_html: dict[tuple, str] = {}  # HTML pages read before a job sitemap listed them.
-        while (job_queue and job_fetched < max_job_pages) or (
-            (queue or known_queue) and fetched < max_pages
-        ):
-            listed_page = bool(job_queue) and job_fetched < max_job_pages
+        while True:
+            job_turn = bool(
+                job_queue and job_fetched < max_job_pages and time.monotonic() < job_deadline
+            )
+            page_turn = bool(queue or known_queue) and fetched < max_pages
+            if not job_turn and not page_turn:
+                break
+            # All sitemaps before the first job page, or the first one's pages use up the budget.
+            sitemap_next = page_turn and bool(queue) and _sitemap_url(queue[0][0])
+            listed_page = job_turn and not sitemap_next
             if listed_page:
+                if unsorted:
+                    pages = list(job_queue)
+                    if len(pages) > max_job_pages:
+                        # Pages that hold no posting stay "new": without a new order they
+                        # would take the same places in every crawl.
+                        random.shuffle(pages)
+                    job_queue = deque(sorted(pages, key=lambda item: age.get(_key(item[0]), -1)))
+                    unsorted = False
+                if job_fetched >= MAX_BARREN_PAGES and not productive and not known_sources:
+                    warnings.add("job_pages_barren")
+                    job_queue.clear()
+                    listing_cut = True
+                    continue
                 current, depth = job_queue.popleft()
             # Alternate discovery and membership refresh so existing entries cannot
             # consume the entire budget before newly advertised jobs are visited.
-            elif queue and (not known_queue or fetched == 0 or fetched % 2 == 1):
+            elif queue and (sitemap_next or not known_queue or fetched == 0 or fetched % 2 == 1):
                 current, depth = queue.popleft()
             else:
                 current, depth = known_queue.popleft()
@@ -351,6 +406,7 @@ class Generic:
                         links=depth < max_depth and _key(current) not in job_pages,
                     )
                     recognized = document.recognized
+                    productive = productive or (listed_page and recognized)
                     warnings.update(document.warnings)
                     closed.update(document.expired_source_ids)
                     if (
@@ -377,6 +433,7 @@ class Generic:
                             else await _text_job(content, final_url, company)
                         )
                         if decision.job is not None:
+                            productive = True
                             identities.merge(
                                 jobs, [decision.job], current, final_url, allow_rebind=True
                             )
@@ -403,23 +460,26 @@ class Generic:
                 if any(EMPLOYER_INDEX.search(urlsplit(link).path) for link in links):
                     warnings.add(EMPLOYER_INDEX_WARNING)
                 job_host = False
-                if not job_sitemap and (postings := _job_host_listing(content, final_url, links)):
-                    job_sitemap, job_host, links = True, True, postings
+                if not job_sitemap and (listed := _job_host_listing(content, final_url, links)):
+                    job_sitemap, job_host, links = True, True, listed
                 # A plain urlset that lists only job URLs (BITE's sitemap.xml.gz): postings,
                 # so they get the job queue and budget too. Text extraction and closures
                 # stay with named job sitemaps (CLAUDE.md exception).
                 inventory = job_sitemap or (
                     bool(links)
-                    and re.search(rb"<(?:[\w.-]+:)?urlset(?:\s|>)", content.lstrip()[:2048])
+                    and _is_urlset(content)
                     and len(re.findall(rb"<(?:[\w.-]+:)?loc[\s>]", content)) == len(links)
                     and all(JOB_PATH.search(urlsplit(url).path) for url in links)
                 )
-                if inventory:
+                postings = links if inventory else []
+                if not inventory and _is_urlset(content):
+                    postings = _job_folders(links)
+                if postings:
                     if job_sitemap:
                         prefix = "/" if job_host else _prefix(links)  # the whole host is jobs
                         job_listings[current] = (links, prefix)
                         listing_cut = listing_cut or truncated
-                    for target in links:
+                    for target in postings:
                         if job_sitemap:
                             job_pages.setdefault(_key(target), prefix)
                         if job_sitemap and (read := unread_html.pop(_key(target), None)):
@@ -429,6 +489,8 @@ class Generic:
                         elif target not in scheduled:
                             scheduled.add(target)  # Known postings too: a full read can close.
                             job_queue.append((target, depth + 1))
+                    unsorted = True
+                if inventory:
                     continue
                 for target in links:
                     if target in known_sources:
@@ -436,7 +498,7 @@ class Generic:
                     if target not in scheduled:
                         scheduled.add(target)
                         queue.append((target, depth + 1))
-                        if len(scheduled) >= max_pages + 1:
+                        if len(queue) > max_pages:
                             break
             except (
                 httpx.HTTPError,
@@ -470,6 +532,14 @@ class Generic:
                     isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403
                 ):
                     raise  # The site refused us; don't keep asking for its other pages.
+                if isinstance(exc, Throttled) or (
+                    isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429
+                ):
+                    # Asked to slow down, retries included (Workday after about 100 pages):
+                    # keep what was read, the rest waits for the next crawl.
+                    warnings |= {"throttled", "resource_unavailable"}
+                    listing_cut = True
+                    break
                 if isinstance(exc, RobotsDisallowed):
                     # The start page is allowed, the pages behind it are not: the board ends
                     # partial, and only this warning says that asking could change it.
@@ -482,18 +552,16 @@ class Generic:
                 )
                 if not fallback:
                     warnings.add("resource_unavailable")
+                    listing_cut = listing_cut or _sitemap_url(current)
         if queue or known_queue:
             warnings.add("discovery_page_budget")
         if job_queue:
             warnings.add("job_page_budget")
-        # Every job sitemap read in full (Yoast splits job-sitemap.xml/job-sitemap2.xml):
-        # a known posting under a listed post-type path that none lists any more is gone.
-        if (
-            job_listings
-            and not listing_cut
-            and (listed := {_key(url) for urls, _ in job_listings.values() for url in urls})
-            <= {_key(url) for url in visited}
-        ):
+        # Every sitemap read in full (Yoast splits job-sitemap.xml/job-sitemap2.xml): a known
+        # posting under a listed post-type path that none lists any more is gone, whether or
+        # not the budget reached the pages they do list.
+        if job_listings and not listing_cut and not any(_sitemap_url(url) for url, _ in queue):
+            listed = {_key(url) for urls, _ in job_listings.values() for url in urls}
             scopes = {
                 (_key(urls[0])[0], prefix) for urls, prefix in job_listings.values() if prefix
             }

@@ -398,18 +398,60 @@ def test_fully_read_job_sitemap_closes_unlisted_known_postings_under_its_path(mo
     assert result.closed_urls == [old] and result.closed_source_ids == ["old-id"]
     assert POSTING in {job.source_job_id for job in result.jobs} and not result.complete
 
-    # A listing not read in full within the budget closes nothing.
-    monkeypatch.setattr(
-        generic,
-        "settings",
-        lambda: SimpleNamespace(generic_max_pages=3, generic_max_depth=2, generic_max_job_pages=1),
-    )
-    result = asyncio.run(
-        Generic().crawl(
-            RecordedFetcher(pages, known_sources=known), KITA + "/sitemap_index.xml", "Board"
+    # The listing counts, not whether the budget reached every page it names.
+    def crawl(site, **limits):
+        monkeypatch.setattr(
+            generic, "settings", lambda: SimpleNamespace(generic_max_depth=2, **limits)
         )
+        fetcher = RecordedFetcher(site, known_sources=known)
+        return asyncio.run(Generic().crawl(fetcher, KITA + "/sitemap_index.xml", "Board"))
+
+    assert crawl(pages, generic_max_pages=3, generic_max_job_pages=1).closed_urls == [old]
+    # A sitemap that failed or was not reached may be the one that lists it.
+    failed = pages | {KITA + "/page-sitemap.xml": (500, b"")}
+    assert crawl(failed, generic_max_pages=9, generic_max_job_pages=9).closed_urls == []
+    assert crawl(pages, generic_max_pages=2, generic_max_job_pages=9).closed_urls == []
+
+
+def big_site(count, menu=("/karriere", "/unternehmen")):
+    """karriere.rewe.de: thousands of postings and a few menu pages in one plain sitemap."""
+    host = "https://karriere.markt.de"
+    postings = [f"{host}/jobs/markt/{number}/verkaeufer.html" for number in range(count)]
+    urls = "".join(f"<url><loc>{url}</loc></url>" for url in [host + m for m in menu] + postings)
+    pages = {url: job_body(url, url=url) for url in postings}
+    pages |= {host + path: b"<p>Karriere</p>" for path in menu}
+    return (
+        host + "/sitemap.xml",
+        postings,
+        pages | {host + "/sitemap.xml": f"<urlset>{urls}</urlset>".encode()},
     )
-    assert result.closed_urls == []
+
+
+def test_postings_beside_menu_pages_get_the_job_budget_new_ones_first(monkeypatch):
+    limits = SimpleNamespace(generic_max_pages=3, generic_max_depth=2, generic_max_job_pages=30)
+    monkeypatch.setattr(generic, "settings", lambda: limits)
+    seed, postings, pages = big_site(40)
+    fetcher = RecordedFetcher(pages)
+    first = asyncio.run(Generic().crawl(fetcher, seed, "Markt"))
+    assert len(first.jobs) == 30 and "job_page_budget" in first.warnings
+    # The next crawl reads the ten it has not seen, then the ones seen longest ago.
+    known = {job.canonical_url: job.source_job_id for job in first.jobs}
+    fetcher = RecordedFetcher(pages, known_sources=known)
+    second = asyncio.run(Generic().crawl(fetcher, seed, "Markt"))
+    read = [url for url in fetcher.calls if url in postings]
+    assert set(postings) - set(known) <= set(read)
+    assert list(known)[0] in read
+    assert {job.canonical_url for job in first.jobs + second.jobs} == set(postings)
+    assert second.closed_urls == []  # a plain sitemap never closes by omission
+
+
+def test_a_long_sitemap_without_postings_is_given_up_early(monkeypatch):
+    seed, postings, pages = big_site(200)
+    pages |= dict.fromkeys(postings, b"<p>Jobs in Ihrer Stadt</p>")
+    fetcher = RecordedFetcher(pages)
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Markt"))
+    assert "job_pages_barren" in result.warnings and not result.jobs
+    assert sum(url in postings for url in fetcher.calls) <= generic.MAX_BARREN_PAGES
 
 
 def test_overview_pages_are_no_postings():
@@ -766,3 +808,12 @@ def test_overview_follows_scoped_links_and_uncertainty_keeps_existing_jobs():
     pages[index] = job_body("second", url=detail)
     result = asyncio.run(Generic().crawl(RecordedFetcher(pages), sitemap, "Firma"))
     assert {job.canonical_url for job in result.jobs} == {detail, placeholder}
+
+
+def test_a_throttling_site_is_left_alone_for_the_rest_of_the_crawl():
+    seed, postings, pages = big_site(60)
+    pages |= {url: (429, b"") for url in postings[5:]}
+    fetcher = RecordedFetcher(pages)
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Markt"))
+    assert "throttled" in result.warnings and len(result.jobs) == 5
+    assert sum(url in postings for url in fetcher.calls) == 6

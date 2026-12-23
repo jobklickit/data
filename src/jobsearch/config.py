@@ -38,7 +38,10 @@ class Settings(BaseSettings):
     crawl_max_bytes: int = Field(67_108_864, ge=1024)
     generic_max_pages: int = Field(50, ge=1, le=500)
     generic_max_depth: int = Field(2, ge=0, le=5)
-    generic_max_job_pages: int = Field(500, ge=0, le=5000)  # Pages a job sitemap lists.
+    # Pages a sitemap lists as jobs, per crawl. At 500, 90 boards ended at the limit, some with
+    # thousands more (Dec 2026). The minutes keep a slow host from holding up the pass.
+    generic_max_job_pages: int = Field(2000, ge=0, le=5000)
+    generic_max_job_minutes: int = Field(60, ge=1, le=600)
     # At 100, 104 of 224 boards read the same first pages of their sitemap every crawl (Dec 2026).
     successfactors_max_pages: int = Field(500, ge=1, le=500)
     ba_enabled: bool = False
