@@ -323,7 +323,25 @@ def test_query_cache_uses_normalized_input_and_eviction_without_loading_real_mod
     assert model.max_seq_length == 512
 
 
-def test_inference_contention_fails_without_an_unbounded_wait():
+def test_searches_at_once_take_turns_at_the_model():
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    class SlowModel:
+        def encode(self, texts, **options):
+            time.sleep(0.06)
+            return np.ones((len(texts), 2))
+
+    encoder = object.__new__(embeddings.Encoder)
+    encoder.model, encoder.lock = SlowModel(), threading.Lock()
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda q: encoder.encode([q], "query: "), "abcd"))
+    assert answers == [[[1.0, 1.0]]] * 4
+
+
+def test_inference_contention_fails_without_an_unbounded_wait(monkeypatch):
+    monkeypatch.setattr(embeddings, "LOCK_WAIT_SECONDS", 0.05)
     encoder = object.__new__(embeddings.Encoder)
     import threading
 

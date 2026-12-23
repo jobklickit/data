@@ -28,6 +28,12 @@ class InferenceBusy(Exception):
     pass
 
 
+# Searches that arrive together take turns at the model. It was 0.05 s: of four at once, three
+# got a 503 (an assistant sends its searches in parallel). Stays below the database pool's 5 s,
+# since a waiting search may hold a connection.
+LOCK_WAIT_SECONDS = 2.0
+
+
 class Encoder:
     def __init__(self, *, download: bool = False):
         config = settings()
@@ -51,7 +57,7 @@ class Encoder:
         self.cached_query = lru_cache(maxsize=config.query_cache_size)(self._query)
 
     def encode(self, texts: list[str], prefix: str) -> list[list[float]]:
-        if not self.lock.acquire(timeout=0.05):
+        if not self.lock.acquire(timeout=LOCK_WAIT_SECONDS):
             raise InferenceBusy("Local inference is busy")
         try:
             return self.model.encode(
@@ -105,7 +111,7 @@ class QueryEncoder(Encoder):
 
     def encode(self, texts: list[str], prefix: str) -> list[list[float]]:
         # One text at a time: no padding, so the E5 mean pooling is a plain mean over the tokens.
-        if not self.lock.acquire(timeout=0.05):
+        if not self.lock.acquire(timeout=LOCK_WAIT_SECONDS):
             raise InferenceBusy("Local inference is busy")
         try:
             np = self.np
