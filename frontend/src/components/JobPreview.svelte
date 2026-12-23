@@ -3,8 +3,9 @@
   import { bookmarks } from "../lib/bookmarks.svelte";
   const known = (label: string | null | undefined) => (label && label !== "k. A." ? label : "");
   // "heute", "gestern", "vor 3 Tagen": since the ad was posted, else since we first saw it.
-  export function age(job: JobView, now = new Date()) {
-    const since = new Date(job.posted_at || job.first_seen_at);
+  export const age = (job: JobView, now = new Date()) => ago(job.posted_at || job.first_seen_at, now);
+  export function ago(value: string, now = new Date()) {
+    const since = new Date(value);
     if (!Number.isFinite(since.getTime())) return "";
     const day = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate());
     const days = (day(now) - day(since)) / 86_400_000;
@@ -64,6 +65,7 @@
     [
       ["Ähnlichkeit zur Suche", match(job)],
       [job.posted_at ? "Veröffentlicht" : "Zuerst gesehen", age(job)],
+      ["Zuletzt geprüft", ago(job.last_seen_at) || date(job.last_seen_at)],
       ["Studium", known(job.degree_label) === "Keine Angabe" ? "" : job.degree_label],
       ["Ort", job.location_names.length > 1 ? job.location_names.join(", ") : location(job)],
       ["Gruppe", group],
@@ -190,7 +192,7 @@
     >
   </div>
   <p class="small source">
-    Quelle: {job.source}, zuletzt gesehen
+    Quelle: {job.source}, zuletzt dort gesehen am
     <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time>.
     <a href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
   </p>
