@@ -639,18 +639,36 @@ def test_stats_recursively_exclude_internal_fields(web):
 
 
 @pytest.mark.parametrize(
-    "path",
-    ["/web/config", "/web/search", "/web/stats", f"/web/jobs/{JOB_ID}", "/", f"/jobs/{JOB_ID}"],
+    ("path", "accept"),
+    [
+        ("/web/search", "*/*"),
+        ("/web/stats", "*/*"),
+        (f"/web/jobs/{JOB_ID}", "*/*"),
+        ("/", "text/markdown"),
+        ("/statistik", "text/markdown"),
+        (f"/jobs/{JOB_ID}", "text/markdown"),
+    ],
 )
-def test_website_ip_budget_runs_before_config_search_stats_or_detail(web, monkeypatch, path):
+def test_website_ip_budget_runs_before_search_stats_or_detail(web, monkeypatch, path, accept):
     def exhausted(request):
         raise HTTPException(429, "Bitte warten", headers={"Retry-After": "30"})
 
     monkeypatch.setattr(app_module, "check_ip_budget", exhausted)
-    response = web.client.get(path)
+    response = web.client.get(path, headers={"Accept": accept})
     assert response.status_code == 429 and response.headers["Retry-After"] == "30"
     web.retrieval.assert_not_called()
     web.statistics.assert_not_called()
+    web.db.get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/?q=Pflege", "/statistik", f"/jobs/{JOB_ID}?q=Pflege", "/web/config"]
+)
+def test_static_html_pages_cost_no_ip_budget_so_crawlers_never_see_a_429(web, monkeypatch, path):
+    budget = MagicMock(side_effect=HTTPException(429, "Bitte warten"))
+    monkeypatch.setattr(app_module, "check_ip_budget", budget)
+    assert web.client.get(path, headers={"Accept": "text/html"}).status_code == 200
+    budget.assert_not_called()
     web.db.get.assert_not_called()
 
 

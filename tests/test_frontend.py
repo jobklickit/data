@@ -38,6 +38,17 @@ def test_production_serves_built_entry_and_retains_strict_self_only_scripts(tmp_
     assert "'unsafe-eval'" not in policy
 
 
+def test_every_address_of_a_page_names_the_one_without_its_search(tmp_path, monkeypatch):
+    monkeypatch.setattr(frontend, "FRONTEND_DIST", tmp_path)
+    monkeypatch.setattr(frontend, "dev_origin", lambda: "")
+    (tmp_path / "index.html").write_text("<html><head></head></html>")
+    scope = {"type": "http", "method": "GET", "headers": [], "query_string": b"q=Pflege&page=2"}
+    for path in ("/", "/jobs/8e1545e3-6362-4ab3-abb5-a4e0bba37e24"):
+        html = bytes(frontend.serve_frontend(Request({**scope, "path": path})).body).decode()
+        assert f'<link rel="canonical" href="{frontend.absolute(path)}" /></head>' in html
+        assert "Pflege" not in html
+
+
 def test_vite_development_is_explicit_and_only_allows_the_local_dev_origin(tmp_path, monkeypatch):
     monkeypatch.setattr(
         frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5174")

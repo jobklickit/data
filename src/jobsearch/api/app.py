@@ -220,11 +220,17 @@ LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancest
 
 @app.middleware("http")
 async def headers_and_budget(request: Request, call_next):
-    is_mcp = request.url.path in {"/mcp", "/mcp/"}
+    path = request.url.path
+    is_mcp = path in {"/mcp", "/mcp/"}
+    # The HTML pages are one static file and /web/config is constant, so they cost no quota:
+    # Google files our 429 under "server error (5xx)" (6,339 pages, Dec 2026). The Markdown
+    # form of a page queries the database.
+    is_page = path in {"/", "/statistik"} or path.startswith("/jobs/")
     if (
         is_mcp
-        or request.url.path in ("/", "/statistik", "/api/v1/search")
-        or request.url.path.startswith(("/api/v1/jobs/", "/jobs/", "/web/"))
+        or path == "/api/v1/search"
+        or (path.startswith(("/api/v1/jobs/", "/web/")) and path != "/web/config")
+        or (is_page and markdown.wants_markdown(request.headers.get("Accept", "")))
     ):
         try:
             # Run before inference, including for invalid API keys.

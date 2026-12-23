@@ -233,9 +233,12 @@ def robots() -> PlainTextResponse:
         "User-agent: *\n"
         f"Content-Signal: {CONTENT_SIGNAL}\n"
         # Search result pages are endless filter combinations, each a live database query:
-        # Googlebot rendered ~15k of them a day (Nov 2026). Job pages stay crawlable.
+        # Googlebot rendered ~15k of them a day (Nov 2026). A job link carries its search too,
+        # so one job had a URL per search; only the plain /jobs/<id> stays crawlable.
         "Disallow: /?\n"
-        "Disallow: /web/search\n"
+        "Disallow: /jobs/*?\n"
+        # Not /web/search: the plain start page loads its jobs from there, and without it
+        # Google saw only "Die Verbindung ist gerade nicht verfügbar" (19 Nov to Dec 2026).
         "Disallow: /web/map\n"
         "Disallow: /web/suggest\n"
         "Allow: /\n\n"

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from fastapi import Request
 from fastapi.responses import HTMLResponse
 
+from jobsearch.api.discovery import absolute
 from jobsearch.config import settings
 
 WEB = Path(__file__).parents[1] / "web"
@@ -82,7 +83,12 @@ def serve_frontend(request: Request) -> HTMLResponse:
             "<p>Die Oberfläche wird gerade vorbereitet. Bitte später erneut versuchen.</p></html>",
             status_code=503,
         )
-    html = entry.read_text()
+    # Every page is this same file; without a canonical address Google filed 28,731 of them as
+    # duplicates (Dec 2026). The query is a search or a way back, never another page.
+    canonical = escape(absolute(request.url.path), quote=True)
+    html = entry.read_text().replace(
+        "</head>", f'<link rel="canonical" href="{canonical}" /></head>', 1
+    )
     if origin:
         safe_origin = escape(origin, quote=True)
         html = html.replace('src="/src/main.ts"', f'src="{safe_origin}/src/main.ts"').replace(

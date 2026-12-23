@@ -411,9 +411,9 @@ allow temporary in-memory changes. Saved entries do not establish current availa
 
 Public `/web/config`, `/web/search`, `/web/map`, `/web/jobs/{id}` and `/web/stats` supply
 the browser without an API key. `/web/map` returns the map points of a search and is
-requested only while the map is open. They share the website's pseudonymized per-IP request
-budget (20/minute by default), checked before inference, and use explicit response
-models. They expose configuration and public snippets/metadata, never internal
+requested only while the map is open. All but the constant `/web/config` share the
+website's pseudonymized per-IP request budget (20/minute by default), checked before
+inference; the static HTML pages cost none. All use explicit response models. They expose configuration and public snippets/metadata, never internal
 job descriptions, embeddings, cleaned source snapshots or raw extraction evidence.
 The browser search uses the same eligibility/ranking functions as the keyed API.
 
