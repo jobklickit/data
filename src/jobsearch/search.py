@@ -250,13 +250,19 @@ class SearchFilters(BaseModel):
     def literal_terms(cls, values):
         if not isinstance(values, (list, tuple)) or len(values) > 10:
             raise ValueError("Höchstens zehn Textfilter pro Zustand")
-        if sum(len(alternatives(v)) for v in values if isinstance(v, str)) > MAX_ALTERNATIVES:
-            raise ValueError(f"Höchstens {MAX_ALTERNATIVES} Alternativen pro Textfilter-Liste")
         return [
             value.strip() if isinstance(value, str) else value
             for value in values
             if value != "" and (not isinstance(value, str) or value.strip())
         ]
+
+    @field_validator("required_text", "excluded_text")
+    @classmethod
+    def bounded_alternatives(cls, values):
+        # After the length limit: OR_OPERATOR takes quadratic time.
+        if sum(len(alternatives(value)) for value in values) > MAX_ALTERNATIVES:
+            raise ValueError(f"Höchstens {MAX_ALTERNATIVES} Alternativen pro Textfilter-Liste")
+        return values
 
     @field_validator("countries", mode="before")
     @classmethod
