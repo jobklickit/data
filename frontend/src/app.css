@@ -684,7 +684,7 @@ main {
 .group-count .icon {
   width: 13px;
 }
-.group-toggle[aria-expanded="true"] .icon {
+.group-toggle[aria-expanded="true"] .group-count .icon {
   transform: rotate(180deg);
 }
 .vacancies {
