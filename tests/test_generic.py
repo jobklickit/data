@@ -660,7 +660,7 @@ def test_job_pages_behind_an_allowed_start_page_say_when_robots_or_a_platform_st
     the platform's earlier 403 keeps us from requesting ends the board instead."""
     import pytest
 
-    from jobsearch.sources.http import PlatformBlocked, RobotsDisallowed
+    from jobsearch.sources.http import Forbidden, PlatformBlocked, RobotsDisallowed
 
     monkeypatch.setattr(
         generic, "settings", lambda: SimpleNamespace(generic_max_pages=50, generic_max_depth=2)
@@ -670,9 +670,10 @@ def test_job_pages_behind_an_allowed_start_page_say_when_robots_or_a_platform_st
     denied = {**pages, SEED + "/jobs/43": RobotsDisallowed("robots.txt disallows it")}
     result = asyncio.run(Generic().crawl(RecordedFetcher(denied), SEED, "Example"))
     assert len(result.jobs) == 1 and "robots_disallowed" in result.warnings
-    blocked = {**pages, SEED + "/jobs/43": PlatformBlocked("answered 403 earlier")}
-    with pytest.raises(PlatformBlocked):
-        asyncio.run(Generic().crawl(RecordedFetcher(blocked), SEED, "Example"))
+    for refusal in (PlatformBlocked("answered 403 earlier"), Forbidden("Bot check")):
+        blocked = {**pages, SEED + "/jobs/43": refusal}
+        with pytest.raises(type(refusal)):
+            asyncio.run(Generic().crawl(RecordedFetcher(blocked), SEED, "Example"))
 
 
 def test_light_discovery_caps_navigation_but_preserves_known_postings(monkeypatch):

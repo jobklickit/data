@@ -167,13 +167,14 @@ OTHER_WORDS = (
 )
 
 
-# Account and legal pages of a career site, read as text before pages were classified: the
-# whole title, or all of it before the site's name ("Register | Kienbaum"). Python and SQL.
+# Account and legal pages of a career site, read as text before pages were classified, and
+# the bot check of Anubis (intew.de, Dec 2026): the whole title, or all of it before the
+# site's name ("Register | Kienbaum"). Python and SQL.
 UTILITY_PAGE = (
     r"^(?:register|registering to|registration|registrierung(?: auf)?|anmelden|log ?in"
     r"|sign (?:in|up)|(?:reset|forgot) password|passwort (?:vergessen|zurücksetzen)"
     r"|get ai recommendations|job ?alert|job search|impressum|datenschutz(?:erklärung)?"
-    r"|kontakt)\W*(?:$|\s[–·|-]\s)"
+    r"|kontakt|making sure you['’]re not a bot)\W*(?:$|\s[–·|-]\s)"
 )
 
 

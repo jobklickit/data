@@ -641,6 +641,28 @@ def test_every_403_is_filed_as_forbidden(no_network):
     assert codes == ["Forbidden", "Forbidden", "HTTPStatusError"]
 
 
+def test_a_bot_check_is_a_refusal_and_never_requested(no_network):
+    # intew.de, Dec 2026: Anubis answered 200 here and its page was stored as four jobs.
+    from jobsearch.sources.http import Forbidden
+
+    requests = []
+
+    def handle(request):
+        requests.append(request.url.path)
+        if request.url.path == "/karriere/a/":
+            check = "/.within.website/?redir=https%3A%2F%2Fexample.org%2Fkarriere%2Fa%2F"
+            return httpx.Response(307, headers={"Location": check})
+        return httpx.Response(200, text="")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            with pytest.raises(Forbidden):
+                await client.get_unconditional("https://example.org/karriere/a/", same_origin=True)
+
+    asyncio.run(run())
+    assert requests == ["/robots.txt", "/karriere/a/"]
+
+
 def test_personio_cooldown_shared_across_tenants_but_robots_are_separate(no_network):
     from jobsearch.sources.http import Throttled
 

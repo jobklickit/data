@@ -23,6 +23,7 @@ from jobsearch.config import settings
 from jobsearch.sources.base import CrawlResult, FeedError, Fetcher, Location
 from jobsearch.sources.http import (
     CrawlDenied,
+    Forbidden,
     MovedAway,
     PlatformBlocked,
     RobotsDisallowed,
@@ -465,7 +466,7 @@ class Generic:
                     continue  # Only a conventional guess; many portals simply have none.
                 if current == seed and not jobs and not queue:
                     raise
-                if isinstance(exc, PlatformBlocked) or (
+                if isinstance(exc, (Forbidden, PlatformBlocked)) or (
                     isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 403
                 ):
                     raise  # The site refused us; don't keep asking for its other pages.

@@ -28,7 +28,8 @@ class RobotsDisallowed(CrawlDenied):
 
 
 class Forbidden(CrawlDenied):
-    """The site answered 403 (here: for its robots.txt): only its owner can let us in.
+    """The site answered 403 (here: for its robots.txt) or with a bot check, which we never
+    solve or work around: only its owner can let us in.
     `failure_code` files a 403 for any other page under the same name."""
 
 
@@ -415,6 +416,8 @@ class PoliteClient:
             response = await self._request_with_retries(url, request_headers, max_bytes)
             if response.status_code in (301, 302, 303, 307, 308):
                 target = safe_url(urljoin(url, response.headers["Location"]))
+                if urlsplit(target).path.startswith("/.within.website/"):  # Anubis
+                    raise Forbidden(f"Bot check instead of the page: {bare_url(url)}")
                 if same_origin and site(target) != origin:
                     await resolve(target)  # A dead target means a dead site, not a move.
                     permanent = response.status_code in (301, 308)

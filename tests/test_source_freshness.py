@@ -173,6 +173,7 @@ def test_a_text_in_another_script_is_foreign():
         ("Registering to", True),
         ("Job Alert!", True),
         ("Kontakt - hannover.de", True),
+        ("Making sure you're not a bot!", True),
         ("Registered Nurse | Night shift", False),
         ("Register your interest – locum veterinary surgeon", False),
         ("Datenschutzbeauftragter (m/w/d)", False),

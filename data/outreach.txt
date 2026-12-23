@@ -7,3 +7,4 @@
 # refused also goes to `make exclude`.
 # No names or addresses of people here; the mail thread is the record.
 https://join.vector.com/  ask  2026-11-30  # robots.txt allows the job pages, but they are empty JavaScript shells and /services/ behind them is disallowed: ask for a feed (XML/JSON) or JobPosting markup
+https://intew.de/  ask  2026-12-23  # robots.txt allows everything, but the Anubis bot check in front of the site refuses our crawler (403 in every crawl from 19 to 22 Dec): ask to allow User-agent OffeneJobsuche there
