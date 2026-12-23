@@ -1,12 +1,12 @@
 """Open jobs as columns in the API's memory: filters, counts and sort orders of a search
 without the database.
 
-The index columns take about 300 bytes a job; any
+The index columns take about 300 bytes a job and its vector 432; any
 combination of filters is a few array operations. PostgreSQL stays the only datastore: it
-answers keyword matches, exact vector distances and the rows of the page shown.
+answers keyword matches and the rows of the page shown.
 
-ponytail: a reload reads every open job again (seconds); load only jobs seen since the last
-one if that gets too slow.
+ponytail: a reload reads every open job again, so keep_fresh spaces reloads by what they
+cost; load only jobs seen since the last one if that makes new jobs wait too long.
 """
 
 import ctypes
@@ -37,11 +37,11 @@ from jobsearch.title_groups import display_groups
 
 logger = logging.getLogger(__name__)
 
-# A meaning search compares bits first: the WIDE jobs with the fewest differing sign bits,
-# of those the SHORTLIST that score best against the query's real values. Only the shortlist
-# is compared exactly, in PostgreSQL. Measured on 133k jobs, 12 queries: 95 of the true
-# top 100 and 650 of the top 1000 are in the shortlist (bits without the mean: 32 and 193).
-WIDE, SHORTLIST = 8000, 2000
+# A meaning search compares bits first, then the vectors of the WIDE jobs with the fewest
+# differing sign bits. Vectors are kept as int8 here: comparing 2000 in PostgreSQL took
+# thousands of scattered page reads a search. Measured on 133k jobs, 40 queries: 98 of the
+# true top 100 are found and 97 % of the top 1000 (91 and 64 % with those 2000).
+WIDE = 32000
 CHUNK = 5000
 NEVER = np.iinfo(np.int64).min
 # Words a title filter finds in every spelling: "PhD" also in "Ph.D.", "Postdoc" in "Post-Doc".
@@ -69,17 +69,10 @@ NUMBERS = text("SELECT uuid_send(job_id), n FROM job_search")
 # from disk once more); rows of closed jobs find no row here and are dropped.
 LOCATIONS = text("SELECT uuid_send(job_id), lat, lon, region FROM job_locations")
 ATTRIBUTES = text("SELECT uuid_send(job_id), code, status FROM job_attributes")
-# A few percent of the pages; the whole table when it is too small to sample.
-# REPEATABLE: the same sample, so the same results, after every restart.
-MEAN = text("""
-    SELECT coalesce(
-        (SELECT avg(embedding) FROM job_embeddings TABLESAMPLE SYSTEM (5) REPEATABLE (0)
-         WHERE model_key = :key),
-        (SELECT avg(embedding) FROM job_embeddings WHERE model_key = :key))::real[]
-""")
-BITS = """
-    SELECT uuid_send(job_id), content_hash,
-           binary_quantize(embedding - cast(:mean AS vector))::text
+# Which boards list a job, for the publisher cap (search.publisher_groups).
+SOURCES = text("SELECT uuid_send(job_id), company_id FROM job_sources")
+VECTORS = """
+    SELECT uuid_send(job_id), content_hash, vector_send(embedding)
     FROM job_embeddings WHERE model_key = :key
 """
 
@@ -104,6 +97,19 @@ def halves(ids: bytes) -> tuple[np.ndarray, np.ndarray]:
 def pack(values: np.ndarray) -> np.ndarray:
     """Sign bits of centred vectors, as 64-bit words."""
     return np.packbits(values > 0, axis=-1).view(np.uint64)
+
+
+def quantized(vectors: np.ndarray) -> np.ndarray:
+    """Vectors as int8, each scaled to its own largest value. Cosines stay within about
+    0.0005 of the stored vectors'; the scale itself drops out of them."""
+    largest = np.abs(vectors).max(axis=1, keepdims=True)
+    return np.rint(vectors / np.maximum(largest, 1e-30) * 127).astype(np.int8)
+
+
+def unit(lines: np.ndarray) -> np.ndarray:
+    """int8 vectors as floats of length one."""
+    values = lines.astype(np.float32)
+    return values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
 
 
 class Index:
@@ -155,10 +161,14 @@ class Index:
     region: np.ndarray  # German state code or ""
     has_location: np.ndarray
     has_point: np.ndarray
-    # Meaning search: sign bits of (embedding - mean); mean is None without vectors.
-    bits: np.ndarray
-    has_vector: np.ndarray
-    mean: np.ndarray | None
+    source_row: np.ndarray  # one entry per job_sources row: the job, and the board listing it
+    source_board: np.ndarray
+    # Meaning search. Vectors and their bits are shared by successive indexes, so a reload
+    # needs no second copy: `line` says where a job's are, -1 without a current vector.
+    line: np.ndarray
+    vectors: np.ndarray  # int8, see quantized
+    bits: np.ndarray  # signs of (vector - mean)
+    mean: np.ndarray | None  # None without vectors
     # Filled while serving: sort orders, resolved place names, text filter matches.
     orders: dict[str, np.ndarray]
     origins: dict[str, tuple[float, float]]
@@ -303,18 +313,21 @@ class Index:
             self.orders[sort] = np.lexsort(keys).astype(np.int32)
         return self.orders[sort]
 
-    def nearest(self, vector: list[float], rows: np.ndarray, limit=SHORTLIST) -> np.ndarray:
-        """Of these rows, the `limit` most likely closest to the query vector; all of them
-        when the exact comparison can take them."""
-        rows = rows[self.has_vector[rows]]
-        if len(rows) <= SHORTLIST or self.mean is None:
-            return rows
-        centred = (np.asarray(vector, np.float32) - self.mean)[: self.bits.shape[1] * 64]
-        differing = np.bitwise_count(self.bits[rows] ^ pack(centred)).sum(axis=1)
-        if len(rows) > WIDE:
+    def nearest(self, vector, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Of these rows, the WIDE most likely closest to the query vector (all of them when
+        there are no more), and their cosine similarities to it."""
+        rows = rows[self.line[rows] >= 0]
+        if self.mean is None or not len(rows):
+            return rows[:0], np.empty(0, np.float32)
+        query = np.asarray(vector, np.float32)
+        query = query / np.linalg.norm(query)
+        words = self.bits.shape[1]
+        if len(rows) > WIDE and words:
+            signs = pack((query - self.mean)[: words * 64])
+            differing = np.bitwise_count(self.bits[self.line[rows]] ^ signs).sum(axis=1)
             rows = rows[np.argpartition(differing, WIDE)[:WIDE]]
-        signs = np.unpackbits(self.bits[rows].view(np.uint8), axis=1).astype(np.float32) * 2 - 1
-        return rows[np.argpartition(-(signs @ centred), limit)[:limit]]
+        batches = [self.line[rows[at : at + CHUNK]] for at in range(0, len(rows), CHUNK)]
+        return rows, np.concatenate([unit(self.vectors[lines]) @ query for lines in batches])
 
 
 def collated(db: Session, values) -> dict:
@@ -506,6 +519,13 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.has_location = ix.flag(ix.location_row)
     ix.has_point = ix.flag(ix.location_row[~np.isnan(ix.lat)])
 
+    listed, boards = [np.empty(0, np.int32)], [np.empty(0, np.int32)]
+    for c in chunks(db, SOURCES):
+        rows = ix.rows_of(*halves(b"".join(c[0])))
+        listed.append(rows[rows >= 0])
+        boards.append(np.array(c[1], np.int32)[rows >= 0])
+    ix.source_row, ix.source_board = np.concatenate(listed), np.concatenate(boards)
+
     statuses, status_codes, status_rows = Codes(), [], []
     for c in chunks(db, ATTRIBUTES):
         rows = ix.rows_of(*halves(b"".join(c[0])))
@@ -513,50 +533,72 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         status_rows.append(rows[rows >= 0])
     ix.attributes = grouped(statuses, status_codes, status_rows)
 
-    load_bits(db, ix, previous)
+    load_vectors(db, ix, previous)
     logger.info("Search index: %d jobs in %.1f s", count, time.monotonic() - started)
     return ix
 
 
-def load_bits(db: Session, ix: Index, previous: Index | None) -> None:
+def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
+    """The vector of each job's current content. Lines `previous` uses for the same content
+    are kept; others go to lines it does not use, because searches still read them there."""
     config = settings()
-    words = config.embedding_dimensions // 64
-    ix.bits = np.zeros((ix.count, words), np.uint64)
-    ix.has_vector = np.zeros(ix.count, bool)
+    dimensions, words = config.embedding_dimensions, config.embedding_dimensions // 64
+    ix.line = np.full(ix.count, -1, np.int32)
+    ix.vectors = np.zeros((0, dimensions), np.int8)
+    ix.bits = np.zeros((0, words), np.uint64)
+    ix.mean = None
     parameters: dict = {"key": config.model_key}
-    statement = BITS
+    statement = VECTORS
+    taken = np.empty(0, np.int32)
     if previous is not None and previous.mean is not None and previous.count:
         # Stored bits and query bits must share one mean, so it stays for the process's life.
-        ix.mean = previous.mean
+        ix.mean, ix.vectors, ix.bits = previous.mean, previous.vectors, previous.bits
         old = previous.rows_of(ix.high, ix.low)
-        kept = (old >= 0) & previous.has_vector[old] & (previous.content[old] == ix.content)
-        ix.bits[kept], ix.has_vector[kept] = previous.bits[old[kept]], True
+        kept = (old >= 0) & (previous.content[old] == ix.content)
+        ix.line[kept] = previous.line[old[kept]]
+        taken = previous.line[previous.line >= 0]
         statement += " AND job_id = ANY (:ids)"
-        parameters["ids"] = ix.ids(np.flatnonzero(~kept))
-    else:
-        mean = db.execute(MEAN, {"key": config.model_key}).scalar() if words else None
-        ix.mean = None if mean is None else np.array(mean, np.float32)
-    if ix.mean is None:
-        return  # no vectors stored (or SEMANTIC_SEARCH's model never ran)
-    parameters["mean"] = "[" + ",".join(map(str, ix.mean.tolist())) + "]"
+        parameters["ids"] = ix.ids(np.flatnonzero(ix.line < 0))
+    unused = np.ones(len(ix.vectors), bool)
+    unused[taken] = False
+    free = np.flatnonzero(unused)
+    missing = int((ix.line < 0).sum())
+    if missing > len(free):
+        # Room for a quarter more jobs: memory never written to costs nothing.
+        size = len(ix.vectors)
+        more = missing - len(free) + max(ix.count // 4, CHUNK)
+        vectors = np.zeros((size + more, dimensions), np.int8)
+        bits = np.zeros((size + more, words), np.uint64)
+        vectors[taken], bits[taken] = ix.vectors[taken], ix.bits[taken]
+        ix.vectors, ix.bits = vectors, bits
+        free = np.concatenate([free, np.arange(size, size + more)])
+    used = 0
     for c in chunks(db, text(statement), parameters):
         rows = ix.rows_of(*halves(b"".join(c[0])))
         # Only a vector of the job's current content counts (a stale one waits for the crawl).
         current = rows >= 0
         current[current] = (
-            np.array([hash(content) for content in c[1]])[current] == (ix.content[rows[current]])
+            np.array([hash(content) for content in c[1]])[current] == ix.content[rows[current]]
         )
-        bits = pack(
-            np.frombuffer("".join(c[2]).encode(), np.uint8).reshape(len(rows), -1)[:, : words * 64]
-            == ord("1")
-        )
-        ix.bits[rows[current]], ix.has_vector[rows[current]] = bits[current], True
+        # vector_send: two 16-bit integers, then big-endian floats.
+        sent = np.frombuffer(b"".join(c[2]), np.uint8).reshape(len(rows), -1)[current, 4:]
+        lines = free[used : used + len(sent)]
+        ix.vectors[lines] = quantized(np.ascontiguousarray(sent).view(">f4").astype(np.float32))
+        ix.line[rows[current]] = lines
+        used += len(sent)
+    new = free[:used]
+    batches = [new[start : start + CHUNK] for start in range(0, used, CHUNK)]
+    if ix.mean is None and used:
+        ix.mean = sum(unit(ix.vectors[lines]).sum(axis=0) for lines in batches) / np.float32(used)
+    for lines in batches:
+        ix.bits[lines] = pack((unit(ix.vectors[lines]) - ix.mean)[:, : words * 64])
 
 
 # The index the API serves from, replaced as a whole by keep_fresh. Elsewhere (tests, the
 # command line) there is none and every search loads its own, exact and slow.
 _serving: Index | None = None
 _starting = False  # the API runs and has not finished its first load
+_load_seconds = 0.0  # what the last load took
 
 
 class Loading(Exception):
@@ -603,14 +645,16 @@ def refresh() -> None:
     keeps the previous index."""
     from jobsearch.db import session
 
-    global _serving, _seen
+    global _serving, _seen, _load_seconds
     try:
         with session() as db:
             now = fingerprint(db)
             if _serving is None and (cached := from_cache()) is not None:
                 _serving, _seen = cached, now
             elif _serving is None or now != _seen:
+                started = time.monotonic()
                 _serving, _seen = load(db, _serving), now
+                _load_seconds = time.monotonic() - started
                 to_cache(_serving)
         release()
     except Exception:
@@ -673,13 +717,17 @@ def start(stop: threading.Event) -> None:
 
 
 def keep_fresh(stop: threading.Event) -> None:
-    """Reload whenever the data changed, checked every index_refresh_seconds. A job appears
-    in searches at most that much later than it was stored; a closed one is dropped at once
-    when its page is read."""
+    """Reload whenever the data changed, checked every index_refresh_seconds, or less often
+    when reloads are slow: they take at most a tenth of the time. A load reads whole tables;
+    during a crawl that kept a small server's disk busy and its page cache cold for searches.
+    A job appears in searches at most that much later than it was stored; a closed one is
+    dropped at once when its page is read."""
     global _serving, _seen, _starting
     refresh()
     # A failed first load is tried again soon, not after the full interval.
-    while not stop.wait(settings().index_refresh_seconds if _serving else 15):
+    while not stop.wait(
+        max(settings().index_refresh_seconds, 9 * _load_seconds) if _serving else 15
+    ):
         refresh()
     _serving = _seen = None
     _starting = False

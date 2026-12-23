@@ -109,7 +109,7 @@ def test_fusion_rewards_agreement_and_retains_explanations(monkeypatch):
     found = np.full(3, np.nan)
     monkeypatch.setattr(search_module, "by_meaning", lambda *_: (np.array([0, 2]), found))
     monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1, 2]))
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     ranking = search_module.rank(db, MagicMock(), SearchFilters(q="x"), ix=ix)
     assert ranking.rows[0] == 2
     assert ranking.explanation(2)["vector_rank"] == 2
@@ -124,7 +124,7 @@ def test_fusion_ties_have_stable_job_id_order(monkeypatch):
     found = np.full(2, np.nan)
     monkeypatch.setattr(search_module, "by_meaning", lambda *_: (np.array([0]), found))
     monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1]))
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     ranking = search_module.rank(db, MagicMock(), SearchFilters(q="x"), ix=ix)
     assert ranking.ids() == [first, second]
 
@@ -590,7 +590,7 @@ def test_an_employer_searched_by_name_goes_first_despite_the_publisher_cap(monke
     everything = np.arange(ix.count)
     monkeypatch.setattr(search_module, "by_words", lambda *_: everything.copy())
     monkeypatch.setattr(
-        search_module, "publisher_groups", lambda db, ids: dict.fromkeys(ix.ids(own), "hela")
+        search_module, "publisher_groups", lambda ix, rows: dict.fromkeys(own, "hela")
     )
 
     def rows(q, **filters):
@@ -606,30 +606,23 @@ def test_an_employer_searched_by_name_goes_first_despite_the_publisher_cap(monke
 
 
 def test_each_alternative_places_its_own_best_jobs_first():
-    db, ix = MagicMock(), MagicMock(count=5, id_rank=np.arange(5))
-    ix.nearest.return_value = np.arange(5)
-    ix.ids.return_value = [uuid4() for _ in range(5)]
-    # Position in the shortlist, distance to A, distance to B. A scores higher throughout.
-    db.execute.return_value.all.return_value = [
-        (1, 0.10, 0.30),
-        (2, 0.11, 0.30),
-        (3, 0.12, 0.30),
-        (4, 0.30, 0.16),
-        (5, 0.19, 0.17),  # second for B; too far from A to take a place there
-    ]
+    ix = MagicMock(count=5, id_rank=np.arange(5))
+    # A's similarities are higher throughout. Job 4 is second for B, and too far from A to
+    # take a place there.
+    similarities = {"A": [0.90, 0.89, 0.88, 0.70, 0.81], "B": [0.70, 0.70, 0.70, 0.84, 0.83]}
+    ix.nearest.side_effect = lambda term, rows: (rows, np.array(similarities[term])[rows])
     encoder = MagicMock()
-    encoder.query.side_effect = lambda term: [float(len(term))]
-    args = (db, ix, encoder, ["A", "B"], np.ones(5, bool), 0.82)
+    encoder.query.side_effect = lambda term: term
+    args = (ix, encoder, ["A", "B"], np.ones(5, bool), 0.82)
     rows, similarity = search_module.semantic_matches(*args)
     assert rows.tolist() == [0, 3, 1, 4, 2]
     assert similarity[[0, 3, 4]] == pytest.approx([0.90, 0.84, 0.83])
-    # One query however many alternatives, and more than five share five vectors.
-    db.execute.assert_called_once()
+    # More than five alternatives share five vectors.
     encoder.query.reset_mock()
-    db.execute.return_value.all.return_value = []
-    search_module.semantic_matches(db, ix, encoder, list("abcdefg"), np.ones(5, bool), 0.82)
+    ix.nearest.side_effect = lambda term, rows: (rows[:0], np.empty(0))
+    rows, _ = search_module.semantic_matches(ix, encoder, list("abcdefg"), np.ones(5, bool), 0.82)
     asked = [call.args[0] for call in encoder.query.call_args_list]
-    assert asked == ["a b", "c d", "e", "f", "g"]
+    assert asked == ["a b", "c d", "e", "f", "g"] and not len(rows)
 
 
 def test_title_filters_find_every_spelling_of_phd_and_postdoc():
@@ -781,31 +774,42 @@ def test_sort_orders_put_missing_values_last_and_break_ties_by_id(monkeypatch):
     assert order("last_seen")[-1] == 1
 
 
-def test_meaning_shortlist_holds_the_truly_nearest_jobs():
-    rng = np.random.default_rng(0)
-    count, config = 3 * index.SHORTLIST, search_module.settings()
-    db, ix = an_index(*[{}] * count)
-    drift = rng.normal(size=config.embedding_dimensions)  # what all job vectors share
-    vectors = rng.normal(size=(count, config.embedding_dimensions)) + 3 * drift
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+def given_vectors(ix, vectors):
+    """Put the vectors into the index, a line per job."""
+    ix.line, ix.vectors = np.arange(len(vectors), dtype=np.int32), index.quantized(vectors)
     ix.mean = vectors.mean(axis=0).astype(np.float32)
-    ix.bits, ix.has_vector = index.pack(vectors - ix.mean), np.ones(count, bool)
-    ix.has_vector[7] = False
-    query = vectors[7] + 0.3 * rng.normal(size=config.embedding_dimensions)
-    nearest = np.argsort(-(vectors @ query))
-    nearest = nearest[nearest != 7][:20]
-    shortlist = ix.nearest(query.tolist(), np.arange(count))
-    assert len(shortlist) == index.SHORTLIST and 7 not in shortlist  # no vector, never listed
-    assert set(nearest.tolist()) <= set(shortlist.tolist())
-    # A filter that leaves few jobs: all of them are compared exactly.
-    assert ix.nearest(query.tolist(), np.arange(50)).tolist() == [*range(7), *range(8, 50)]
+    ix.bits = index.pack((vectors - ix.mean)[:, : vectors.shape[1] // 64 * 64])
+
+
+def test_meaning_shortlist_holds_the_truly_nearest_jobs(monkeypatch):
+    monkeypatch.setattr(index, "WIDE", 2000)
+    rng = np.random.default_rng(0)
+    count, dimensions = 6000, search_module.settings().embedding_dimensions
+    _, ix = an_index(*[{}] * count)
+    drift = rng.normal(size=dimensions)  # what all job vectors share
+    vectors = rng.normal(size=(count, dimensions)) + 3 * drift
+    alike = rng.choice(np.arange(50, count), 20, replace=False)
+    vectors[alike] = vectors[7] + rng.normal(size=(20, dimensions))
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    given_vectors(ix, vectors)
+    ix.line[7] = -1
+    query = vectors[7] + 0.005 * rng.normal(size=dimensions)
+    query /= np.linalg.norm(query)
+    exact = vectors @ query
+    rows, similarity = ix.nearest(query.tolist(), np.arange(count))
+    assert len(rows) == index.WIDE and 7 not in rows  # no vector, never listed
+    assert set(alike.tolist()) <= set(rows.tolist())
+    # int8 keeps the similarity of the stored vectors.
+    np.testing.assert_allclose(similarity, exact[rows], atol=1e-3)
+    # A filter that leaves few jobs: all of them are compared.
+    assert ix.nearest(query, np.arange(50))[0].tolist() == [*range(7), *range(8, 50)]
 
 
 def test_keyword_only_search_runs_without_an_encoder_or_vector_query(monkeypatch):
     db, ix = an_index({}, {})
     monkeypatch.setattr(search_module, "by_meaning", MagicMock(side_effect=AssertionError))
     monkeypatch.setattr(search_module, "by_words", lambda *_: np.array([1]))
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     ranking = search_module.rank(db, None, SearchFilters(q="Pflege"), ix=ix)
     assert ranking.rows.tolist() == [1]
     assert ranking.explanation(1)["text_rank"] == 1
@@ -815,13 +819,12 @@ def test_publisher_cap_spreads_the_top_and_keeps_every_job():
     from jobsearch.search import publisher_groups, spread_publishers
 
     # Jobs 0-5 from publisher A (boards 1 and 2 are aliases: job 0 is on both), 6-14 others.
-    class FakeDb:
-        def execute(self, _):
-            return [(0, 1), (0, 2), *((j, 1 if j % 2 else 2) for j in range(1, 6))] + [
-                (j, 100 + j) for j in range(6, 15)
-            ]
-
-    groups = publisher_groups(FakeDb(), list(range(15)))
+    _, ix = an_index(*[{}] * 16)
+    listed = [(0, 1), (0, 2), *((j, 1 if j % 2 else 2) for j in range(1, 6))]
+    listed += [(j, 100 + j) for j in range(6, 16)]
+    ix.source_row, ix.source_board = np.array(listed).T
+    groups = publisher_groups(ix, list(range(15)))
+    assert sorted(groups) == list(range(15))  # job 15 was not asked for
     assert len({groups[j] for j in range(6)}) == 1  # aliases merged into one publisher
     ranked = [(j, {}) for j in range(15)]
     spread = spread_publishers(ranked, groups, cap=2)
@@ -857,7 +860,7 @@ def test_combined_searches_are_or_merged_and_name_their_sources(monkeypatch):
     lists = {"A": [0, 1], "B": [2, 1]}
     monkeypatch.setattr(index, "current", lambda db: ix)
     monkeypatch.setattr(search_module, "rank", lambda db, enc, f, ix: Ranking(ix, lists[f.q]))
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     merged = rank_many(db, None, [SearchFilters(q="A"), SearchFilters(q="B")], "relevance")
     order = merged.rows.tolist()
     assert order[0] == 1  # found by both searches
@@ -914,13 +917,13 @@ def test_similar_jobs_use_source_vector_after_exclusions(monkeypatch):
     db.execute.side_effect = None
     db.execute.return_value.one_or_none.return_value = ("Senior DevOps Engineer", [0.1, 0.2])
 
-    def closest(db, ix, vector, passing, floor):
+    def closest(ix, vector, passing, floor):
         assert vector == [[0.1, 0.2]] and floor == 0.84
         assert np.flatnonzero(passing).tolist() == [2, 3, 5]
         return np.array([5, 2, 3]), np.array([np.nan, np.nan, 0.89, 0.88, np.nan, 0.89])
 
     monkeypatch.setattr(search_module, "by_meaning", closest)
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     encoder = MagicMock()
     ranked = search_module.rank(
         db,
@@ -946,7 +949,7 @@ def test_similar_jobs_missing_vector_uses_normalized_title(monkeypatch):
         return np.array([1])
 
     monkeypatch.setattr(search_module, "by_words", words)
-    monkeypatch.setattr(search_module, "publisher_groups", lambda db, ids: {})
+    monkeypatch.setattr(search_module, "publisher_groups", lambda ix, rows: {})
     result = search_module.rank(db, MagicMock(), SearchFilters(similar_to=source), ix=ix)
     assert result.rows.tolist() == [1]
     assert result.explanation(1)["text_rank"] == 1
@@ -966,16 +969,16 @@ def test_generic_title_and_year_do_not_imply_occupational_similarity():
 def test_personalization_only_reorders_filtered_results_with_vectors():
     from jobsearch.preferences import personalize, preference_vector
 
-    liked, rejected = uuid4(), uuid4()
+    liked, rejected, closed = uuid4(), uuid4(), uuid4()
     votes = {liked: 1, rejected: -1}
     examples = [(liked, [2, 0]), (rejected, [0, 3])]
     np.testing.assert_allclose(preference_vector(examples, votes), [1, -0.6])
     assert preference_vector([(liked, [0, 0])], votes) is None
-    db, ix = an_index({}, {}, {}, {})
+    _, ix = an_index({}, {}, {}, {}, {"id": liked}, {"id": rejected})
+    given_vectors(ix, np.array([[0, 1], [1, 0], [1, 0], [1, 0], [2, 0], [0, 3]], float))
+    ix.line[2] = -1
     ranking = search_module.Ranking(ix, [0, 2, 3])
-    first, _, last = ranking.ids()
-    db.execute.side_effect = [examples, [(first, 1.2), (last, 0.1)]]
-    personalize(db, ranking, votes)
+    personalize(ranking, {**votes, closed: 1})  # a job no longer open has no say
     assert ranking.rows.tolist() == [3, 2, 0]
     assert ranking.explanation(3)["preference_move"] == 2
     assert ranking.explanation(0)["preference_move"] == -2
@@ -1087,3 +1090,15 @@ def test_variant_labels_survive_characters_whose_lowercase_is_longer():
     members = [dict(title="Berlin Büro"), dict(title="Mitarbeiter Berlin Büro")]
     title_groups.label_variants(members)
     assert "title_variant" not in members[0]
+
+
+def test_slow_index_reloads_are_spaced_out(monkeypatch):
+    monkeypatch.setattr(index, "refresh", lambda: None)
+    monkeypatch.setattr(index, "settings", lambda: SimpleNamespace(index_refresh_seconds=600))
+    stop = MagicMock()
+    stop.wait.return_value = True
+    for serving, seconds, pause in ((object(), 5, 600), (object(), 120, 1080), (None, 0, 15)):
+        monkeypatch.setattr(index, "_serving", serving)
+        monkeypatch.setattr(index, "_load_seconds", seconds)
+        index.keep_fresh(stop)
+        stop.wait.assert_called_with(pause)

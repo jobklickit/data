@@ -28,25 +28,40 @@ flowchart TD
 
 ## Search index in memory
 
-The API process keeps one compact copy of what filters and
-sort orders need ([`index.py`](../src/jobsearch/index.py), about 300 bytes a job): flags,
+The API process keeps one compact copy of what filters, sort orders and meaning searches
+need ([`index.py`](../src/jobsearch/index.py), about 730 bytes a job): flags,
 dates, codes for employer and place, workplace coordinates, attribute statuses, lowercased
-titles and one sign bit per embedding dimension. Any filter combination, its count and
-its order are array operations on that copy. PostgreSQL remains the only datastore and
-still answers three things per search:
+titles, the boards that list a job, and its embedding as int8 values and sign bits. Any filter
+combination, its count and its order are array operations on that copy, and so is the
+comparison of embeddings. PostgreSQL remains the only datastore and still answers two things
+per search:
 
 - keyword matches and their rank, from `job_search` (one narrow row per open job, kept by
   a trigger on `jobs`), returned as small integers;
-- exact cosine distances for the 2,000 jobs a meaning search shortlists by sign bits;
 - the rows of the page shown, by primary key.
 
 The copy is loaded in the background when the API starts (searches answer 503 until it is
 there; the health check does not wait for it) and reloaded when the indexed tables
-changed, checked every `INDEX_REFRESH_SECONDS` (default 600). A stored job is
-searchable at most that much later; a closed job disappears at once, because the page is
-read from `jobs`. Vector bits are centred on the corpus mean, taken once per process, and
-reused across reloads for unchanged jobs. Tests and the command line keep no copy: each
-search loads its own.
+changed, checked every `INDEX_REFRESH_SECONDS` (default 600). A reload reads whole tables
+(1.2 GB at 440k jobs), so when it is slow the next one waits longer: reloads take at most a
+tenth of the time. A stored job is searchable at most that much later; a closed job
+disappears at once, because the page is read from `jobs`. Vector bits are centred on the
+corpus mean, taken once per process. Vectors are reused across reloads for unchanged jobs,
+in place, so a reload needs no second copy of them. Tests and the command line keep no copy:
+each search loads its own.
+
+### Few reads, and several at once
+
+On a server with 1 GB for PostgreSQL most pages a search needs come from disk, at about 3 ms
+each while a crawl writes. So a search reads little and does not wait for one page at a time:
+
+- A phrase is looked up by its words, and only jobs that nothing else confirms have their
+  full-text vector read to check the order. Title ranks come from an index of their own.
+- `search.EAGER` makes PostgreSQL use several workers for these reads, up to the tables'
+  `parallel_workers`; `io_workers` in `compose.yaml` does the same for the pages of a match.
+
+Measured in December 2026 on 440k jobs with an empty cache and 3 ms a read: "Kubernetes" took
+43 s before and 6 s after. The keyword results of 120 searches were the same.
 
 ## Schema and generated migrations
 
@@ -135,9 +150,9 @@ E5-small is a baseline, not an established winner for German job retrieval.
 
 Search applies eligibility and user filters before both retrieval branches:
 
-1. Vector retrieval shortlists the filtered jobs by the sign bits of their embeddings (in
-   memory, see above) and ranks the 2,000 shortlisted by exact pgvector cosine distance; with
-   fewer filtered jobs all are compared exactly. On 133k jobs the shortlist held 95 of the
+1. Vector retrieval shortlists 32,000 of the filtered jobs by the sign bits of their embeddings
+   and ranks them by the cosine of their int8 embeddings, all in memory (see above). The
+   cosines are within 0.001 of the stored vectors'. On 133k jobs this found 98 of the
    true top 100 on average. Meaning-only matches must reach `min_similarity` (default 0.82,
    user-adjustable); keyword matches always count.
 2. German `tsvector`/`websearch_to_tsquery` retrieval ranks with `ts_rank_cd`, weighting
@@ -149,7 +164,7 @@ Search applies eligibility and user filters before both retrieval branches:
 For explicit alternatives separated by `oder` or `OR`, relevance sorting puts full-text
 matches ahead of semantic-only matches before publisher diversification. Full text
 accepts any alternative. Semantic retrieval gives each alternative its own vector and
-its share of the 2,000 shortlisted jobs, compared in one query. A job counts when it
+shortlist. A job counts when it
 reaches `min_similarity` for any of them, shows its best similarity and is ordered by
 its best rank among them, because scores of different terms are not comparable. Beyond
 five alternatives, neighbors share a vector to bound inference work. Averaging the

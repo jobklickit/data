@@ -555,6 +555,42 @@ def test_text_filters_match_titles_literally_and_descriptions_by_whole_words(db)
     assert hits("description", required_text=["der*"]) == set()  # a stop word: nothing, no error
 
 
+def test_keyword_matches_are_those_of_postgres_whichever_way_they_are_read(db):
+    texts = {
+        "title": ("DevOps Engineer", "Docker."),
+        "text": ("Admin", "Wir suchen einen DevOps Engineer."),
+        "apart": ("Admin DevOps", "Als Engineer mit Docker."),
+        "reversed": ("Engineer DevOps", "Senior."),
+        "ruled out": ("DevOps Engineer", "Kein Senior."),
+        "docker": ("Admin", "Docker und Kubernetes."),
+    }
+    names = {
+        add_job(db, source_id=name, title=title, description=description).id: name
+        for name, (title, description) in texts.items()
+    }
+    expected = {
+        '"DevOps Engineer"': {"title", "text", "ruled out"},
+        'Kubernetes oder "DevOps Engineer"': {"title", "text", "ruled out", "docker"},
+        '"DevOps Engineer" -Senior': {"title", "text"},
+        'Admin -"DevOps Engineer"': {"apart", "docker"},
+        'Docker "DevOps Engineer"': {"title"},
+        "DevOps-Engineer": set(),
+        '"DevOps Engineer oder Docker': set(),
+        "und": set(),
+    }
+    for query, found in expected.items():
+        hits = search(db, None, SearchFilters(q=query), mode="keyword")["results"]
+        assert {names[hit["id"]] for hit in hits} == found, query
+        plain = db.scalars(
+            text(
+                "SELECT job_id FROM job_search"
+                " WHERE search_vector @@ websearch_to_tsquery('german', :query)"
+            ),
+            {"query": query.replace(" oder ", " or ")},
+        )
+        assert {names[job_id] for job_id in plain} == found, query
+
+
 def test_the_keyword_table_follows_a_job_through_change_close_reopen_and_delete(db):
     job = add_job(db, title="Ausbildung IT", description="Computer reparieren.")
 
@@ -588,7 +624,7 @@ def test_the_keyword_table_follows_a_job_through_change_close_reopen_and_delete(
     assert row() is None
 
 
-def test_reloading_the_index_follows_changes_and_reuses_unchanged_vector_bits(db):
+def test_reloading_the_index_follows_changes_and_reuses_unchanged_vectors(db):
     import numpy as np
 
     from jobsearch import index
@@ -613,7 +649,7 @@ def test_reloading_the_index_follows_changes_and_reuses_unchanged_vector_bits(db
         row = ix.rows_of(*index.halves(job.id.bytes))[0]
         return None if row < 0 else int(row)
 
-    assert first.has_vector.all() and first.count == 4
+    assert (first.line >= 0).all() and first.count == 4
     # A crawl: one job appears, one changes without a new vector yet, one changes and is
     # embedded again, one closes.
     new, new_vector = embedded("new")
@@ -628,16 +664,20 @@ def test_reloading_the_index_follows_changes_and_reuses_unchanged_vector_bits(db
 
     assert second.count == 4 and at(second, closed) is None
     assert second.mean is first.mean  # stored bits and query bits share one mean
-    assert (second.bits[at(second, same)] == first.bits[at(first, same)]).all()
-    assert second.has_vector[at(second, same)] and not second.has_vector[at(second, edited)]
+    assert second.vectors is first.vectors  # nor is there a second copy of the vectors
+    assert second.line[at(second, same)] == first.line[at(first, same)] >= 0
+    assert second.line[at(second, edited)] == -1
     for job, vector in ((new, new_vector), (redone, redone_vector)):
-        expected = index.pack(np.array(vector, np.float32) - first.mean)
-        assert second.has_vector[at(second, job)]
-        assert (second.bits[at(second, job)] == expected).all()
+        line = second.line[at(second, job)]
+        assert line >= 0 and line not in first.line  # searches may still read the first index
+        exact = np.array([vector], np.float32)
+        assert (second.vectors[line] == index.quantized(exact)[0]).all()
+        close = index.unit(second.vectors[[line]])[0] @ exact[0] / np.linalg.norm(exact)
+        assert close == pytest.approx(1, abs=1e-3)
     # And the reloaded index holds the same jobs and vectors as a fresh one.
     fresh = index.load(db)
     rows = second.rows_of(fresh.high, fresh.low)
-    assert (rows >= 0).all() and (second.has_vector[rows] == fresh.has_vector).all()
+    assert (rows >= 0).all() and ((second.line[rows] >= 0) == (fresh.line >= 0)).all()
 
 
 def test_a_meaning_search_ranks_by_exact_similarity_within_the_filters(db):

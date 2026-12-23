@@ -1,6 +1,9 @@
 services:
   db:
     image: pgvector/pgvector:0.8.7-pg18-bookworm
+    # A search reads thousands of scattered pages. By default three at a time, however slow the
+    # disk; the matches of a common word took 6 s that way at 3 ms a read, and 1.4 s like this.
+    command: ["postgres", "-c", "io_workers=12", "-c", "effective_io_concurrency=32"]
     environment:
       POSTGRES_DB: jobsearch
       POSTGRES_USER: jobsearch

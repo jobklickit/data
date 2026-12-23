@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     near_duplicate_similarity: float = Field(0.985, ge=0.9, le=1)
     query_cache_size: int = Field(512, ge=0, le=10000)
     # How often the API checks whether jobs changed and reloads its in-memory search index
-    # (jobsearch.index): a stored job is searchable at most this much later. 0: no index is
-    # kept and every search loads its own (tests).
+    # (jobsearch.index): a stored job is searchable at most this much later, or nine times what
+    # a reload takes if that is longer. 0: no index is kept and every search loads its own (tests).
     index_refresh_seconds: int = Field(600, ge=0, le=86400)
     rrf_vector_weight: float = Field(1, ge=0)
     rrf_text_weight: float = Field(1, ge=0)

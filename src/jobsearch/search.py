@@ -7,14 +7,14 @@ from uuid import UUID
 
 import numpy as np
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
-from sqlalchemy import Integer, func, literal, literal_column, select, text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy import Integer, Text, cast, column, func, literal, literal_column, select, text
+from sqlalchemy.dialects.postgresql import ARRAY, TSQUERY
 from sqlalchemy.orm import Session, defer
 
 from jobsearch import index
 from jobsearch.attributes import TAXONOMY
 from jobsearch.config import settings
-from jobsearch.db.models import Job, JobEmbedding, JobSearch, JobSource, Place
+from jobsearch.db.models import Job, JobEmbedding, JobSearch, Place
 from jobsearch.embeddings import Encoder
 from jobsearch.index import Index
 from jobsearch.ingestion.geocode import (
@@ -594,7 +594,7 @@ SPREAD_BLOCK = 10  # the cap holds within every 10 ranks
 SPREAD_LIMIT = 1000  # ten pages of 100, the most a search returns
 
 
-def publisher_groups(db: Session, job_ids: list) -> dict:
+def publisher_groups(ix: Index, rows: list[int]) -> dict:
     """Job -> publisher. Boards that list the same job are one publisher: one feed under
     several addresses (m&i's clinics share three softgarden subdomains)."""
     parent: dict = {}
@@ -606,16 +606,17 @@ def publisher_groups(db: Session, job_ids: list) -> dict:
         return board
 
     boards: dict = {}
-    for job_id, board in db.execute(
-        select(JobSource.job_id, JobSource.company_id).where(JobSource.job_id.in_(job_ids))
+    listed = ix.flag(rows)[ix.source_row]
+    for row, board in zip(
+        ix.source_row[listed].tolist(), ix.source_board[listed].tolist(), strict=True
     ):
-        if job_id in boards:
-            parent[find(board)] = find(boards[job_id])
+        if row in boards:
+            parent[find(board)] = find(boards[row])
         else:
-            boards[job_id] = board
+            boards[row] = board
     # ponytail: aliases merge only through jobs among these candidates; a global board-group
     # table refreshed per crawl would catch aliases that never share a candidate.
-    return {job_id: find(board) for job_id, board in boards.items()}
+    return {row: find(board) for row, board in boards.items()}
 
 
 def spread_publishers(ranked: list[tuple], groups: dict, cap: int) -> list[tuple]:
@@ -691,7 +692,7 @@ class Ranking:
         """Reorder: the same jobs, in the order of a sort key over the whole index."""
         self.rows = order[self.index.flag(self.rows)[order]]
 
-    def spread(self, db: Session, first: np.ndarray | None = None) -> None:
+    def spread(self, first: np.ndarray | None = None) -> None:
         """The publisher cap over the first SPREAD_LIMIT ranks (spread_publishers). Jobs of an
         employer searched by name go `first`: the cap spreads them among themselves only."""
         lead = 0
@@ -703,9 +704,9 @@ class Ranking:
         head = self.rows[:SPREAD_LIMIT].tolist()
         if not cap or not head:
             return
-        ids = self.index.ids(head)
-        boards = publisher_groups(db, ids)
-        groups = {row: boards.get(job_id, job_id) for row, job_id in zip(head, ids, strict=True)}
+        boards = publisher_groups(self.index, head)
+        # A job without a known board is its own publisher (board ids are positive).
+        groups = {row: boards.get(row, -1 - row) for row in head}
         ranked: list[tuple] = [(row, {}) for row in head]
         spread = spread_publishers(ranked[:lead], groups, cap)
         spread += spread_publishers(ranked[lead:], groups, cap)
@@ -760,41 +761,24 @@ def hints(ix: Index, filters: SearchFilters, found: int) -> list[str]:
     return notes
 
 
-def by_meaning(db: Session, ix: Index, vectors: list, passing: np.ndarray, floor: float):
+def by_meaning(ix: Index, vectors: list, passing: np.ndarray, floor: float):
     """The SPREAD_LIMIT passing jobs closest in meaning to any of the vectors, and each one's
-    best similarity. The index shortlists by sign bits; PostgreSQL compares the shortlist
-    exactly, never more than SHORTLIST jobs however many vectors there are."""
-    similarity = np.full(ix.count, np.nan)
-    rows = np.flatnonzero(passing)
-    limit = index.SHORTLIST // len(vectors)
-    shortlist = np.unique(np.concatenate([ix.nearest(each, rows, limit) for each in vectors]))
-    if not len(shortlist):
-        return EMPTY, similarity
-    listed = (
-        func.unnest(literal(ix.ids(shortlist), ARRAY(JobEmbedding.job_id.type)))
-        .table_valued("id", with_ordinality="position")
-        .render_derived()
-    )
-    distances = [JobEmbedding.embedding.cosine_distance(each) for each in vectors]
-    found = db.execute(
-        select(listed.c.position, *distances)
-        .join(JobEmbedding, JobEmbedding.job_id == listed.c.id)
-        .where(JobEmbedding.model_key == settings().model_key, func.least(*distances) <= 1 - floor)
-    ).all()
-    if not found:
-        return EMPTY, similarity
-    positions, *columns = zip(*found, strict=True)
-    rows = shortlist[np.array(positions) - 1]
-    away = np.array(columns, float)  # a line per vector
+    best similarity. Reads nothing from the database."""
     # Each vector ranks the jobs it finds, and a job keeps its best place. Similarities of
     # different terms are not comparable: by the highest one, "Elektrophysiologie" (0.85 for
     # any Elektroniker) would fill the page before the first job for "Parkinson" (0.83).
-    place = np.array([np.searchsorted(np.sort(line), line) for line in away])
-    place[away > 1 - floor] = len(rows)
-    closest = away.min(axis=0)
-    nearest = np.lexsort((ix.id_rank[rows], closest, place.min(axis=0)))[:SPREAD_LIMIT]
-    similarity[rows[nearest]] = 1 - closest[nearest]
-    return rows[nearest], similarity
+    place, closest = np.full(ix.count, ix.count), np.full(ix.count, -np.inf)
+    rows = np.flatnonzero(passing)
+    for vector in vectors:
+        near, cosines = ix.nearest(vector, rows)
+        near, cosines = near[cosines >= floor], cosines[cosines >= floor]
+        place[near] = np.minimum(place[near], np.searchsorted(np.sort(-cosines), -cosines))
+        closest[near] = np.maximum(closest[near], cosines)
+    found = np.flatnonzero(place < ix.count)
+    found = found[np.lexsort((ix.id_rank[found], -closest[found], place[found]))][:SPREAD_LIMIT]
+    similarity = np.full(ix.count, np.nan)
+    similarity[found] = closest[found]
+    return found, similarity
 
 
 # Only standalone operators outside double-quoted phrases.
@@ -802,11 +786,81 @@ OR_OPERATOR = re.compile(r'\s+(?:oder|or)\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', re.I)
 MAX_SEMANTIC_TERMS = 5
 
 
-def semantic_matches(db, ix, encoder, terms, passing, floor):
+def semantic_matches(ix, encoder, terms, passing, floor):
     # Bound inference work for long lists without dropping any terms: neighbours share a vector.
     if len(terms) > MAX_SEMANTIC_TERMS:
         terms = [" ".join(some) for some in np.array_split(terms, MAX_SEMANTIC_TERMS)]
-    return by_meaning(db, ix, [encoder.query(term) for term in terms], passing, floor)
+    return by_meaning(ix, [encoder.query(term) for term in terms], passing, floor)
+
+
+# A search reads some thousand scattered pages. One after the other they take seconds on a disk
+# busy with a crawl (3 ms each), so several workers read at once: as many as the tables allow
+# (parallel_workers). The planner uses them for so few rows only when told that a row is
+# expensive; it does not count the reads of out-of-line vectors either.
+EAGER = text("""
+    SELECT set_config(name, value, true) FROM (VALUES
+        ('max_parallel_workers_per_gather', '4'), ('cpu_tuple_cost', '10'),
+        ('parallel_setup_cost', '0'), ('parallel_tuple_cost', '0')
+    ) AS setting (name, value)
+""")  # until the end of the transaction
+
+
+# "DevOps Engineer" as a tsquery: 'devops' <-> 'engine'.
+PHRASE = re.compile(r"<(?:-|\d+)>")
+
+
+def numbers(db: Session, *where) -> set[int]:
+    return set(db.scalar(select(func.array_agg(JobSearch.n)).where(*where)) or [])
+
+
+def word_matches(db: Session, query: str) -> tuple[set[int], dict[int, float]]:
+    """The numbers of all jobs that match a websearch query, and the title rank of those that
+    match it by title, employer and place alone; it is 0 for the others.
+
+    The full-text index knows the words of a job but not their order. Asked for a phrase,
+    PostgreSQL reads the whole search_vector (~4 KB, out of line) of every job that has the
+    words, and of any other match beside one on disk: 900 MB for "Kubernetes or Docker or
+    "DevOps Engineer"" at 440k jobs. So a phrase's words are looked up without their order,
+    and only jobs nothing else has confirmed are read."""
+    parts = OR_OPERATOR.split(query)
+    whole, *parsed = db.scalars(
+        select(cast(func.websearch_to_tsquery("german", column("q")), Text))
+        .select_from(
+            func.unnest(literal([query, *parts], ARRAY(Text)))
+            .table_valued("q", with_ordinality="position")
+            .render_derived()
+        )
+        .order_by(column("position"))
+    )
+    parsed = [part for part in parsed if part]
+    if " | ".join(parsed) != whole:  # an unbalanced quotation mark
+        parsed = [whole]
+    tsquery = cast(literal(whole), TSQUERY)
+    listed, ranks = db.execute(
+        select(
+            func.array_agg(JobSearch.n),
+            func.array_agg(func.ts_rank_cd(JobSearch.title_vector, tsquery)),
+        ).where(JobSearch.title_vector.op("@@")(tsquery))
+    ).one()
+    titles = dict(zip(listed or [], ranks or [], strict=True))
+    # A negated phrase without its order would lose jobs that match.
+    phrases = [part for part in parsed if PHRASE.search(part) and "!" not in part]
+    # A word the search rules out may be missing in the title and still occur below it.
+    found = set() if "!" in whole else set(titles)
+    if words := " | ".join(part for part in parsed if part not in phrases):
+        found |= numbers(db, JobSearch.search_vector.op("@@")(cast(literal(words), TSQUERY)))
+    if phrases:
+        exact = " | ".join(phrases)
+        loose = cast(literal(PHRASE.sub("&", exact)), TSQUERY)
+        open_ = numbers(db, JobSearch.search_vector.op("@@")(loose)) - found
+        found |= numbers(
+            db,
+            JobSearch.n == func.any(literal(sorted(open_), ARRAY(Integer))),
+            # The function behind @@: with the operator the full-text index would be used,
+            # and every job that has the words read after all.
+            func.ts_match_vq(JobSearch.search_vector, cast(literal(exact), TSQUERY)),
+        )
+    return found, titles
 
 
 def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndarray:
@@ -818,31 +872,31 @@ def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndar
     # "Demenz oder Alzheimer": websearch syntax knows only "or"; "oder" is a German stop
     # word, dropped, which left both words required.
     query = OR_OPERATOR.sub(" or ", query)
+    db.execute(EAGER)
     tsquery = func.websearch_to_tsquery("german", query)
 
     def match():
-        numbers, title_ranks = db.execute(
-            select(
-                func.array_agg(JobSearch.n),
-                func.array_agg(func.ts_rank_cd(JobSearch.title_vector, tsquery)),
-            ).where(JobSearch.search_vector.op("@@")(tsquery))
-        ).one()
-        rows = ix.rows_of_numbers(numbers or [])
-        return rows[rows >= 0], np.array(title_ranks or [], float)[rows >= 0]
+        found, titles = word_matches(db, query)
+        found = np.array(sorted(found), np.int64)
+        rows = ix.rows_of_numbers(found)
+        ranks = np.array([titles.get(number, 0) for number in found.tolist()], float)
+        # The last: full ranks by job number, filled in as filters and pages ask for them.
+        return rows[rows >= 0], ranks[rows >= 0], {}
 
-    rows, title_ranks = remembered(ix, ("q", query), match)
+    rows, title_ranks, full = remembered(ix, ("q", query), match)
     rows, title_ranks = rows[passing[rows]], title_ranks[passing[rows]]
     rows = rows[np.lexsort((ix.id_rank[rows], -ix.last_seen[rows], -title_ranks))]
     head = rows[:SPREAD_LIMIT]
-    numbers = ix.number[head].tolist()
-    full = dict(
-        db.execute(
-            select(
-                JobSearch.n, func.ts_rank_cd(RANK_WEIGHTS, JobSearch.search_vector, tsquery)
-            ).where(JobSearch.n == func.any(literal(numbers, ARRAY(Integer))))
-        ).all()
-    )
-    ranks = np.array([full.get(number, 0) for number in numbers], float)
+    wanted_ranks = ix.number[head].tolist()
+    if unread := [number for number in wanted_ranks if number not in full]:
+        full.update(
+            db.execute(
+                select(
+                    JobSearch.n, func.ts_rank_cd(RANK_WEIGHTS, JobSearch.search_vector, tsquery)
+                ).where(JobSearch.n == func.any(literal(unread, ARRAY(Integer))))
+            ).all()
+        )
+    ranks = np.array([full.get(number, 0) for number in wanted_ranks], float)
     rows[: len(head)] = head[np.lexsort((ix.id_rank[head], -ranks))]
     return rows
 
@@ -896,7 +950,7 @@ def similar_jobs(
     texts = np.zeros(ix.count, np.int32)
     similarity = None
     if semantic and vector is not None:
-        rows, similarity = by_meaning(db, ix, [vector], passing, filters.min_similarity)
+        rows, similarity = by_meaning(ix, [vector], passing, filters.min_similarity)
         vectors[rows] = np.arange(1, len(rows) + 1)
         score[rows] = similarity[rows]
     else:
@@ -933,8 +987,8 @@ def similar_jobs(
     ranking = Ranking(ix, ordered, score, vectors, texts)
     ranking.similarity = similarity
     if filters.sort == "relevance":
-        personalize(db, ranking, votes)
-        ranking.spread(db)
+        personalize(ranking, votes)
+        ranking.spread()
     else:
         ranking.by(ix.order(db, filters.sort))
     return ranking
@@ -967,14 +1021,12 @@ def rank(
         order = ix.order(db, filters.sort)
         ranking = Ranking(ix, order[passing[order]])
         if filters.sort == "relevance":
-            personalize(db, ranking, votes)
+            personalize(ranking, votes)
         return ranking
     terms = list(dict.fromkeys(OR_OPERATOR.split(query)))
     vectors, texts, similarity = EMPTY, EMPTY, None
     if mode != "keyword" and encoder is not None:  # None: semantic search is off
-        vectors, similarity = semantic_matches(
-            db, ix, encoder, terms, passing, filters.min_similarity
-        )
+        vectors, similarity = semantic_matches(ix, encoder, terms, passing, filters.min_similarity)
     if mode != "vector":
         texts = by_words(db, ix, query, passing)
     # Reciprocal rank fusion: a job high in either branch ranks high, in both higher.
@@ -996,8 +1048,8 @@ def rank(
     ranking = Ranking(ix, rows, score, *ranks)
     ranking.similarity = similarity
     if filters.sort == "relevance":
-        personalize(db, ranking, votes)
-        ranking.spread(db, employer_jobs(ix, terms))
+        personalize(ranking, votes)
+        ranking.spread(employer_jobs(ix, terms))
     else:
         ranking.by(ix.order(db, filters.sort))
     return ranking
@@ -1032,6 +1084,7 @@ def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
         selected = ranking.rows[start : start + PAGE_SIZE].tolist()
     page_rows = selected + [row for group in members.values() for row in group]
     ids = ranking.index.ids(page_rows)
+    db.execute(EAGER)
     rows = {
         job.id: job
         for job in db.scalars(
@@ -1108,8 +1161,8 @@ def rank_many(
     merged = Ranking(ix, rows[np.lexsort((ix.id_rank[rows], -score[rows]))], score, none, none)
     merged.similarity, merged.sources = similarity, sources
     if sort == "relevance":
-        personalize(db, merged, votes)
-        merged.spread(db)
+        personalize(merged, votes)
+        merged.spread()
     else:  # one order over the union; fused ranks are no date or salary order
         merged.by(ix.order(db, sort))
     return merged

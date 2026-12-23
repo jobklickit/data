@@ -3,10 +3,8 @@
 from uuid import UUID
 
 import numpy as np
-from sqlalchemy import select
 
-from jobsearch.config import settings
-from jobsearch.db.models import Job, JobEmbedding
+from jobsearch.index import halves, unit
 
 
 def preference_vector(examples, votes):
@@ -22,40 +20,27 @@ def preference_vector(examples, votes):
     return None
 
 
-def current_vectors(ids):
-    return (
-        select(JobEmbedding.job_id)
-        .join(Job, Job.id == JobEmbedding.job_id)
-        .where(
-            Job.id.in_(ids),
-            Job.closed_at.is_(None),
-            JobEmbedding.model_key == settings().model_key,
-            JobEmbedding.content_hash == Job.content_hash,
-        )
-    )
-
-
-def personalize(db, ranking, votes: dict[UUID, int] | None):
+def personalize(ranking, votes: dict[UUID, int] | None):
     """Blend the original retrieval rank with centered preference similarity."""
     if not votes or len(ranking) < 2:
         return
-    examples = db.execute(current_vectors(list(votes)).add_columns(JobEmbedding.embedding))
+    ix = ranking.index
+    voted = ix.rows_of(*halves(b"".join(job_id.bytes for job_id in votes)))
+    examples = [
+        (job_id, unit(ix.vectors[ix.line[[row]]])[0])
+        for job_id, row in zip(votes, voted, strict=True)
+        if row >= 0 and ix.line[row] >= 0
+    ]
     direction = preference_vector(examples, votes)
     if direction is None:
         return
-    ids = ranking.ids(200)
-    distance = JobEmbedding.embedding.cosine_distance(direction.tolist())
-    scores = {
-        job_id: (1 - value) * np.linalg.norm(direction)
-        for job_id, value in db.execute(current_vectors(ids).add_columns(distance))
-        if value is not None and np.isfinite(value)
-    }
-    if len(scores) < 2:
-        return
-    baseline = np.median(list(scores.values()))
     # Missing vectors keep their slots. Cap the influence to 20 rank points.
-    slots = np.array([i for i, job_id in enumerate(ids) if job_id in scores])
-    shifts = np.clip([(scores[ids[i]] - baseline) * 100 for i in slots], -20, 20)
+    lines = ix.line[ranking.rows[:200]]
+    slots = np.flatnonzero(lines >= 0)
+    if len(slots) < 2:
+        return
+    scores = unit(ix.vectors[lines[slots]]) @ direction
+    shifts = np.clip((scores - np.median(scores)) * 100, -20, 20)
     order = np.argsort(slots - shifts, kind="stable")
     before = ranking.rows[slots]
     ranking.rows[slots] = before[order]

@@ -168,12 +168,6 @@ class Job(Base):
             name="offer_type",
         ),
         Index(
-            "ix_jobs_fts",
-            "search_vector",
-            postgresql_using="gin",
-            postgresql_where=text("closed_at IS NULL"),
-        ),
-        Index(
             "ix_jobs_open_filters",
             "offer_type",
             "posted_at",
@@ -188,8 +182,8 @@ class JobSearch(Base):
     on jobs (migration b8e1f4c7a920) writes it when a job's text changes, opens or closes.
     search_vector differs from jobs.search_vector in one weight: the offer type is D, so
     'C' is the description alone (the text filters); rank with RANK_WEIGHTS for the same order.
-    ponytail: jobs.search_vector, jobs.title_vector and ix_jobs_fts
-    are unused by search now; drop them in a follow-up migration once this runs on prod."""
+    ponytail: jobs.search_vector and jobs.title_vector are unused; drop them (about 2 GB at
+    440k jobs) once no crawler of a release that selects them runs any more."""
 
     __tablename__ = "job_search"
     # A small integer instead of the uuid: a broad word matches tens of thousands of jobs,
@@ -200,8 +194,10 @@ class JobSearch(Base):
     search_vector: Mapped[Any] = mapped_column(TSVECTOR)
     __table_args__ = (
         Index("ix_job_search_fts", "search_vector", postgresql_using="gin"),
+        Index("ix_job_search_title", "title_vector", postgresql_using="gin"),
         # Out of line above 256 bytes: the rows a match reads hold little but title_vector.
-        {"postgresql_with": {"toast_tuple_target": 256}},
+        # parallel_workers: see search.EAGER.
+        {"postgresql_with": {"toast_tuple_target": 256, "parallel_workers": 4}},
     )
 
 
