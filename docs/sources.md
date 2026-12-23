@@ -299,21 +299,21 @@ generic adapter reads such a page as text (`pagetext.linked_vacancy`) when anoth
 site, one that is no job ad itself, links to it. The conditions are in CLAUDE.md. The place is
 the town the title or a label ("Einsatzort:") names, else a postcode and town in the text. An ad
 with none of these is compared with the site's Impressum, one more request per site: an address
-there counts if the ad names its town ("Vollzeit | Unterthingau"), and only then. The publishing date is the page's own
-`article:published_time` or `datePublished`, if any.
+there counts if the ad names its town ("Vollzeit | Unterthingau"), and only then. The publishing
+date is the page's own `article:published_time` or `datePublished`, if any.
 
 Measured on 23 December 2026 on 600 random generic sites without an open job, at most 14 pages
 each; 520 could be read. 73 of them (14 percent) had 172 such ads. By hand: three belonged to
 another employer (a portal, excluded since, and a shopping centre's shops), about five were
 second copies (another language or working time). 17 are training places that name no starting
-year, so a free place can't be confirmed from outside. 89 name no place by
-title, label or postcode; about 36 of them name the town of an Impressum address. Another 39
-name no town at all (vibema.de) and 5 a different one (arnsbergerbund.de: office in Arnsberg, job
-in Wesel), so those stay without a place. At 28 of 33 employers whose ads state a place, the
-Impressum has the same one; the other five have several sites. Not
-covered: sites that keep all jobs on one page or name them without "(m/w/d)", and ads whose
-text shows no sign of hiring. Of 48 such pages with "(m/w/d)" in the title or heading, about
-ten were portals, application forms, overviews, copies or out of date.
+year, so a free place can't be confirmed from outside. 89 name no place by title, label or
+postcode; about 36 of them name the town of an Impressum address. 39 name no town at all
+(vibema.de) and stay without a place, as do ads that name a town the Impressum doesn't list
+(arnsbergerbund.de: office in Arnsberg, job in Wesel). At 28 of 33 employers whose ads state a
+place, the Impressum has the same one; the other five have several sites. Not covered: sites
+that keep all jobs on one page or name them without "(m/w/d)", and ads whose text shows no sign
+of hiring. Of 48 such pages with "(m/w/d)" in the title or heading, about ten were portals,
+application forms, overviews, copies or out of date.
 
 ### Aggregators and exclusions
 
