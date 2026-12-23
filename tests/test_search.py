@@ -340,6 +340,29 @@ def test_searches_at_once_take_turns_at_the_model():
     assert answers == [[[1.0, 1.0]]] * 4
 
 
+def test_a_request_waits_for_the_model_only_so_long_in_total(monkeypatch):
+    import time
+    from contextvars import copy_context
+
+    class BusyLock:  # free again after 0.04 s, every time
+        def acquire(self, blocking=True, timeout=0.0):
+            if blocking:
+                time.sleep(min(timeout, 0.04))
+            return blocking and timeout >= 0.04
+
+    monkeypatch.setattr(embeddings, "LOCK_WAIT_SECONDS", 0.1)
+
+    def request(terms):
+        for _ in range(terms):
+            embeddings.take_turn(BusyLock())
+
+    started = time.monotonic()
+    with pytest.raises(embeddings.InferenceBusy):
+        copy_context().run(request, 25)
+    assert time.monotonic() - started < 0.5  # not 25 waits
+    copy_context().run(request, 1)  # the next request starts afresh
+
+
 def test_inference_contention_fails_without_an_unbounded_wait(monkeypatch):
     monkeypatch.setattr(embeddings, "LOCK_WAIT_SECONDS", 0.05)
     encoder = object.__new__(embeddings.Encoder)

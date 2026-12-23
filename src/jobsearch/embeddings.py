@@ -5,6 +5,7 @@ import time
 import unicodedata
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -29,9 +30,22 @@ class InferenceBusy(Exception):
 
 
 # Searches that arrive together take turns at the model. It was 0.05 s: of four at once, three
-# got a 503 (an assistant sends its searches in parallel). Stays below the database pool's 5 s,
-# since a waiting search may hold a connection.
+# got a 503 (an assistant sends its searches in parallel). This is the total for one request,
+# which may ask for 25 terms: it holds a database connection meanwhile, and others wait at
+# most 5 s for one (pool_timeout).
 LOCK_WAIT_SECONDS = 2.0
+# Per request: Starlette runs each one in a thread with its own copy of the context.
+_waited: ContextVar[float] = ContextVar("waited_for_model", default=0.0)
+
+
+def take_turn(lock) -> None:
+    if lock.acquire(blocking=False):
+        return
+    started = time.monotonic()
+    acquired = lock.acquire(timeout=max(0.0, LOCK_WAIT_SECONDS - _waited.get()))
+    _waited.set(_waited.get() + time.monotonic() - started)
+    if not acquired:
+        raise InferenceBusy("Local inference is busy")
 
 
 class Encoder:
@@ -57,8 +71,7 @@ class Encoder:
         self.cached_query = lru_cache(maxsize=config.query_cache_size)(self._query)
 
     def encode(self, texts: list[str], prefix: str) -> list[list[float]]:
-        if not self.lock.acquire(timeout=LOCK_WAIT_SECONDS):
-            raise InferenceBusy("Local inference is busy")
+        take_turn(self.lock)
         try:
             return self.model.encode(
                 [prefix + text for text in texts],
@@ -111,8 +124,7 @@ class QueryEncoder(Encoder):
 
     def encode(self, texts: list[str], prefix: str) -> list[list[float]]:
         # One text at a time: no padding, so the E5 mean pooling is a plain mean over the tokens.
-        if not self.lock.acquire(timeout=LOCK_WAIT_SECONDS):
-            raise InferenceBusy("Local inference is busy")
+        take_turn(self.lock)
         try:
             np = self.np
             vectors = []
