@@ -148,13 +148,33 @@ def test_known_memberships_cannot_starve_new_job_discovery(monkeypatch):
 
 def test_large_anchor_lists_have_a_separate_bounded_frontier(monkeypatch):
     monkeypatch.setattr(
-        generic, "settings", lambda: SimpleNamespace(generic_max_pages=2, generic_max_depth=2)
+        generic,
+        "settings",
+        lambda: SimpleNamespace(generic_max_pages=2, generic_max_depth=2, generic_max_job_pages=3),
     )
     body = b"".join(f'<a href="/karriere/jobs/{i}">{i}</a>'.encode() for i in range(5001))
-    fetcher = RecordedFetcher({SEED: body, SEED + "/jobs/0": job_body("0")})
+    ads = {f"{SEED}/jobs/{i}": job_body(str(i)) for i in range(5001)}
+    fetcher = RecordedFetcher({SEED: body} | ads)
     result = asyncio.run(Generic().crawl(fetcher, SEED, "Example"))
-    assert len(fetcher.calls) == 2 and not result.complete
-    assert "discovery_link_budget" in result.warnings
+    assert len(fetcher.calls) == 1 + 3 and not result.complete
+    assert {"discovery_link_budget", "job_page_budget"} <= set(result.warnings)
+
+
+def test_a_career_page_linking_to_many_jobs_gives_them_the_job_budget(monkeypatch):
+    # jobs.fielmann.com: 1,571 jobs linked, none in a sitemap, 30 read (Dec 2026).
+    monkeypatch.setattr(
+        generic, "settings", lambda: SimpleNamespace(generic_max_pages=5, generic_max_depth=2)
+    )
+    host = "https://example.org"
+    seed, folder = host + "/de/stellenangebote", host + "/de/stellenangebote/detail/"
+    menu = {f"{host}/de/karriere/info-{n}": b"<p>Info</p>" for n in range(30)}
+    ads = {f"{folder}{n}-optiker": job_body(str(n), url=f"{folder}{n}-optiker") for n in range(60)}
+    links = "".join(f'<a href="{url}">x</a>' for url in [*menu, *ads])
+    fetcher = RecordedFetcher({seed: links.encode()} | menu | ads)
+    result = asyncio.run(Generic().crawl(fetcher, seed, "Example"))
+    assert len(result.jobs) == 60
+    # The menu keeps to the small budget; the page the crawl starts from counts too.
+    assert len(menu.keys() & set(fetcher.calls)) == 4
 
 
 def test_opaque_child_sitemap_names_are_followed_without_broad_html_crawling(monkeypatch):

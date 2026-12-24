@@ -55,6 +55,8 @@ JOB_PATH = re.compile(
     r"|[-_/(](?:m[-_/]?w|w[-_/]?m)[-_/]?[dx](?![a-z])",
     re.I,
 )
+# /karriere/ and /ausbildung/ hold menus as often as postings.
+JOB_FOLDER = re.compile(r"job|stelle|vacanc|offene", re.I)
 JOB_SITEMAP = re.compile(r"job|stellen|karriere|career|vacanc|offene", re.I)
 # Taxonomy children of a job post type (job-category-sitemap.xml) list archives, not jobs.
 JOB_TAXONOMY = re.compile(r"categor|tag|type|region|location|standort|abteilung|department", re.I)
@@ -180,6 +182,24 @@ def _job_folders(links: list[str]) -> list[str]:
         url
         for url, (top, slash, _) in zip(links, folders, strict=True)
         if slash and sizes[top] >= MIN_FOLDER_PAGES
+    ]
+
+
+def _linked_jobs(links: list[str]) -> list[str]:
+    """The job pages of a career page that links to many in one job folder: jobs.fielmann.com
+    names 1,571 below /de/stellenangebote/ and in no sitemap; as menu pages 30 were read
+    (Dec 2026)."""
+    links = list(dict.fromkeys(links))
+    folders = []
+    for url in links:
+        parts = urlsplit(url).path.strip("/").split("/")
+        job = next((n for n, part in enumerate(parts[:-1], 1) if JOB_FOLDER.search(part)), 0)
+        folders.append("/".join(parts[:job]))
+    sizes = Counter(folders)
+    return [
+        url
+        for url, folder in zip(links, folders, strict=True)
+        if folder and sizes[folder] >= MIN_FOLDER_PAGES
     ]
 
 
@@ -493,6 +513,7 @@ class Generic:
                         if current != seed and (known or MARKER.search(content.decode("latin-1"))):
                             decision = await _text_job(content, final_url, company, linked_vacancy)
                             if decision.job is not None:
+                                productive = productive or listed_page
                                 linked_ads.append(
                                     (decision.job, current, final_url, decision.page_title)
                                 )
@@ -524,6 +545,8 @@ class Generic:
                 postings = links if inventory else []
                 if not inventory and _is_urlset(content):
                     postings = _job_folders(links)
+                elif hrefs is not None:
+                    postings = _linked_jobs(links)
                 if postings:
                     if job_sitemap:
                         prefix = "/" if job_host else _prefix(links)  # the whole host is jobs
