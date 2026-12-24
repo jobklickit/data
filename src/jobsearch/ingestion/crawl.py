@@ -446,10 +446,11 @@ async def store_logos(fetcher, timings, company, wanted: list[tuple[str, str]]) 
 
     contents: dict[str, bytes | None] = {}  # Subsidiaries often state one picture.
     try:
-        for employer, url in wanted:
-            if url not in contents:
-                contents[url] = await logos.fetch(fetcher, url)
-            await in_db_thread(timings, "save", save, employer, url, contents[url])
+        async with asyncio.timeout(BOARD_LIMIT):
+            for employer, url in wanted:
+                if url not in contents:
+                    contents[url] = await logos.fetch(fetcher, url)
+                await in_db_thread(timings, "save", save, employer, url, contents[url])
     except Exception:
         logger.warning("%s: logos not stored", company.name, exc_info=True)
 

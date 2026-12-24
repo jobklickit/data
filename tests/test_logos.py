@@ -149,3 +149,14 @@ def test_a_failing_logo_never_reaches_the_boards_outcome(monkeypatch, caplog):
     company = SimpleNamespace(id=1, name="Beispiel")
     asyncio.run(crawl.store_logos(None, {}, company, [("Beispiel", "https://a.org/l.png")]))
     assert "Beispiel: logos not stored" in caplog.text
+
+
+def test_a_logo_that_never_ends_does_not_hold_up_the_crawl(monkeypatch, caplog):
+    async def fetch(fetcher, url):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(logos, "fetch", fetch)
+    monkeypatch.setattr(crawl, "BOARD_LIMIT", 0.01)
+    company = SimpleNamespace(id=1, name="Beispiel")
+    asyncio.run(crawl.store_logos(None, {}, company, [("Beispiel", "https://a.org/l.png")]))
+    assert "Beispiel: logos not stored" in caplog.text

@@ -291,8 +291,9 @@ class PoliteClient:
                 finally:
                     finished = time.monotonic()
                     self.transfer_time += finished - fetching
-                    self.next_request[slot] = finished + self.delays.get(
-                        origin, self.config.crawl_interval_seconds
+                    # Capped: another host's robots.txt may redirect to one refused for its delay.
+                    self.next_request[slot] = finished + min(
+                        self.delays.get(origin, self.config.crawl_interval_seconds), MAX_PAUSE
                     )
 
     async def _robots(self, url: str, *, shared_platforms: bool = True) -> None:

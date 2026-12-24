@@ -410,6 +410,8 @@ def test_a_crawl_delay_longer_than_a_crawl_waits_ends_the_board_at_once(no_netwo
 
     def handle(request):
         asked.append(str(request.url))
+        if request.url.host in ("a.example.org", "b.example.org"):
+            return httpx.Response(302, headers={"Location": "https://day.softgarden.io/robots.txt"})
         slow = "day" in request.url.host
         return httpx.Response(200, text=f"User-agent: *\nCrawl-delay: {86400 if slow else 60}")
 
@@ -420,6 +422,12 @@ def test_a_crawl_delay_longer_than_a_crawl_waits_ends_the_board_at_once(no_netwo
                     await request("https://day.softgarden.io/jobs")
             # Neither a minute's delay nor another tenant of the platform is refused.
             await client.get("https://other.softgarden.io/jobs")
+            # A redirect to the refused robots.txt does not bring its delay back.
+            for host in ("a", "b"):
+                with pytest.raises(Throttled):
+                    await client.get(f"https://{host}.example.org/jobs")
+            await client.get("https://other.softgarden.io/jobs")
+            del asked[3:]
 
     asyncio.run(run())
     assert asked == [
