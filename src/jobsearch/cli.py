@@ -243,9 +243,9 @@ def read_lines(paths: list[Path]):
 
 
 # A web address in running text: with a scheme, or starting with www. Not the domain of
-# "info(at)example.de". The path without query and fragment.
+# "info(at)example.de". The host, the path and the query, without the fragment.
 WEB_URL = re.compile(
-    r"(?:https?://|\b(?=www\.))((?:[a-z0-9-]+\.)+[a-z]{2,})(/[^\s?#<>\"']*)?", re.I
+    r"(?:https?://|\b(?=www\.))((?:[a-z0-9-]+\.)+[a-z]{2,})(/[^\s?#<>\"']*)?(\?[^\s#<>\"']*)?", re.I
 )
 
 
@@ -260,14 +260,31 @@ def document_boards(text: str) -> list:
     ponytail: an address broken across lines is cut short; `retype` still finds career
     hosts that point at a supported ATS.
     """
+    from urllib.parse import parse_qsl, urlencode
+
     from jobsearch.sources.commoncrawl import Board, boards
 
     found = {}
-    for host, path in WEB_URL.findall(text):
+    for host, path, query in WEB_URL.findall(text):
         host, path = host.lower(), path.rstrip(".,;:)") or "/"
         if host.endswith(".myworkdayjobs.com"):
             # Workday: robots.txt names a sitemap of JobPosting pages for each career site of
             # the tenant, where a board on the bare host starts (as WDC lists these tenants).
+            # A link that filters its list is read as that list: filters are Workday's IDs.
+            wanted = urlencode(
+                [
+                    (key, value)
+                    for key, value in parse_qsl(query[1:].rstrip(".,;:)"))
+                    if key == "q" or re.fullmatch(r"[0-9a-f]{32}", value)
+                ]
+            )
+            names = [part for part in path.split("/") if part]
+            if names and re.fullmatch(r"[a-z]{2}-[A-Z]{2}", names[0]):
+                del names[0]  # The language of the page around the list.
+            if wanted and names:
+                address = f"https://{host}/{names[0]}?{wanted}"
+                found.setdefault(address, Board("workday", host, address))
+                continue
             path = "/"
         # The line a Common Crawl index would hold for this link.
         surt = ",".join(reversed(host.removeprefix("www.").split("."))) + ")" + path.lower()

@@ -13,6 +13,7 @@ from jobsearch.sources.lever import Lever
 from jobsearch.sources.recruitee import Recruitee
 from jobsearch.sources.teamtailor import Teamtailor
 from jobsearch.sources.workable import Workable
+from jobsearch.sources.workday import Workday
 
 OFFER = {
     "id": 2774756,
@@ -343,6 +344,67 @@ def test_ashby_reads_listing_and_skips_postings_placed_abroad():
     [job] = result.jobs
     assert (job.source_job_id, job.company_name, job.remote_hint) == ("de1", "Beispiel", "remote")
     assert result.complete
+
+
+def test_workday_reads_the_filtered_list_and_only_new_job_pages():
+    host = "https://acme.wd3.myworkdayjobs.com"
+    places = {1: "Olten, Switzerland", 2: "2 Locations", 3: "Boston, United States of America"}
+    listed = [
+        {
+            "title": "Koch",
+            "externalPath": f"/job/Ort/Koch_JR{n}",
+            "locationsText": places.get(n, "Berlin, Germany"),
+            "postedOn": "Posted Today",
+        }
+        for n in range(1, 23)
+    ]
+    asked, refused = [], set()
+
+    class Fetch:
+        async def post_json(self, url, body):
+            assert url == f"{host}/wday/cxs/acme/Jobs/jobs"
+            assert body["appliedFacets"] == {"hiringCompany": ["a", "b"]}
+            assert body["searchText"] == "koch"
+            start = body["offset"]
+            # Later pages say 0, as Workday's do.
+            page = {"total": 0 if start else len(listed), "jobPostings": listed[start : start + 20]}
+            return httpx.Response(200, json=page)
+
+        async def get_unconditional(self, url):
+            asked.append(url)
+            request = httpx.Request("GET", url)
+            if url in refused:
+                return httpx.Response(429, request=request).raise_for_status()
+            text = (
+                '<script type="application/ld+json">{"@type": "JobPosting", "title": "Koch",'
+                ' "description": "Kochen", "hiringOrganization": {"name": "Acme"}, "jobLocation":'
+                ' {"address": {"addressLocality": "CHE - Plant", "addressCountry": "CH"}}}</script>'
+            )
+            return httpx.Response(200, text=text, request=request)
+
+    def crawl(known=None):
+        asked.clear()
+        address = f"{host}/Jobs?hiringCompany=a&hiringCompany=b&q=koch"
+        return asyncio.run(Workday(known).crawl(Fetch(), address, "x"))
+
+    result = crawl()
+    assert result.complete and len(result.jobs) == 21  # Not the one in Boston.
+    assert (result.jobs[0].source_job_id, result.jobs[0].company_name) == ("JR1", "Acme")
+    # The list names the town, the page an internal name; "2 Locations" names none.
+    assert [job.locations[0].city for job in result.jobs[:3]] == ["Olten", "CHE - Plant", "Berlin"]
+    assert result.jobs[0].canonical_url == asked[0] == f"{host}/Jobs/job/Ort/Koch_JR1"
+    # A day later: only the job whose entry changed is read again.
+    for item in listed:
+        item["postedOn"] = "Posted Yesterday"
+    listed[1]["title"] = "Köchin"
+    again = crawl(result.listing_hashes)
+    assert again.complete and [job.source_job_id for job in again.jobs] == ["JR2"]
+    assert len(again.reused_source_ids) == 20
+    # Told to stop, it keeps what it has and asks for nothing more.
+    refused.add(f"{host}/Jobs/job/Ort/Koch_JR4")
+    stopped = crawl()
+    assert [job.source_job_id for job in stopped.jobs] == ["JR1", "JR2"] and len(asked) == 3
+    assert not stopped.complete and stopped.warnings == ["throttled", "workday_partial"]
 
 
 def test_ashby_preserves_remote_europe_when_detail_omits_location():

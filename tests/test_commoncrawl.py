@@ -321,6 +321,7 @@ def test_document_boards_are_the_links_a_text_names():
         "https://jobs.caritas-hamm.de/sitemap.xml https://karriere.example.de\n"
         "https://agilent.wd5.myworkdayjobs.com/en-US/Agilent_Careers/job/DE-Waldbronn/X_1\n"
         "https://agilent.wd5.myworkdayjobs.com/Agilent_Careers\n"
+        f"https://x.wd103.myworkdayjobs.com/de-DE/Jobs?hiringCompany={'6e' * 16}&source=abc\n"
     )
     assert [(board.ats_type, board.board_url) for board in document_boards(text)] == [
         ("generic", "https://www.ahandte.de/"),
@@ -331,6 +332,8 @@ def test_document_boards_are_the_links_a_text_names():
         ("generic", "https://jobs.caritas-hamm.de/sitemap.xml"),
         ("generic", "https://karriere.example.de/"),
         ("generic", "https://agilent.wd5.myworkdayjobs.com/"),
+        # Its own list, filter included; not where the link was found (`source`).
+        ("workday", f"https://x.wd103.myworkdayjobs.com/Jobs?hiringCompany={'6e' * 16}"),
     ]
 
 

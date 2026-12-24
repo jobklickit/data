@@ -44,6 +44,7 @@ from jobsearch.sources.successfactors import SuccessFactors
 from jobsearch.sources.teamtailor import Teamtailor
 from jobsearch.sources.urls import blocked_host
 from jobsearch.sources.workable import Workable
+from jobsearch.sources.workday import Workday
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,9 @@ class SourceContext:
     async def get_unconditional(self, url: str, **options):
         return await self._fetch(self.client.get_unconditional(url, **options))
 
+    async def post_json(self, url: str, body: dict):
+        return await self._fetch(self.client.post_json(url, body))
+
     async def sitemaps(self, url: str) -> list[str]:
         return await self._fetch(self.client.sitemaps(url))
 
@@ -115,6 +119,7 @@ def adapter_for(ats_type: str, details: dict[str, str] | None = None):
         "workable": Workable(),
         "lever": Lever(),
         "ashby": Ashby(),
+        "workday": Workday(details),
     }[ats_type]
 
 
@@ -543,7 +548,7 @@ async def crawl_board(
             db.add(run)
             db.flush()
             details = {}
-            if company.ats_type == "join":
+            if company.ats_type in ("join", "workday"):
                 details = recent_join_details(db, company.id, config.crawl_stable_max_hours)
             return run.id, details
 
