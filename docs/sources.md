@@ -57,7 +57,7 @@ current robots policy again; a historical successful probe does not authorize ac
 | Ashby | Board page `https://jobs.ashbyhq.com/{slug}` (`window.__appData`), then `/{slug}/{id}` | The board page embeds the job list (title, location names, workplace type); each job page carries JSON-LD JobPosting. `jobs.ashbyhq.com` robots disallows `/api/`, `/b/` and `/meeting/`; the API host answered 401, so it is not used. All tenants share one host. Postings whose listed places all name a non-DACH country are not fetched, and at most 200 job pages are read per board. Live check (31 October 2026): 38 of 41 voize postings, the other three listed abroad. |
 | JOIN | Company page `https://join.com/companies/{slug}` (`__NEXT_DATA__`), then its job pages; companies from `https://join.com/companies/sitemap.xml` | The company page embeds the job list; each job page carries JSON-LD JobPosting. About one company page in four carries the list in `island-page-data` instead of `__NEXT_DATA__` (seen 30 November 2026: 14 of some 60 boards failed on it, among them DaVita with 55 postings); both are read. robots.txt names the company sitemap and disallowed only `/*/lp/` in the 20 November 2026 probe; the job sitemaps answer with a Cloudflare challenge and are not used. All companies share one host. Live check (20 November 2026): 11 postings for `hurra`, equal to its list pages. |
 | BITE | `https://jobs.b-ite.com/sitemap.xml.gz` | One shared sitemap (432 postings on 28 October 2026) of server-rendered JSON-LD pages across employers; crawled by the generic adapter (partial). |
-| Workday | Tenant host `https://{tenant}.wd{n}.myworkdayjobs.com/`; its robots.txt names `/{site}/siteMap.xml` for each career site | Robots allows the career sites and names their sitemaps (probed 22 November 2026 on Agilent and Roche; the 401 of 28 October no longer applies). A sitemap lists every open posting (Roche: 1,197 URLs, equal to the board's own total) and each job page carries JSON-LD JobPosting, so the generic adapter reads the tenant from its bare host (partial): 84 of Agilent's 100 postings in one run. Workday answers 429 after about a hundred requests and then for more than ten minutes, robots.txt included, so a large board fills over several crawls, at most `GENERIC_MAX_JOB_PAGES` pages each. WDC 2024-12 lists about 95 tenants; others are added by link (`make add`). There is no Workday adapter and no Common Crawl pattern. |
+| Workday | Tenant host `https://{tenant}.wd{n}.myworkdayjobs.com/`; its robots.txt names `/{site}/siteMap.xml` for each career site | Robots allows the career sites and names their sitemaps (probed 22 November 2026 on Agilent and Roche; the 401 of 28 October no longer applies). A sitemap lists every open posting of some tenants (Roche: 1,197 URLs, equal to the board's own total) but not of all (Lindt: 100 of 282, 24 December 2026), and each job page carries JSON-LD JobPosting, so the generic adapter reads the tenant from its bare host (partial): 84 of Agilent's 100 postings in one run. Workday answers 429 after about a hundred requests and then for more than ten minutes, robots.txt included, so a large board fills over several crawls, at most `GENERIC_MAX_JOB_PAGES` pages each. WDC 2024-12 lists about 95 tenants; others are added by link (`make add`). A link that filters its list (`/{site}?hiringCompany=<id>`, `locationsCountry=<id>`, `q=<text>`) is read by the `workday` adapter instead: `POST /wday/cxs/{tenant}/{site}/jobs`, the request the career page itself makes, then the page of each new or changed job, at most 200. Robots allowed that path in the 24 December 2026 probe; Lindt & Sprüngli (Schweiz) AG listed 19 jobs there, 11 of them in the sitemap. There is no Common Crawl pattern. |
 | rexx, concludis | Portal root (rexx) or the per-tenant list page `/prj/lst/<hash>/…htm` (concludis) | Server-rendered detail pages with JSON-LD, crawled by the generic adapter (partial). rexx `…intranet…` portals are skipped. onlyfy and umantis pages carry no structured data and are not yet supported. |
 
 Primary interface references: [Personio XML feeds](https://developer.personio.de/docs/retrieving-open-job-positions),
@@ -219,7 +219,8 @@ such as a filter. A board added
 this way is never judged as a job portal, whatever it names (the BITE sitemap). The
 adapter comes from the link: one to a supported ATS (`sipgate.jobs.personio.de`,
 `boards.greenhouse.io/acme`, Lever, Ashby, Workable, JOIN, Recruitee, …) becomes that vendor's
-feed, as in Common Crawl discovery. A Workday link becomes the tenant's host. Any other link becomes a generic board that starts at the
+feed, as in Common Crawl discovery. A Workday link becomes the
+tenant's host, or that one list when the link filters it. Any other link becomes a generic board that starts at the
 page named, without its query string; a bare host starts from its sitemap. The crawl then
 switches a career host that points at a supported ATS to the vendor feed (`jobs.bbraun.com`
 is SuccessFactors). A second link on a host already listed is skipped, and so is a job
@@ -454,6 +455,12 @@ in their robots.txt that day and two feeds fetched answered 200 with postings.
   ties and wildcard matching. Missing 404/410 policies permit access; up to five
   robots redirects are followed (RFC 9309), and the policy found there applies to the
   original host; unavailable, denied or unexpected policies stop the request.
+- A site whose robots.txt only redirects to a page of its `www.` twin is read at the twin,
+  under the twin's robots.txt: currenta.de sends every address to `www.currenta.de/`. 257
+  boards failed for this in the crawl of 24 December 2026; 25 of 30 sampled could be read
+  with the rule, and 7 gave postings within 40 seconds.
+- A redirect to `http://` is followed over `https://`; nothing is requested unencrypted. 683
+  boards had failed there; 24 of 30 sampled could be read, 3 gave postings within 40 seconds.
 - Requests are serialized per origin. The default minimum interval is two seconds,
   and larger source crawl-delays are respected. `CRAWL_GLOBAL_CONCURRENCY` caps
   requests across origins at 64 by default in Python. The standalone Compose

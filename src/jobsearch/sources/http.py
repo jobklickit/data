@@ -151,6 +151,15 @@ def bare_url(url) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
+def redirect_target(response: httpx.Response) -> str:
+    """Where a redirect leads, always over https: 683 boards failed because one step of a
+    redirect named http://, and 53 of 60 followed ended on a working https page (Dec 2026)."""
+    parts = urlsplit(urljoin(str(response.url), response.headers.get("Location", "")))
+    if parts.scheme == "http":
+        parts = parts._replace(scheme="https", netloc=parts.netloc.removesuffix(":80"))
+    return safe_url(urlunsplit(parts))
+
+
 def failure_code(exc: Exception) -> str:
     """What crawl_runs.error_code and companies.last_crawl_status keep of a failure: the
     exception class, and Forbidden for every 403, which the dashboard lists to ask."""
@@ -216,6 +225,8 @@ class PoliteClient:
         # One robots.txt fetch per origin, even when many boards on a shared host start at once.
         self.robots_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self.delays: dict[str, float] = {}
+        # Origins that only redirect to their www. twin, robots.txt included.
+        self.moved: set[str] = set()
         # Shared platforms that answered 403: not asked again in this crawl (no hammering).
         self.blocked: set[str] = set()
 
@@ -244,7 +255,11 @@ class PoliteClient:
         return self.clients[hash(site(url)) % CLIENTS]
 
     async def _request(
-        self, url: str, headers: dict[str, str], max_bytes: int | None = None
+        self,
+        url: str,
+        headers: dict[str, str],
+        max_bytes: int | None = None,
+        body: dict | None = None,
     ) -> httpx.Response:
         origin = f"https://{urlsplit(url).netloc}"
         slot = politeness_slot(origin)
@@ -268,11 +283,14 @@ class PoliteClient:
                     fetching = time.monotonic()
                     self.dns_time += fetching - resolving
                 try:
-                    async with self.client_for(url).stream("GET", url, headers=headers) as response:
-                        body = bytearray()
+                    method = "GET" if body is None else "POST"
+                    async with self.client_for(url).stream(
+                        method, url, headers=headers, json=body
+                    ) as response:
+                        content = bytearray()
                         async for chunk in response.aiter_bytes():
-                            body.extend(chunk)
-                            if len(body) > (max_bytes or self.config.crawl_max_bytes):
+                            content.extend(chunk)
+                            if len(content) > (max_bytes or self.config.crawl_max_bytes):
                                 raise CrawlDenied("Response exceeds configured byte budget")
                         # aiter_bytes already decodes HTTP compression. Rebuilding with the
                         # wire headers would decode twice and retain the wrong body length.
@@ -285,7 +303,7 @@ class PoliteClient:
                         return httpx.Response(
                             response.status_code,
                             headers=response_headers,
-                            content=bytes(body),
+                            content=bytes(content),
                             request=response.request,
                         )
                 finally:
@@ -296,8 +314,13 @@ class PoliteClient:
                         self.delays.get(origin, self.config.crawl_interval_seconds), MAX_PAUSE
                     )
 
-    async def _robots(self, url: str, *, shared_platforms: bool = True) -> None:
-        origin = f"https://{urlsplit(url).netloc}"
+    async def _robots(self, url: str, *, shared_platforms: bool = True) -> str:
+        """Raise unless robots.txt allows the URL. Returns the URL to read: currenta.de sends
+        every address, robots.txt included, to the start page of www.currenta.de, so the page
+        is read there, under the rules found there (257 boards, Dec 2026)."""
+        parts = urlsplit(url)
+        origin = f"https://{parts.netloc}"
+        www = "" if parts.netloc.startswith("www.") else f"www.{parts.netloc}"
         async with self.robots_locks[origin]:
             if origin not in self.robots:
                 response = await self._request_with_retries(origin + "/robots.txt", {})
@@ -306,7 +329,7 @@ class PoliteClient:
                 for _ in range(5):
                     if response.status_code not in (301, 302, 303, 307, 308):
                         break
-                    target = safe_url(urljoin(str(response.url), response.headers["Location"]))
+                    target = redirect_target(response)
                     if not shared_platforms:
                         refuse_shared_platform(target)
                     response = await self._request_with_retries(target, {})
@@ -314,6 +337,9 @@ class PoliteClient:
                     parser = RobotsPolicy("User-agent: *\nAllow: /")
                 elif response.status_code == 200 and "<html" not in response.text[:200].lower():
                     parser = RobotsPolicy(response.text)
+                elif response.status_code == 200 and urlsplit(str(response.url)).netloc == www:
+                    parser = RobotsPolicy("")  # Never asked: the twin has its own.
+                    self.moved.add(origin)
                 else:
                     # Name where redirects ended: a hosted tenant that no longer exists sends its
                     # robots.txt to the vendor's home page (e.g. https://recruitee.com/).
@@ -339,21 +365,29 @@ class PoliteClient:
                     self.next_request[slot] = max(
                         self.next_request[slot], time.monotonic() + self.delays[origin]
                     )
+        if origin in self.moved:
+            twin = urlunsplit(parts._replace(netloc=www))
+            return await self._robots(twin, shared_platforms=shared_platforms)
         if self.delays[origin] > MAX_PAUSE:
             raise Throttled(f"robots.txt asks for {self.delays[origin]:.0f} s between requests")
         if not self.robots[origin].can_fetch(self.user_agent, url):
             raise RobotsDisallowed(f"robots.txt disallows {bare_url(url)}")
+        return url
 
     async def _request_with_retries(
-        self, url: str, headers: dict[str, str], max_bytes: int | None = None
+        self,
+        url: str,
+        headers: dict[str, str],
+        max_bytes: int | None = None,
+        body: dict | None = None,
     ) -> httpx.Response:
         for attempt in range(4):
             try:
-                response = await self._request(url, headers, max_bytes)
+                response = await self._request(url, headers, max_bytes, body)
             except httpx.RemoteProtocolError:
                 # Usually a kept connection the site closed just as it was reused. That
                 # connection is gone from the pool, so asking once more opens a new one.
-                response = await self._request(url, headers, max_bytes)
+                response = await self._request(url, headers, max_bytes, body)
             shared = personio_host(url)
             if shared and response.status_code in (200, 304):
                 self.personio.success()
@@ -380,8 +414,16 @@ class PoliteClient:
 
     async def sitemaps(self, url: str) -> list[str]:
         """Sitemap URLs the origin's robots.txt advertises."""
-        await self._robots(url)
+        url = await self._robots(url)
         return self.robots[f"https://{urlsplit(url).netloc}"].sitemaps
+
+    async def post_json(self, url: str, body: dict) -> httpx.Response:
+        """A list its site gives only as the answer to a POST (Workday). It changes nothing
+        there, and robots.txt, pauses and limits hold as for every page."""
+        url = await self._robots(safe_url(url))
+        response = await self._request_with_retries(url, {}, body=body)
+        response.raise_for_status()
+        return response
 
     async def get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
         return await self._get(url, headers=headers, conditional=True, same_origin=False)
@@ -419,13 +461,13 @@ class PoliteClient:
         for _ in range(5):
             if not shared_platforms:
                 refuse_shared_platform(url)
-            await self._robots(url, shared_platforms=shared_platforms)
+            url = await self._robots(url, shared_platforms=shared_platforms)
             request_headers = dict(headers or {})
             if conditional and self.validators:
                 request_headers.update(self.validators.load(url))
             response = await self._request_with_retries(url, request_headers, max_bytes)
             if response.status_code in (301, 302, 303, 307, 308):
-                target = safe_url(urljoin(url, response.headers["Location"]))
+                target = redirect_target(response)
                 if urlsplit(target).path.startswith("/.within.website/"):  # Anubis
                     raise Forbidden(f"Bot check instead of the page: {bare_url(url)}")
                 if same_origin and site(target) != origin:

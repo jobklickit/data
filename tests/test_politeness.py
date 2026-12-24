@@ -544,6 +544,85 @@ def test_platform_403_stops_all_its_tenants_for_the_crawl(no_network):
     assert not any("b.softgarden.io" in url for url in hits)
 
 
+def test_a_site_that_only_redirects_to_www_is_read_there_under_its_rules(no_network):
+    # currenta.de sends every address, robots.txt included, to www.currenta.de/ (Dec 2026).
+    requests = []
+
+    def handle(request):
+        requests.append(str(request.url))
+        if not request.url.host.startswith("www."):
+            home = f"http://www.{request.url.host}/"  # http: as many such sites do
+            return httpx.Response(301, headers={"Location": home})
+        if request.url.path == "/robots.txt" and request.url.host != "www.closed.example":
+            rules = "User-agent: *\nDisallow: /private\nSitemap: https://www.a.example/jobs.xml"
+            return httpx.Response(200, text=rules)
+        return httpx.Response(200, html="<html>page</html>")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            page = await client.get_unconditional("https://a.example/jobs?x=1", same_origin=True)
+            assert str(page.url) == "https://www.a.example/jobs?x=1"
+            assert await client.sitemaps("https://a.example/") == ["https://www.a.example/jobs.xml"]
+            with pytest.raises(RobotsDisallowed):
+                await client.get("https://a.example/private")
+            with pytest.raises(CrawlDenied, match="Robots unavailable"):
+                await client.get("https://closed.example/jobs")
+
+    asyncio.run(run())
+    assert requests.count("https://a.example/robots.txt") == 1
+    assert not any("private" in url or url.startswith("http:") for url in requests)
+
+
+def test_a_redirect_through_http_is_followed_over_https(no_network):
+    requests = []
+    targets = {
+        "/jobs": "http://example.org:80/stellen",
+        "/private": "http://127.0.0.1/",
+        "/loop": "http://example.org/loop",
+        "/nowhere": None,
+    }
+
+    def handle(request):
+        requests.append(str(request.url))
+        if request.url.path in targets:
+            target = targets[request.url.path]
+            return httpx.Response(301, headers={"Location": target} if target else {})
+        return httpx.Response(200, text="")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            page = await client.get("https://example.org/jobs")
+            assert str(page.url) == "https://example.org/stellen"
+            with pytest.raises(ValueError, match="Private address"):
+                await client.get("https://example.org/private")
+            for path in ("/loop", "/nowhere"):
+                with pytest.raises(CrawlDenied, match="Too many redirects"):
+                    await client.get("https://example.org" + path)
+
+    asyncio.run(run())
+    assert all(url.startswith("https://example.org/") for url in requests)
+
+
+def test_a_post_asks_robots_first_and_is_repeated_whole(no_network):
+    requests = []
+
+    def handle(request):
+        requests.append((request.method, request.url.path, request.content))
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private")
+        return httpx.Response(429 if len(requests) == 2 else 200, json={})
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            await client.post_json("https://example.org/list", {"offset": 20})
+            with pytest.raises(RobotsDisallowed):
+                await client.post_json("https://example.org/private", {})
+
+    asyncio.run(run())
+    asked = ("POST", "/list", b'{"offset":20}')
+    assert requests == [("GET", "/robots.txt", b""), asked, asked]
+
+
 def test_robots_redirect_to_the_vendor_marks_a_tenant_gone(no_network):
     def handler(request):
         if request.url.host == "recruitee.com":
