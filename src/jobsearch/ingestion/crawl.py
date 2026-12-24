@@ -50,6 +50,10 @@ logger = logging.getLogger(__name__)
 # A discovered generic site naming more employers than this is a job board or staffing
 # portal, not an employer's own postings.
 MAX_EMPLOYERS = 5
+# No single board may keep a crawl from ending; the slowest took 96 minutes (24 Dec 2026).
+# ponytail: what was read by then is lost. Let the generic adapter stop itself and keep it if
+# a site that slow is ever worth it.
+BOARD_LIMIT = 3 * 3600
 # discovery_source of boards nobody looked at (Common Crawl, WDC, a PDF directory, where a
 # listed site redirected to): judged as possible job boards. A link kept by hand (`make add`,
 # txt:) is not; like them it is named by its host until the postings name the employer.
@@ -537,7 +541,8 @@ async def crawl_board(
         pending = client.begin_task()
         started = time.monotonic()
         try:
-            result = await adapter.crawl(fetcher, company.board_url, company.name)
+            async with asyncio.timeout(BOARD_LIMIT):
+                result = await adapter.crawl(fetcher, company.board_url, company.name)
         finally:
             timings["parse"] += time.monotonic() - started - timings["http"]
         summary = await in_db_thread(timings, "save", store, company, run_id, result, pending)

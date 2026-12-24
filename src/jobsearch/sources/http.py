@@ -37,6 +37,11 @@ class RobotsUnavailable(CrawlDenied):
     """robots.txt answered neither a policy nor 404/410 (429, 5xx, an HTML page)."""
 
 
+# The longest wait, in seconds, a site may ask for between two requests. Two sites with a
+# Crawl-delay of an hour and a day kept every crawl from ending (Dec 2026).
+MAX_PAUSE = 60
+
+
 class Throttled(CrawlDenied):
     """The source asked for a pause longer than a crawl waits."""
 
@@ -327,10 +332,14 @@ class PoliteClient:
                     float(parser.crawl_delay("*") or 0),
                 )
                 # Apply a newly learned crawl-delay to the gap immediately after robots too.
+                # A refused one must not hold up the other tenants of a shared platform.
                 slot = politeness_slot(origin)
-                self.next_request[slot] = max(
-                    self.next_request[slot], time.monotonic() + self.delays[origin]
-                )
+                if self.delays[origin] <= MAX_PAUSE:
+                    self.next_request[slot] = max(
+                        self.next_request[slot], time.monotonic() + self.delays[origin]
+                    )
+        if self.delays[origin] > MAX_PAUSE:
+            raise Throttled(f"robots.txt asks for {self.delays[origin]:.0f} s between requests")
         if not self.robots[origin].can_fetch(self.user_agent, url):
             raise RobotsDisallowed(f"robots.txt disallows {bare_url(url)}")
 
@@ -363,7 +372,7 @@ class PoliteClient:
                 self.personio.throttle(wait)
                 if attempt == 3:
                     return response
-            if not 0 <= wait <= 60:
+            if not 0 <= wait <= MAX_PAUSE:
                 raise Throttled("Invalid or long source cooldown; retry a later crawl")
             await asyncio.sleep(wait)
         raise AssertionError("Retry loop exhausted without a response")

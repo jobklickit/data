@@ -402,6 +402,34 @@ def test_crawl_delay_is_honored(no_network):
     assert any(delay > 8 for delay in no_network)
 
 
+def test_a_crawl_delay_longer_than_a_crawl_waits_ends_the_board_at_once(no_network):
+    # jobs.lindt.ch asked for a day, careers.ostem.org for an hour: no crawl ended (Dec 2026).
+    from jobsearch.sources.http import Throttled
+
+    asked = []
+
+    def handle(request):
+        asked.append(str(request.url))
+        slow = "day" in request.url.host
+        return httpx.Response(200, text=f"User-agent: *\nCrawl-delay: {86400 if slow else 60}")
+
+    async def run():
+        async with PoliteClient(config(), transport=httpx.MockTransport(handle)) as client:
+            for request in (client.get, client.get_unconditional, client.sitemaps):
+                with pytest.raises(Throttled, match="86400 s"):
+                    await request("https://day.softgarden.io/jobs")
+            # Neither a minute's delay nor another tenant of the platform is refused.
+            await client.get("https://other.softgarden.io/jobs")
+
+    asyncio.run(run())
+    assert asked == [
+        "https://day.softgarden.io/robots.txt",
+        "https://other.softgarden.io/robots.txt",
+        "https://other.softgarden.io/jobs",
+    ]
+    assert max(no_network) <= 60
+
+
 def test_robots_redirect_is_followed_and_its_policy_applies(no_network):
     requests = []
 

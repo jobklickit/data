@@ -502,6 +502,34 @@ def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):
     assert (board.enabled, board.last_crawl_status) == (False, "gone")
 
 
+def test_a_board_that_never_ends_fails_instead_of_holding_up_the_crawl(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    board = SimpleNamespace(
+        ats_type="lever", discovery_source="commoncrawl", enabled=True, last_crawl_status=None
+    )
+    run = SimpleNamespace(id=1, status="running")
+    db = Mock(spec=Session)
+    db.get.side_effect = lambda model, _: board if model is Company else run
+
+    @contextmanager
+    def database():
+        yield db
+
+    class Endless:
+        async def crawl(self, *args):
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(module, "session", database)
+    monkeypatch.setattr(module, "Lever", Endless)
+    monkeypatch.setattr(module, "BOARD_LIMIT", 0.01)
+    client = SimpleNamespace(begin_task=dict, sitemaps=None)
+    company = SimpleNamespace(id=1, name="x", ats_type="lever", board_url="https://x.example.org/")
+    summary = asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
+    assert summary["status"] == run.status == "failed"
+    assert board.last_crawl_status == "failed:TimeoutError" and board.enabled
+
+
 def test_a_registered_board_later_blocked_is_disabled_without_a_request(monkeypatch):
     from jobsearch.ingestion import crawl as module
 
