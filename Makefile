@@ -50,11 +50,12 @@ crawl: sources
 sources: discover-join
 	uv run jobdata extract
 # A career page found by hand: `make add`, paste the link, Enter (or make add URL='https://…').
-# It joins sources/links.txt and the registry, and says what became of it.
+# It reads the site for up to 45 seconds first: without jobs there, the link only joins
+# sources/links.txt and the registry with ANYWAY=1.
 add:
 	@url='$(URL)'; test -n "$$url" || { printf 'Career page link: '; read -r url; }; \
 	test -n "$$url" || { echo 'No link given'; exit 1; }; \
-	uv run jobdata add "$$url"
+	uv run jobdata add "$$url" $(if $(ANYWAY),--anyway)
 # The other way round: `make exclude` asks for the link and why (or URL='…' WHY='…'). It joins
 # data/exclusions.txt and leaves the registry; `jobdata seed` disables it in the database.
 exclude:

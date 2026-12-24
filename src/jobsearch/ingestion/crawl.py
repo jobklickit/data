@@ -27,6 +27,7 @@ from jobsearch.sources.http import (
     PlatformBlocked,
     PoliteClient,
     TenantGone,
+    Throttled,
     describe,
     failure_code,
     personio_host,
@@ -95,6 +96,56 @@ class SourceContext:
 
     async def sitemaps(self, url: str) -> list[str]:
         return await self._fetch(self.client.sitemaps(url))
+
+
+def adapter_for(ats_type: str, details: dict[str, str] | None = None):
+    from jobsearch.sources.ba import BA
+
+    return {
+        "personio": Personio(),
+        "greenhouse": Greenhouse(),
+        "ba": BA(),
+        "generic": Generic(),
+        "successfactors": SuccessFactors(),
+        "softgarden": Softgarden(),
+        "join": Join(details),
+        "recruitee": Recruitee(),
+        "dvinci": DVinci(),
+        "teamtailor": Teamtailor(),
+        "workable": Workable(),
+        "lever": Lever(),
+        "ashby": Ashby(),
+    }[ats_type]
+
+
+class Enough(Throttled, httpx.HTTPError):
+    """Ends a preview. Adapters keep what they read when a page fails in either way."""
+
+
+class Preview(SourceContext):
+    seconds = 45
+
+    def __init__(self, client: PoliteClient):
+        super().__init__(client, {}, defaultdict(float))
+        self.end = time.monotonic() + self.seconds
+        self.cut = False
+
+    async def _fetch(self, request):
+        if time.monotonic() > self.end:
+            request.close()
+            self.cut = True
+            raise Enough("Enough read for a check")
+        return await super()._fetch(request)
+
+
+async def preview(ats_type: str, board_url: str, name: str) -> tuple[list, bool]:
+    """The jobs a crawl of this board would find within Preview.seconds, and whether that time
+    ran out. Stores nothing and needs no database."""
+    async with PoliteClient(settings()) as client:
+        client.begin_task()
+        fetcher = Preview(client)
+        result = await adapter_for(ats_type).crawl(fetcher, board_url, name)
+        return result.jobs, fetcher.cut
 
 
 class Validators:
@@ -481,8 +532,6 @@ async def crawl_board(
     company,
     timings: defaultdict[str, float] | None = None,
 ) -> dict:
-    from jobsearch.sources.ba import BA
-
     logger.info("[%d/%d] %s (%s): starting", position, total, company.name, company.ats_type)
     if company.ats_type == "ba" and not (config.ba_enabled and config.ba_access_confirmed):
         logger.info("%s: skipped; source access is not enabled", company.name)
@@ -506,21 +555,7 @@ async def crawl_board(
             # A job board added to BLOCKED_DOMAINS after registration: disabled and its jobs
             # closed, like any board found to name many employers.
             raise Aggregator
-        adapter = {
-            "personio": Personio(),
-            "greenhouse": Greenhouse(),
-            "ba": BA(),
-            "generic": Generic(),
-            "successfactors": SuccessFactors(),
-            "softgarden": Softgarden(),
-            "join": Join(details),
-            "recruitee": Recruitee(),
-            "dvinci": DVinci(),
-            "teamtailor": Teamtailor(),
-            "workable": Workable(),
-            "lever": Lever(),
-            "ashby": Ashby(),
-        }[company.ats_type]
+        adapter = adapter_for(company.ats_type, details)
         known = {}
         if company.ats_type in {"generic", "successfactors", "softgarden"}:
 

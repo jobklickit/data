@@ -234,23 +234,44 @@ def test_add_says_what_became_of_the_link(tmp_path):
     root, out, exclusions = tmp_path / "sources", tmp_path / "sources.yaml", tmp_path / "ex.txt"
     exclusions.write_text("https://flagma.ch\n")
 
-    def add(link):
-        return cli.add(link, root, out, exclusions)
+    checked = []
+
+    def check(ats_type, board_url):
+        checked.append((ats_type, board_url))
+        return (0, "no jobs found") if "leer" in board_url else (3, "3 jobs found")
+
+    def add(link, **options):
+        return cli.add(link, root, out, exclusions, check=check, **options)
 
     assert add("https://sipgate.jobs.personio.de/job/1") == (
+        "Check: 3 jobs found.\n"
         "Added: https://sipgate.jobs.personio.de/xml?language=de (read as personio)."
     )
-    assert add("https://karriere.example.de/stellen") == (
-        "Added: https://karriere.example.de/stellen (read as website)."
+    assert add(" karriere.example.de/stellen ") == (
+        "Check: 3 jobs found.\nAdded: https://karriere.example.de/stellen (read as website)."
     )
     assert add("https://sipgate.jobs.personio.de/") == (
         "Not added: https://sipgate.jobs.personio.de/xml?language=de is already listed "
-        "(from txt:links)."
+        "(from txt:links).\nCheck: 3 jobs found."
     )
+    # What is checked then is the board that is read, not the link refused.
     assert add("https://karriere.example.de/") == (
         "Not added: https://karriere.example.de/ is on a host already read as "
-        "https://karriere.example.de/stellen (from txt:links)."
+        "https://karriere.example.de/stellen (from txt:links).\nCheck: 3 jobs found."
     )
+    assert checked[-1] == ("generic", "https://karriere.example.de/stellen")
+    # A site without jobs joins only when told so.
+    assert add("https://leer.example.org/jobs").startswith(
+        "Not added: https://leer.example.org/jobs: no jobs found."
+    )
+    assert "leer" not in (root / "links.txt").read_text()
+    assert add("https://leer.example.org/jobs", anyway=True).endswith("(read as website).")
+    # A Workday link's filter is lost (Lindt, Dec 2026), and so is what follows a "#".
+    for link in (
+        "https://x.wd103.myworkdayjobs.com/de-DE/S?hiringCompany=1",
+        "https://y.de/j#zip=1",
+    ):
+        assert add(link).startswith("Note: only https://")
     assert add("https://jobs.flagma.ch/x") == (
         "Not added: https://jobs.flagma.ch/x is excluded in data/exclusions.txt."
     )
@@ -258,6 +279,9 @@ def test_add_says_what_became_of_the_link(tmp_path):
     assert (root / "links.txt").read_text().splitlines() == [
         "https://sipgate.jobs.personio.de/job/1",
         "https://karriere.example.de/stellen",
+        "https://leer.example.org/jobs",
+        "https://x.wd103.myworkdayjobs.com/de-DE/S?hiringCompany=1",
+        "https://y.de/j#zip=1",
     ]
 
 
@@ -266,10 +290,10 @@ def test_exclude_keeps_a_board_out_and_says_so(tmp_path):
 
     root, out, exclusions = tmp_path / "sources", tmp_path / "sources.yaml", tmp_path / "ex.txt"
     exclusions.write_text("")
-    cli.add("https://karriere.example.de/stellen", root, out, exclusions)
-    cli.add("https://sipgate.jobs.personio.de/", root, out, exclusions)
+    for link in ("https://karriere.example.de/stellen", "https://sipgate.jobs.personio.de/"):
+        cli.add(link, root, out, exclusions, check=lambda *_: (1, "1 job found"))
 
-    assert cli.exclude("https://example.de/", "Reposts", root, out, exclusions) == (
+    assert cli.exclude("example.de", "Reposts", root, out, exclusions) == (
         "Excluded: https://example.de/; 1 left the registry."
     )
     assert "# Reposts (" in exclusions.read_text()

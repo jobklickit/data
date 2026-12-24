@@ -86,7 +86,11 @@ A generic source may also start from a JSON job index (e.g. Breuninger's
 `/de/joboffers.json`): every same-origin job-path URL in it becomes a detail candidate,
 and the detail pages' JSON-LD is parsed as usual.
 
-Generic discovery is capped by `GENERIC_MAX_PAGES` (50) and `GENERIC_MAX_DEPTH` (2);
+Pages that a career page links to in one job folder (20 or more below `/jobs/`,
+`/stellenangebote/` or similar) count as job pages with the budget `GENERIC_MAX_JOB_PAGES`:
+jobs.fielmann.com links to 1,571 jobs and lists none in a sitemap, so 30 were read (24 December
+2026). In a sample of 40 sites that hit the page limit, 16 had such a folder.
+Other generic discovery is capped by `GENERIC_MAX_PAGES` (50) and `GENERIC_MAX_DEPTH` (2);
 SuccessFactors has a separate page budget (500). Parsing and link frontiers have
 additional limits. Pages a sitemap lists as jobs have their own budget,
 `GENERIC_MAX_JOB_PAGES` (2,000) within `GENERIC_MAX_JOB_MINUTES` (60) per crawl: a sitemap of
@@ -206,9 +210,12 @@ the `*.cdx` lines, reduced to one line per host and first path segment.
 Two kinds of documents go into `sources/` as they are.
 
 **A list of links kept by hand** (`*.txt`, read on every run; text after a `#` is a comment).
-`make add` appends a link to `sources/links.txt` (run it, paste the link, Enter), lists its
-board in the registry and says what became of it: added and read as which ATS or as a
-website, already listed and from which source, excluded, or a job portal. A board added
+`make add` reads the site for up to 45 seconds as a crawl would and names jobs it found. Then
+it appends the link to `sources/links.txt` (run it, paste the link, Enter), lists its board in
+the registry and says what became of it: added and read as which ATS or as a website, already
+listed and from which source (the listed board is checked then), excluded, or a job portal. A
+site without jobs is only added with `ANYWAY=1`, and a note says when part of the link is lost,
+such as a filter. A board added
 this way is never judged as a job portal, whatever it names (the BITE sitemap). The
 adapter comes from the link: one to a supported ATS (`sipgate.jobs.personio.de`,
 `boards.greenhouse.io/acme`, Lever, Ashby, Workable, JOIN, Recruitee, …) becomes that vendor's

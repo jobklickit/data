@@ -510,14 +510,59 @@ def extract(
     return {"boards": len(rows), "added": added}
 
 
+def with_scheme(link: str) -> str:
+    """People paste `jobs.example.de` as well."""
+    link = link.strip()
+    return link if "://" in link else "https://" + link
+
+
+def check_board(ats_type: str, board_url: str) -> tuple[int, str]:
+    """How many jobs a crawl would find there (read live for up to 45 seconds), and what to
+    say about it."""
+    import asyncio
+    from urllib.parse import urlsplit
+
+    from jobsearch.ingestion.crawl import preview
+    from jobsearch.sources.commoncrawl import vendor_feed
+    from jobsearch.sources.http import describe
+
+    logging.getLogger("jobsearch.sources").setLevel(logging.WARNING)
+    host = urlsplit(board_url).hostname or ""
+    try:
+        feed = vendor_feed(host) if ats_type == "generic" else None
+    except OSError:
+        return 0, f"the address {host} does not exist or does not answer"
+    if feed:
+        ats_type, board_url = feed  # As the crawl reads it after `retype`.
+    try:
+        jobs, cut = asyncio.run(preview(ats_type, board_url, host))
+    except Exception as exc:
+        return 0, f"could not be read ({describe(exc)})"
+    if not jobs:
+        return 0, "no jobs found" + (" within 45 seconds" if cut else "")
+    examples = "; ".join(
+        f"{job.title} ({', '.join(place.city for place in job.locations[:2] if place.city)})"
+        if any(place.city for place in job.locations[:2])
+        else f"{job.title} (no place)"
+        for job in jobs[:3]
+    )
+    count = f"{len(jobs)} job{'s' * (len(jobs) != 1)}"
+    return len(jobs), f"{'at least ' if cut else ''}{count} found, e.g. {examples}"
+
+
 def add(
     link: str,
     root: Path = Path("sources"),
     out: Path = Path("data/sources.yaml"),
     exclusions_file: Path = Path("data/exclusions.txt"),
+    anyway: bool = False,
+    check=check_board,
 ) -> str:
-    """`make add`: a career page link joins sources/links.txt and the registry. Says what
-    became of it."""
+    """`make add`: a career page link joins sources/links.txt and the registry, if a crawl
+    would find jobs there. Says what became of it."""
+    from urllib.parse import urlsplit
+
+    link = with_scheme(link)
     found = document_boards(link)
     if not found:
         return "Not added: not a link to a public https site, or a job portal on the blocklist."
@@ -527,8 +572,24 @@ def add(
         row = dict(ats_type=item.ats_type, board_url=item.board_url)
         if reason := why_not(row, listed, hosts, keep_out):
             report.append(f"Not added: {item.board_url} is {reason}.")
-        else:
+            host = urlsplit(item.board_url).hostname
+            if known := listed.get(item.board_url) or hosts.get(host):
+                report.append(f"Check: {check(known['ats_type'], known['board_url'])[1]}.")
+            continue
+        short, whole = (
+            url.lower().partition("://")[2].removeprefix("www.").rstrip("/")
+            for url in (item.board_url, link)
+        )
+        if item.ats_type == "generic" and short != whole:
+            report.append(f"Note: only {item.board_url} is read, not the rest of your link.")
+        jobs, said = check(item.ats_type, item.board_url)
+        if jobs or anyway:
             new.append(item)
+            report.append(f"Check: {said}.")
+        else:
+            report.append(
+                f"Not added: {item.board_url}: {said}. If that is only for now: make add ANYWAY=1"
+            )
     if new:
         root.mkdir(parents=True, exist_ok=True)
         with (root / "links.txt").open("a") as handle:
@@ -553,6 +614,7 @@ def exclude(
     the registry. `jobdata seed` disables it in the database; the next crawl closes its jobs."""
     import datetime
 
+    link = with_scheme(link)
     found = document_boards(link)
     if not found:
         return "Not excluded: not a link to a public https site, or a job portal on the blocklist."
@@ -671,6 +733,7 @@ def main():
     )
     p = sub.add_parser("add", help="Add a career page link to sources/links.txt and the registry")
     p.add_argument("link")
+    p.add_argument("--anyway", action="store_true", help="Also when no jobs are found there now")
     p = sub.add_parser("exclude", help="Keep a board or site out (data/exclusions.txt)")
     p.add_argument("link")
     p.add_argument("reason")
@@ -744,7 +807,7 @@ def main():
         prefixes = CAREER_PREFIXES if args.career_sites else PREFIXES
         print("\n".join(range_commands(args.cluster_idx, args.crawl, prefixes)))
     elif args.command == "add":
-        print(add(args.link))
+        print(add(args.link, anyway=args.anyway))
     elif args.command == "exclude":
         print(exclude(args.link, args.reason))
     elif args.command == "remove-logo":

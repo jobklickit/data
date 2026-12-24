@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy import Select, Update, create_engine
 from sqlalchemy.dialects import postgresql
@@ -500,6 +501,41 @@ def test_board_is_disabled_only_after_a_second_consecutive_404(monkeypatch):
     assert (board.enabled, board.last_crawl_status) == (True, "gone")
     asyncio.run(module.crawl_board(client, SimpleNamespace(), 1, 1, company))
     assert (board.enabled, board.last_crawl_status) == (False, "gone")
+
+
+def test_a_preview_keeps_what_an_adapter_read_when_the_time_runs_out(monkeypatch):
+    from jobsearch.ingestion import crawl as module
+
+    class Client:
+        def __init__(self, config):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def begin_task(self):
+            pass
+
+        async def get_unconditional(self, url, **options):
+            if url.endswith("/test"):
+                items = [{"id": n, "idParam": f"{n}-job"} for n in (1, 2)]
+                body = {"pageData": {"jobs": {"items": items, "pagination": {"pageCount": 1}}}}
+                text = f'<script id="island-page-data">{json.dumps(body)}</script>'
+            else:
+                await asyncio.sleep(0.2)  # Longer than the preview lasts.
+                text = (
+                    '<script type="application/ld+json">{"@type": "JobPosting", "title": "Dev",'
+                    ' "description": "Aufgaben"}</script>'
+                )
+            return httpx.Response(200, text=text, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(module, "PoliteClient", Client)
+    monkeypatch.setattr(module.Preview, "seconds", 0.1)
+    jobs, cut = asyncio.run(module.preview("join", "https://join.com/companies/test", "x"))
+    assert [job.title for job in jobs] == ["Dev"] and cut
 
 
 def test_a_board_that_never_ends_fails_instead_of_holding_up_the_crawl(monkeypatch):
