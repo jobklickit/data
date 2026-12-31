@@ -1,0 +1,83 @@
+{
+  "corpus": "synthetic",
+  "jobs": 100,
+  "model": "intfloat/multilingual-e5-small@97e13e802c05f5dbe5a86832df6d6f68b252e885:f2b72ffd97ef",
+  "query_encoder": "QueryEncoder",
+  "passage_encoder": "Encoder",
+  "dimensions": 384,
+  "corpus_hash": "e1bf937d077a73f22d6b70af8f400bed857eb5ef311679e56a2f5263832802cf",
+  "queries_hash": "3e3404d5d0036add99603260df6c758261920f9a61ec1d93bb4e46b067a070d2",
+  "section_matches": 100,
+  "variants": {
+    "current": {
+      "passage_hash": "14bb09b54e36a69a393eac166deaf4b85ebf5a818a872d19dfb8de9c28ae535a",
+      "mean_chars": 453
+    },
+    "role": {
+      "passage_hash": "5b91925660e1ba6c90542591a23e10808a6abe605fb86e1624931bfb5eb89176",
+      "mean_chars": 430
+    },
+    "focused": {
+      "passage_hash": "13565bcf8dac4da2c8f12105f3af65704640f8b02e4f155f3598ac965d46e98c",
+      "mean_chars": 109
+    },
+    "requirements_first": {
+      "passage_hash": "fbe9814cc65d10358e8d8e6e75cae6f4c67a542c6a25664c8e7c05815149adab",
+      "mean_chars": 109
+    }
+  },
+  "summary": {
+    "text": {
+      "cases": 50,
+      "scored": 50,
+      "metrics": {
+        "current": {
+          "hit@1": 0.88,
+          "hit@10": 1.0,
+          "mrr@10": 0.9217
+        },
+        "role": {
+          "hit@1": 0.88,
+          "hit@10": 1.0,
+          "mrr@10": 0.928
+        },
+        "focused": {
+          "hit@1": 0.96,
+          "hit@10": 1.0,
+          "mrr@10": 0.9722
+        },
+        "requirements_first": {
+          "hit@1": 0.96,
+          "hit@10": 1.0,
+          "mrr@10": 0.967
+        }
+      }
+    },
+    "job": {
+      "cases": 50,
+      "scored": 50,
+      "metrics": {
+        "current": {
+          "hit@1": 0.0,
+          "hit@10": 0.12,
+          "mrr@10": 0.0124
+        },
+        "role": {
+          "hit@1": 0.02,
+          "hit@10": 0.4,
+          "mrr@10": 0.1113
+        },
+        "focused": {
+          "hit@1": 0.44,
+          "hit@10": 0.76,
+          "mrr@10": 0.5475
+        },
+        "requirements_first": {
+          "hit@1": 0.4,
+          "hit@10": 0.72,
+          "mrr@10": 0.5
+        }
+      }
+    }
+  }
+}

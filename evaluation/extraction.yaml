@@ -1,0 +1,136 @@
+version: 1
+# These are manually authored synthetic postings, not copied employer descriptions.
+# All taxonomy attributes not explicitly labelled below are reviewed as unknown.
+default_expected_status: unknown
+cases:
+  - id: apprenticeship_negations
+    title: "Ausbildung Fachinformatik für Systemintegration"
+    description: >-
+      Keine Berufserfahrung erforderlich. Du lernst, Netzwerke einzurichten und Geräte zu warten.
+      Ein Hochschulabschluss ist nicht erforderlich. Wir übernehmen die Kosten deines Deutschlandtickets.
+      Es gibt keine Reisetätigkeit.
+    expected:
+      contract.apprenticeship: present
+      career.entry: present
+      education.university: absent
+      education.none_required: unknown
+      benefit.public_transport: present
+      extra.travel: absent
+      extra.visa_sponsorship: unknown
+    rationale: "Ein nicht erforderliches Studium bedeutet nicht, dass keine formale Schulbildung nötig ist."
+  - id: degree_alternatives
+    title: "IT-Support in Teilzeit"
+    description: >-
+      Voraussetzung ist eine abgeschlossene Berufsausbildung oder ein Hochschulabschluss.
+      Quereinsteiger aus anderen Fachrichtungen sind willkommen. Du beantwortest technische Fragen
+      und unterstützt Mitarbeitende am Standort.
+    expected:
+      hours.part_time: present
+      extra.career_changer: present
+      education.vocational: unknown
+      education.university: unknown
+      education.none_required: unknown
+      flex.remote: unknown
+    rationale: "Eine der beiden Qualifikationen genügt; weder Abschluss ist für sich zwingend."
+  - id: sustainability_marketing
+    title: "Marketingassistenz"
+    description: >-
+      Unser Produktkatalog bewirbt nachhaltige Verpackungen. Deine Aufgaben sind Newsletter,
+      Terminplanung und die Pflege von Produkttexten. Du arbeitest mit dem Vertrieb zusammen.
+    expected:
+      extra.green_job: unknown
+      benefit.sustainability: unknown
+      benefit.meaningful_work: unknown
+      extra.management: unknown
+    rationale: "Produktwerbung belegt weder eine grüne Tätigkeit noch Nachhaltigkeit als Arbeitsplatzvorteil."
+  - id: english_posting_not_requirement
+    title: "Praktikum Softwareentwicklung"
+    description: >-
+      During this internship you will write Python tests, investigate bugs and document your results.
+      You will work with a small engineering team on internal tools.
+    expected:
+      contract.internship: present
+      language.english_only: unknown
+      language.german_only: unknown
+      career.entry: unknown
+      extra.management: unknown
+    rationale: "Ein englischer Text allein sagt nichts Verlässliches über zwingende Arbeitssprachen aus."
+  - id: explicit_english_fixed_term
+    title: "Customer Support auf Englisch"
+    description: >-
+      Unsere einzige Arbeitssprache ist Englisch. Deutschkenntnisse sind nicht erforderlich.
+      Die Stelle ist auf zwölf Monate befristet. Du beantwortest Anfragen unserer Kundschaft.
+    expected:
+      language.english_only: present
+      language.german_only: absent
+      contract.fixed_term: present
+      contract.permanent: unknown
+      extra.management: unknown
+    rationale: "Die Arbeitssprache und Befristung sind ausdrücklich genannt; weitere Vertragsbedingungen fehlen."
+  - id: tasks_are_not_employee_benefits
+    title: "Junior Data Analyst"
+    description: >-
+      Du analysierst Statistiken zu Sportangeboten und Kinderbetreuung für unsere Kunden.
+      Deine Benefits: ein jährliches Weiterbildungsbudget und kostenloser Kaffee im Büro.
+      Du dokumentierst deine Analysen für das Projektteam.
+    expected:
+      career.junior: present
+      benefit.training: present
+      benefit.snacks_drinks: present
+      benefit.fitness: unknown
+      benefit.childcare: unknown
+      benefit.mentoring: unknown
+    rationale: "Analysierte Kundenthemen sind keine zugesagten Fitness- oder Betreuungsangebote für Beschäftigte."
+  - id: hybrid_is_not_fully_remote
+    title: "Werkstudent Verwaltung – hybrid"
+    description: >-
+      Die Stelle ist in Teilzeit mit 20 Stunden pro Woche. Du arbeitest zwei Tage im Büro
+      und kannst an den anderen Tagen im Homeoffice arbeiten. Vollständig remote ist nicht möglich.
+      Du musst während der Beschäftigung an einer Hochschule eingeschrieben sein.
+    expected:
+      contract.working_student: present
+      hours.part_time: present
+      flex.homeoffice: present
+      flex.remote: absent
+      education.university: unknown
+    rationale: "Eine Immatrikulation ist kein bereits abgeschlossener Hochschulabschluss."
+  - id: visa_support_not_business_travel
+    title: "Softwareentwicklung mit Visa-Unterstützung"
+    description: >-
+      Wir bieten eine unbefristete Festanstellung. Wir unterstützen ausdrücklich bei der Beantragung
+      des Arbeitsvisums und übernehmen das Visa-Sponsoring. Dein Arbeitsort ist unser Büro.
+    expected:
+      extra.visa_sponsorship: present
+      contract.permanent: present
+      extra.travel: unknown
+      education.university: unknown
+      flex.remote: unknown
+      benefit.financial: unknown
+    rationale: "Visa-Unterstützung ist ausdrücklich zugesagt, Dienstreisen oder finanzielle Extras hingegen nicht."
+  - id: travel_car_and_no_sponsorship
+    title: "Servicetechniker im Außendienst"
+    description: >-
+      Reisebereitschaft für etwa 60 Prozent der Arbeitszeit ist erforderlich.
+      Visa-Sponsoring bieten wir nicht an. Eine abgeschlossene Berufsausbildung in Elektrotechnik
+      ist zwingend erforderlich. Als Benefit erhältst du einen Firmenwagen auch zur privaten Nutzung.
+    expected:
+      extra.travel: present
+      extra.visa_sponsorship: absent
+      education.vocational: present
+      education.university: unknown
+      benefit.company_car: present
+      benefit.public_transport: unknown
+    rationale: "Mobilität, formale Ausbildung und das ausdrücklich ausgeschlossene Sponsoring sind getrennte Fakten."
+  - id: contradictions_and_preferred_degree
+    title: "Projektassistenz"
+    description: >-
+      Homeoffice ist möglich. An anderer Stelle der Anzeige steht: Homeoffice ist ausgeschlossen.
+      Ein Doktortitel ist keine Voraussetzung. Zu deinen Aufgaben gehört die Organisation
+      von Mentoring-Programmen für Kunden.
+    expected:
+      flex.homeoffice: conflicting
+      education.phd: absent
+      benefit.mentoring: unknown
+      career.senior: unknown
+      extra.management: unknown
+    rationale: "Widersprüche bleiben sichtbar; Kundenprogramme sind keine zugesagten Beschäftigten-Benefits."

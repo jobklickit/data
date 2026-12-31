@@ -1,0 +1,129 @@
+# Boards and sites we do not read, one link per line; text after a # is a comment.
+# `make exclude` adds one with its reason and date.
+# A link to a supported ATS (Lever, Greenhouse, Personio, …) keeps that one board out.
+# Any other link keeps its whole host out, with the hosts below it (derjobmarkt.de also
+# covers jobs.derjobmarkt.de). `make sources` takes them out of data/sources.yaml and
+# `jobdata seed` disables them; the next crawl closes their open jobs. For removal
+# requests too; see docs/sources.md. Job portals we never read at all are BLOCKED_DOMAINS
+# in src/jobsearch/sources/urls.py.
+
+# Aggregators on a hosted ATS: every posting reports the board's name, so the crawl's
+# employer count can't flag them.
+# Jobgether reposts other companies' jobs ("listed on behalf of a partner company").
+https://jobs.lever.co/jobgether
+# derjobmarkt: regional job portal reposting other employers' ads; detail pages 404 to the
+# crawler (Nov 2026). jobs.badische-zeitung.de redirects to it.
+https://derjobmarkt.de/
+https://jobs.badische-zeitung.de/
+# Svetness: about 5,000 near-identical "Personal Trainer" postings, none in DACH (Nov 2026).
+https://boards.greenhouse.io/svetness
+# Vector: public pages contain JavaScript shells; no permitted description feed verified.
+https://join.vector.com/
+https://flagma.ch
+# It's a jobboard (Nov 2026)
+https://www.select-gmbh.de
+# Dummy website (Dec 2026)
+https://demorecruiting.jobs.personio.com
+# Too many outdated jobs (Dec 2026)
+https://ssvar.ch
+# Info portal with job ads of many health insurers, whose names its pages don't mark (Dec 2026)
+https://www.krankenkassen-direkt.de
+# bruederlinpartner Gruppe: "ein schweizweites Plattformnetzwerk mit eigenen Jobportalen". It spreads
+# each ad over several of the sites and sells the applicants' files. 11 of 12 ads read name the
+# group as the employer, also "Lehre bei Metrohm"; the other names a staffing firm.
+# From jobs-chur.ch/our-network, plus topic sites whose pages say "powered by" it (27 Dec 2026).
+https://aargau-stellen.ch
+https://appenzell-stellen.ch
+https://bau-jobs24.ch
+https://buchhalterjobs.ch
+https://controllerjobs.ch
+https://data-science-jobs.ch
+https://deinkvjob.ch
+https://deinlogistikjob.ch
+https://digital-engineering-jobs.ch
+https://freiburg-stellen.ch
+https://genf-jobs.ch
+https://glarus-stellen.ch
+https://ict-jobs-schweiz.ch
+https://jobs-aarau.com
+https://jobs-aargau.com
+https://jobs-arbon.ch
+https://jobs-baden.ch
+https://jobs-basel.com
+https://jobs-bellinzona.ch
+https://jobs-bern.com
+https://jobs-biel.ch
+https://jobs-bienne.ch
+https://jobs-chiasso.ch
+https://jobs-chur.ch
+https://jobs-dietikon.ch
+https://jobs-dubendorf.ch
+https://jobs-emmen.ch
+https://jobs-frauenfeld.ch
+https://jobs-kloten.ch
+https://jobs-kreuzlingen.ch
+https://jobs-kriens.ch
+https://jobs-la-chaux-de-fonds.ch
+https://jobs-lancy.ch
+https://jobs-liestal.ch
+https://jobs-lugano.ch
+https://jobs-luzern.com
+https://jobs-martigny.ch
+https://jobs-meyrin.ch
+https://jobs-montreux.ch
+https://jobs-nyon.ch
+https://jobs-opfikon.ch
+https://jobs-sanktgallen.ch
+https://jobs-schaffhausen.com
+https://jobs-schlieren.ch
+https://jobs-schweiz.ch
+https://jobs-schwyz.ch
+https://jobs-sion.ch
+https://jobs-solothurn.com
+https://jobs-tessin.ch
+https://jobs-thun.ch
+https://jobs-uster.ch
+https://jobs-uzwil.ch
+https://jobs-vernier.ch
+https://jobs-waadt.ch
+https://jobs-wettingen.ch
+https://jobs-wetzikon.ch
+https://jobs-winterthur.ch
+https://jobs-winterthur.com
+https://jobs-zofingen.ch
+https://jobs-zug.com
+https://jobs-zurich.ch
+https://jobsuche-aarau.ch
+https://jobsuche-basel.ch
+https://jobsuche-bern.ch
+https://jobsuche-luzern.ch
+https://jobsuche-schaffhausen.ch
+https://jobsuche-schweiz.ch
+https://jobsuche-solothurn.ch
+https://jobsuche-zug.ch
+https://jura-jobs.ch
+https://lausanne-jobs.ch
+https://medical-jobs24.ch
+https://neuenburg-stellen.ch
+https://nidwalden-jobs.ch
+https://obwalden-jobs.ch
+https://pharma-jobs24.ch
+https://stellen-aarau.ch
+https://stellen-baden.ch
+https://stellen-graubuenden.ch
+https://stellen-in-uri.ch
+https://stellen-sanktgallen.ch
+https://stellen-schaffhausen.ch
+https://stellen-schwyz.ch
+https://stellen-solothurn.ch
+https://stellen-thun.ch
+https://stellen-wallis.ch
+https://stellenschweiz.ch
+https://technical-jobs.ch
+https://thurgau-stellen.ch
+https://tis-jobs.ch
+https://treuhand-jobs-schweiz.ch
+https://uri-jobs.ch
+https://xn--jobsuche-zrich-psb.ch
+https://xn--stellen-zrich-4ob.ch
+https://zuerich-stellen.ch

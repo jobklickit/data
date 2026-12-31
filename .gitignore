@@ -1,0 +1,29 @@
+.env
+.venv/
+frontend/node_modules/
+src/jobsearch/web/dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+dist/
+.DS_Store
+data/places.tsv
+data/dashboard.html
+evaluation/report.json
+*.dump
+*.backup
+data/geonames/
+# Raw inputs of the registry; only the links kept by hand are versioned.
+sources/*
+!sources/links.txt
+.env.*
+!.env.example
+query-model/
+.claude/
+Makefile.local
+
+evaluation/runs/
+
+# Local production crawler output
+/jobklickit-crawler.log

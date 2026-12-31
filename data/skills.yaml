@@ -1,0 +1,231 @@
+# Skills and fields of study that ads are searched for, also outside explicit skill lists.
+# One term per line, as shown to users, then its other spellings and translations:
+#   Kubernetes: [k8s]
+# Upper and lower case make no difference. Only synonyms, never related skills: which skills
+# go together is learned from the ads (src/jobsearch/skills.py), and so are terms missing here.
+# A change shows after a deploy and the next `make discover-skills-prod` or crawl.
+
+# Programming and IT
+Python:
+Java:
+JavaScript:
+TypeScript:
+React: [react.js]
+Angular:
+Vue.js:
+Node.js: [nodejs]
+PHP:
+Ruby:
+Rust:
+C++:
+C#:
+.NET:
+SQL:
+PostgreSQL: [postgres]
+MySQL:
+MongoDB:
+Redis:
+Oracle:
+Linux:
+Windows Server:
+PowerShell:
+Git:
+GitLab:
+Docker:
+Kubernetes: [k8s]
+Terraform:
+Ansible:
+Helm:
+Argo CD:
+AWS: [amazon web services]
+Azure: [microsoft azure]
+Google Cloud:
+DevOps:
+CI/CD:
+Infrastructure as Code: [iac]
+Cloud Computing:
+Machine Learning:
+Deep Learning:
+Data Science:
+TensorFlow:
+PyTorch:
+
+# Office, ERP and project work
+Power BI: [powerbi]
+Tableau:
+Excel:
+Word:
+PowerPoint:
+Outlook:
+Microsoft Office: [ms office, ms-office, microsoft-office]
+SAP:
+SAP S/4HANA:
+Salesforce:
+CRM:
+ERP:
+Jira:
+Confluence:
+Scrum:
+Kanban:
+Projektmanagement:
+
+# Finance and tax
+Controlling:
+Buchhaltung:
+Finanzbuchhaltung:
+Lohnbuchhaltung:
+DATEV:
+HGB:
+IFRS:
+Bilanzierung:
+Rechnungswesen:
+Steuerrecht:
+
+# Marketing and design
+SEO:
+SEA:
+Social Media:
+Online Marketing:
+Google Analytics:
+InDesign:
+Photoshop:
+Illustrator:
+Figma:
+
+# Engineering and trades
+CAD:
+AutoCAD:
+SolidWorks:
+Revit:
+BIM:
+CATIA:
+CNC:
+SPS:
+TIA Portal:
+Siemens S7:
+Elektrotechnik: [electrical engineering]
+Elektronik:
+Mechanik:
+Mechatronik:
+Automatisierungstechnik:
+Steuerungstechnik:
+Hydraulik:
+Pneumatik:
+Wartung:
+Instandhaltung:
+Fehlersuche:
+Reparatur:
+Montage:
+Schweißen:
+Fräsen:
+Drehen:
+Metallbearbeitung:
+
+# Building
+Gebäudetechnik:
+Heizung:
+Sanitär:
+Klimatechnik:
+Kältetechnik:
+Bauleitung:
+Tiefbau:
+Hochbau:
+VOB:
+HOAI:
+
+# Quality and safety
+Qualitätsmanagement:
+Qualitätssicherung:
+GMP:
+HACCP:
+ISO 9001:
+Arbeitssicherheit:
+Arbeitsschutz:
+
+# Logistics, purchasing and sales
+Logistik:
+Lagerlogistik:
+Kommissionierung:
+Warenannahme:
+Wareneingang:
+Warenausgang:
+Staplerschein:
+Disposition:
+Materialwirtschaft:
+Einkauf:
+Beschaffung:
+Vertrieb:
+Kundenberatung:
+Kundenbetreuung:
+
+# Laboratory and research
+Neurowissenschaften: [neuroscience, neurosciences, neurowissenschaft]
+Neurobiologie: [neurobiology]
+Neuropharmakologie:
+Elektrophysiologie: [electrophysiology]
+Mikroskopie:
+Immunhistochemie:
+Zellkultur: [cell culture]
+Molekularbiologie: [molecular biology]
+PCR:
+Western Blot:
+Datenanalyse:
+Statistik: [statistics]
+Matlab:
+
+# Care, health and social work
+Altenpflege:
+Krankenpflege:
+Intensivpflege:
+Grundpflege:
+Behandlungspflege:
+Pflegedokumentation:
+Pflegeplanung:
+Wundversorgung:
+Pädiatrie:
+Anästhesie:
+Notfallmedizin:
+Physiotherapie:
+Ergotherapie:
+Sozialpädagogik:
+Heilpädagogik:
+Pädagogik:
+Elternarbeit:
+Jugendhilfe:
+Kinderbetreuung:
+Kinderschutz:
+
+# Fields of study
+Psychologie: [psychology]
+Neuropsychologie: [neuropsychology]
+Kognitionswissenschaft: [kognitionswissenschaften, cognitive science, cognitive sciences]
+EEG:
+MRT: [mri]
+fMRT: [fmri]
+Human-Computer Interaction:
+Human Factors:
+Informatik: [computer science]
+Wirtschaftsinformatik: [business informatics]
+Bioinformatik: [bioinformatics]
+Mathematik: [mathematics]
+Physik: [physics]
+Chemie: [chemistry]
+Biologie: [biology]
+Biochemie: [biochemistry]
+Biotechnologie: [biotechnology]
+Maschinenbau: [mechanical engineering]
+Bauingenieurwesen: [civil engineering]
+Wirtschaftsingenieurwesen: [industrial engineering]
+Verfahrenstechnik:
+Medizintechnik:
+Betriebswirtschaft: [business administration, betriebswirtschaftslehre, bwl]
+Linguistik: [linguistics]
+Computerlinguistik: [computational linguistics]
+Soziologie: [sociology]
+
+# Clinical research
+Klinische Forschung: [klinischen forschung, clinical research]
+Klinische Studien: [klinischen studien, klinischer studien, clinical trials, clinical studies]
+Parkinson: [morbus parkinson]
+Alzheimer:
+Neurodegeneration:
