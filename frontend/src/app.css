@@ -371,13 +371,19 @@ button:disabled {
   margin: 0 auto;
   padding-inline: 40px;
 }
-/* The same on every page, as the start page has it: at the window's edges, not the content's. */
+/* The same on every page, with the margins of .pw; on the start page at the window's edges. */
+.site-header,
+.site-footer {
+  padding-inline: max(40px, 50% - 540px);
+}
+.start > :is(.site-header, .site-footer) {
+  padding-inline: 24px;
+}
 .site-header {
   display: flex;
   align-items: center;
   gap: 20px;
   height: 68px;
-  padding-inline: 24px;
 }
 .brand {
   color: var(--text);
@@ -466,7 +472,7 @@ main {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 24px;
-  padding: 18px 24px;
+  padding-block: 18px;
   background: var(--hover);
   color: var(--muted);
   font-size: 13px;
@@ -1869,6 +1875,8 @@ thead th {
 }
 
 @media (max-width: 900px) {
+  .site-header,
+  .site-footer,
   .pw {
     padding-inline: 20px;
   }
@@ -1914,8 +1922,10 @@ thead th {
   .pw {
     padding-inline: 12px;
   }
+  .site-header,
+  .site-footer,
   .content-page {
-    padding-inline: 24px; /* in line with the name in the header */
+    padding-inline: 24px;
   }
   /* Every job is a card of its own, on the page's background. */
   .results-list {

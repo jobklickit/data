@@ -464,7 +464,7 @@
 >
 <a class="skip" href="#inhalt">Zum Inhalt</a>
 <a class="skip" href="#seitenuebersicht">Zur Seitenübersicht</a>
-<div class="app-shell">
+<div class="app-shell" class:start>
   <header class="site-header">
     {#if !start}<a class="brand" href="/">jobklick.it</a>{/if}
     <nav class="site-nav" aria-label="Hauptnavigation">
