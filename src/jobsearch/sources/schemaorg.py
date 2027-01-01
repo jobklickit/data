@@ -20,6 +20,11 @@ except ModuleNotFoundError:  # Only the standalone crawler image installs select
     LexborHTMLParser = None
 
 
+# What job plugins suggest for the employer field, left as it was (seen live, Jan 2027:
+# "optional" on all 102 ads of one agency). The board's own name says more.
+PLACEHOLDER_EMPLOYERS = {"optional", "company", "firma", "musterfirma", "unternehmen"}
+
+
 @dataclass
 class PostingDocument:
     jobs: list[SourceJob] = field(default_factory=list)
@@ -225,7 +230,7 @@ def _posting(node: dict, url: str, company: str, references: dict, fallback: str
     # Also plain text, as on every SuccessFactors page ("ZURZACH Care"); not a bare URL or
     # a paragraph about the employer.
     employer = _text(employer.get("name") if isinstance(employer, dict) else employer)
-    if "://" in employer or len(employer) > 200:
+    if "://" in employer or len(employer) > 200 or employer.casefold() in PLACEHOLDER_EMPLOYERS:
         employer = ""
     # Without its own name there is nothing to tie the logo to.
     logo = logo if employer else None

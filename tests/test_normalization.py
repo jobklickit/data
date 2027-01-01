@@ -1,7 +1,7 @@
 import pytest
 
 from jobsearch.ingestion.normalize import normalize
-from jobsearch.ingestion.privacy import clean_text
+from jobsearch.ingestion.privacy import clean_text, strip_shortcodes
 from jobsearch.sources.base import Location, SourceJob
 from jobsearch.sources.urls import safe_url
 
@@ -159,3 +159,50 @@ def test_snippet_starts_at_the_tasks_and_keeps_line_breaks():
 def test_nul_inside_a_word_is_dropped():
     # karriere.autoklaiber.de; PostgreSQL text cannot hold it (Dec 2026).
     assert clean_text("<p>Fachgerechte Ausf\x00ührung</p>") == "Fachgerechte Ausführung"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # regional-personal.at, Jan 2027: escaped HTML between WPBakery tags. The encoded block
+        # alone filled the embedding's window, and a crane operator matched "Migräne".
+        (
+            '&lt;p&gt;[vc_row type="in_container" bg_color="#122945"][vc_column width="1\\/2"]'
+            "&lt;/p&gt;&lt;h1&gt;[job_title]&lt;/h1&gt;[vc_raw_html]JTNDdWwlMjBjbGFzcw==[/vc_raw_html]"
+            "[vc_column_text]&lt;p&gt;Wir suchen einen Kranführer.&lt;/p&gt;[/vc_column_text]"
+            "[/vc_column][/vc_row]",
+            "Wir suchen einen Kranführer.",
+        ),
+        # Divi and Fusion, also with typographic quotes and a self-closing tag.
+        (
+            "[et_pb_section fb_built=”1″][et_pb_text]Maschinen warten[/et_pb_text]"
+            "[fusion_separator style_type=“none” /][/et_pb_section]",
+            "Maschinen warten",
+        ),
+        ("[highlight]Aufgaben[/highlight] Kunden beraten", "Aufgaben\nKunden beraten"),
+    ],
+)
+def test_page_builder_markup_is_removed(raw, expected):
+    assert clean_text(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Entwickler [m/w/d] [Remote]",
+        "Techniker [all_genders]",
+        "Gehalt [brutto = 3000 €]",
+        "Kenntnisse in Java [optional], Python [/]",
+        "Offene Klammer [vc_row type=",
+    ],
+)
+def test_brackets_an_employer_wrote_stay(text):
+    assert strip_shortcodes(text) == text
+
+
+def test_shortcode_search_stays_linear():
+    import time
+
+    started = time.perf_counter()
+    strip_shortcodes('[a b="' * 20_000 + "[a " + "=" * 200_000 + "[vc_raw_html]" * 20_000)
+    assert time.perf_counter() - started < 2

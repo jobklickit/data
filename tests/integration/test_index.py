@@ -267,6 +267,41 @@ def test_prepare_closes_stored_ads_the_crawl_no_longer_accepts(db, monkeypatch):
     assert all(db.get(Job, job_id).closed_at for job_id in touched)  # gone from the search too
 
 
+def test_prepare_cleans_stored_texts_and_employers(db):
+    from jobsearch.ingestion.prepare import dropped, texts
+
+    company = make_company(db)
+    markup, demo, plain = source_job("markup"), source_job("demo"), source_job("plain")
+    plain.description = "Mitarbeit [Remote] im Team."
+    run(db, company, [markup, demo, plain])
+    for source_id, company_name, description in (
+        ("markup", "optional", '[vc_row type="full"][vc_column_text]Kran führen.[/vc_column_text]'),
+        ("demo", "Beispiel GmbH", "[vc_column_text]Lorem ipsum dolor sit amet.[/vc_column_text]"),
+    ):  # as an older crawl stored them
+        source = db.scalar(select(JobSource).where(JobSource.source_job_id == source_id))
+        fields = {"company_name": company_name, "description_text": description}
+        source.snapshot = {
+            **source.snapshot,
+            "fields": {**source.snapshot["fields"], **fields, "snippet": description},
+        }
+    db.flush()
+    job = db.scalar(select(Job).join(JobSource).where(JobSource.source_job_id == "markup"))
+    before = job.content_hash
+
+    touched = texts(db)
+    db.flush()
+    refresh_canonical(db, touched)
+    assert len(touched) == 2 and texts(db) == set()
+    assert (job.company_name, job.description_text) == (company.name, "Kran führen.")
+    assert job.snippet == "Kran führen."
+    assert job.content_hash != before  # its embedding is of the old text
+
+    refresh_canonical(db, dropped(db))
+    db.flush()
+    open_ids = set(db.scalars(select(JobSource.source_job_id).where(JobSource.closed_at.is_(None))))
+    assert open_ids == {"markup", "plain"}
+
+
 def test_unchanged_job_is_not_rederived_but_stays_fresh_and_reopens(db, monkeypatch):
     company = make_company(db)
     run(db, company, [source_job()])

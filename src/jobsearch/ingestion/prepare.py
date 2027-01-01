@@ -2,6 +2,7 @@
 are normalized. Each step works on stored source snapshots and returns the canonical jobs
 it changed, which are refreshed in the same transaction."""
 
+import json
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -13,12 +14,21 @@ from sqlalchemy.orm import Session, defer
 from jobsearch.attributes import RULE_VERSION
 from jobsearch.db import session
 from jobsearch.db.attributes import JobAttribute
-from jobsearch.db.models import Job, JobLocation, JobSource
+from jobsearch.db.models import Company, Job, JobLocation, JobSource
 from jobsearch.ingestion.geocode import DACH, EUROPE, job_locations
-from jobsearch.ingestion.normalize import UTILITY_PAGE, remote_type, unwanted
+from jobsearch.ingestion.normalize import (
+    UTILITY_PAGE,
+    digest,
+    exact_hash,
+    remote_type,
+    snippet,
+    unwanted,
+)
 from jobsearch.ingestion.opportunities import derive_opportunity
+from jobsearch.ingestion.privacy import strip_shortcodes
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
+from jobsearch.sources.schemaorg import PLACEHOLDER_EMPLOYERS
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +84,40 @@ def locations(db: Session) -> set:
             source.snapshot = {**snapshot, "locations": new}  # A new dict: JSON change tracking.
         touched.add(source.job_id)
     logger.info("Locations: %d sources checked, %d closed outside Europe", len(sources), closed)
+    return touched
+
+
+def texts(db: Session) -> set:
+    """Page builder markup and placeholder employers in stored ads. A crawl reads a page again
+    only when it changed, so most would keep them. The new hash also renews the embedding."""
+    fields = JobSource.snapshot["fields"]
+    description = fields["description_text"].astext
+    touched = set()
+    for source, board in db.execute(
+        select(JobSource, Company.name)
+        .join(Company)
+        .where(
+            JobSource.closed_at.is_(None),
+            description.contains("[/")
+            | description.like('%[%="%')
+            | func.lower(fields["company_name"].astext).in_(PLACEHOLDER_EMPLOYERS),
+        )
+    ):
+        old = source.snapshot["fields"]
+        new = dict(old)
+        text_ = strip_shortcodes(old["description_text"])
+        if text_ != old["description_text"]:
+            lines = [" ".join(line.split()) for line in text_.splitlines()]
+            new["description_text"] = "\n".join(line for line in lines if line)
+            new["snippet"] = snippet(new["description_text"])
+        if old["company_name"].casefold() in PLACEHOLDER_EMPLOYERS:
+            new["company_name"] = board
+        if new == old:
+            continue
+        new["exact_hash"] = exact_hash(new["title"], new["company_name"], new["location_text"])
+        new["content_hash"] = digest(json.dumps(new, sort_keys=True))
+        source.snapshot = {**source.snapshot, "fields": new}
+        touched.add(source.job_id)
     return touched
 
 
@@ -171,6 +215,7 @@ def countries(db: Session) -> int:
 STEPS = {
     "expired": None,
     "locations": locations,
+    "texts": texts,  # before "dropped", which judges the cleaned text
     "dropped": dropped,
     "remote": remote,
     "rules": rules,

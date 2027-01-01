@@ -29,13 +29,40 @@ GENERIC_EMAILS = {
     "ausbildung",
 }
 HONORIFIC_CONTACT = re.compile(r"\b(?i:herrn?|frau|mr\.?|ms\.?)\s+[A-ZÄÖÜ][a-zäöüß]+")
+# What a WordPress page builder leaves in the JobPosting when the site never renders it:
+# [vc_row type="in_container"], [/et_pb_text], [job_title]. The raw blocks hold encoded HTML.
+RAW_BLOCK = re.compile(r"\[(vc_raw_(?:html|js))\b[^\[\]]*\][^\[\]]*\[/\1\]", re.I)
+SHORTCODE = re.compile(
+    r"\[(?P<end>/)?(?P<name>[a-z][\w-]*)"
+    r"(?P<attributes>\s[^\[\]=]*=\s*[\"'“”„″][^\[\]]*)?\s*/?\]",
+    re.I,
+)
+
+
+def strip_shortcodes(value: str) -> str:
+    """The text without page builder markup. Only a closing tag or quoted attributes prove a
+    shortcode; without one, "[Remote]" and "[all_genders]" are the employer's own words."""
+    if "[" not in value:
+        return value
+    value = RAW_BLOCK.sub("\n", value)
+    found = list(SHORTCODE.finditer(value))
+    if not any(tag["end"] or tag["attributes"] for tag in found):
+        return value
+    closed = {tag["name"].lower() for tag in found if tag["end"]}
+
+    def drop(tag: re.Match) -> str:
+        name = tag["name"].lower()
+        markup = tag["end"] or tag["attributes"] or "_" in name or name in closed
+        return "\n" if markup else tag[0]
+
+    return SHORTCODE.sub(drop, value)
 
 
 def clean_text(value: str, *, remove_contact_sections: bool = True) -> str:
     """Conservatively discard contact sections; raw payloads must never reach storage."""
     # Some ads have a NUL inside a word (karriere.autoklaiber.de); PostgreSQL then refuses
     # the whole board.
-    value = html.unescape(html.unescape(value)).replace("\x00", "")
+    value = strip_shortcodes(html.unescape(html.unescape(value)).replace("\x00", ""))
     soup = BeautifulSoup(value, "html.parser")
     for node in soup(["script", "style", "noscript", "iframe"]):
         node.decompose()

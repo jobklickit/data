@@ -30,6 +30,10 @@ def normalized_key(value: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", value).split())
 
 
+def exact_hash(title: str, company: str, location_text: str) -> str:
+    return digest("|".join(normalized_key(x) for x in (title, company, location_text)))
+
+
 @dataclass
 class NormalizedJob:
     fields: dict
@@ -137,6 +141,12 @@ OPEN_APPLICATION = re.compile(
 )
 
 
+def placeholder_text(description: str) -> bool:
+    """Dummy text where the ad should be: a template or a theme's demo, no vacancy (Personio's
+    sample jobs, demo restaurants of 2017). One left further down in a real ad doesn't count."""
+    return description.lstrip().casefold().startswith("lorem ipsum")
+
+
 def unfilled_open_application(title: str, description: str) -> bool:
     """An open application whose template was never filled in ("Text Text Text"). Vacancies stay
     without a description too: title, employer and link still lead to a real job."""
@@ -198,6 +208,7 @@ def unwanted(title: str, description: str, *, placed: bool) -> bool:
     would match every country, while a Polish ad for a job in Rostock is a real DACH job."""
     return (
         bool(re.search(UTILITY_PAGE, title, re.I))
+        or placeholder_text(description)
         or unfilled_open_application(title, description)
         or (not placed and foreign_language(f"{title} {description}"))
     )
@@ -270,9 +281,7 @@ def normalize(job: SourceJob, source: str, locations: list[Location]) -> Normali
         else job.posted_at,
         is_staffing_agency=job.is_staffing_agency,
     )
-    fields["exact_hash"] = digest(
-        "|".join(normalized_key(x) for x in (title, company, location_text))
-    )
+    fields["exact_hash"] = exact_hash(title, company, location_text)
     # Include metadata so changed filters/canonical destinations also invalidate the snapshot.
     fields["content_hash"] = digest(
         json.dumps(

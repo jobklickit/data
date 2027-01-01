@@ -378,10 +378,17 @@ board: sign-up, login and legal pages by their title (“Register | Kienbaum”)
 applications, and ads without a workplace in a language or script DACH does not use.
 
 Every source skips an open application whose text is under 200 characters or Lorem ipsum,
-and closes a stored copy. A vacancy without a description stays. An ad that names no workplace
+and closes a stored copy. A vacancy without a description stays. An ad that opens with Lorem
+ipsum is skipped whatever its title: those are templates and theme demos, no vacancies. An ad that names no workplace
 and is clearly written in another language than German, English, French or Italian is skipped
 too, judged by its text because feeds don't state a language. With a workplace it stays.
-`jobdata prepare` applies both rules to stored ads.
+`jobdata prepare` applies these rules to stored ads.
+
+Page builder markup that a WordPress site leaves in its JobPosting (`[vc_row …]`,
+`[et_pb_section …]`, `[fusion_text]`) is removed from the description. A plugin's suggestion in
+the employer field (“optional”, “Musterfirma”) gives way to the board's name.
+`jobdata prepare` cleans stored ads too; run `embed` or `postprocess` after it, because the
+changed ads leave semantic search until they have a new embedding.
 
 Visitors propose further employers at `/vorschlagen`, and employers ask for removal at
 `/entfernen`. Both pages open a prefilled email to the contact address; nothing is

@@ -55,7 +55,7 @@ function job(id, filters) {
     posted_at: id === ids[0] ? "2019-04-19T12:00:00Z" : new Date().toISOString(),
     first_seen_at: new Date().toISOString(),
     snippet: "Computer reparieren und Netzwerke betreuen.",
-    source: "personio",
+    source: id === ids[1] ? "generic" : "personio",
     offer_type: "ausbildung",
     offer_label: "Ausbildung",
     employment_label: "Vollzeit",
@@ -426,9 +426,12 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     assert.equal(window.document.querySelector(`#job-${ids[0]} .job-age`), null);
     assert.doesNotMatch(find(".preview-pane .facts").textContent, /Veröffentlicht|Zuerst gesehen/);
     assert.equal(find(".preview-pane .source time").getAttribute("datetime"), stamp);
+    assert.match(find(".preview-pane .source").textContent, /Quelle: personio,/);
     assert.equal(find(`#job-${ids[1]} .job-age`).textContent, "heute");
     find(`#job-${ids[1]}`).click();
     await runtime.tick();
+    // An employer's own site goes by its address, not by our name for the adapter.
+    assert.match(find(".preview-pane .source").textContent, /Quelle: jobs\.example\.org,/);
     assert.match(find(".preview-pane .facts").textContent, /Veröffentlicht\s*heute/);
     await cleanup();
   });

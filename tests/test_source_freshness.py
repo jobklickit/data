@@ -132,6 +132,18 @@ def test_only_unfilled_open_applications_are_recognized(title, description, unfi
     assert unfilled_open_application(fields["title"], fields["description_text"]) is unfilled
 
 
+@pytest.mark.parametrize(
+    "description,dropped",
+    [
+        ("Lorem ipsum dolor sit amet, consetetur sadipscing elitr. " * 20, True),  # Personio sample
+        ("Kunden beraten und Angebote schreiben.\nLorem ipsum dolor sit amet.", False),
+        ("", False),
+    ],
+)
+def test_an_ad_of_dummy_text_is_no_vacancy(description, dropped):
+    assert unwanted("SEO Marketing Manager", description, placed=True) is dropped
+
+
 SWEDISH = (
     "Vill du kombinera försäljning och projektledning i en roll som är viktig för oss? "
     "Vi söker dig som vill arbeta med våra kunder och har erfarenhet av att leda projekt."

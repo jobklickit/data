@@ -316,6 +316,8 @@ def test_lexbor_matches_original_extraction(monkeypatch):
         ('{"@type":"Organization","name":"Beispiel AG"}', "Beispiel AG"),
         ('"https://beispiel.de/#organization"', "beispiel.de"),
         ('"' + "Wir sind ein Klinikum der Maximalversorgung. " * 6 + '"', "beispiel.de"),
+        ('{"@type":"Organization","name":"optional","url":"http://unnötig"}', "beispiel.de"),
+        ('"Unternehmen Beispiel"', "Unternehmen Beispiel"),
     ],
 )
 def test_employer_as_plain_text_but_not_a_url_or_a_paragraph(employer, expected):

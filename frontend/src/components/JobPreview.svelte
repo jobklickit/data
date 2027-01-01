@@ -81,6 +81,12 @@
         )
       : "unbekannt";
   }
+  // "generic" is our word for an employer's own site; its address says where the ad is.
+  const source = $derived(
+    job.source === "generic" && URL.canParse(job.canonical_url)
+      ? new URL(job.canonical_url).hostname.replace(/^www\./, "")
+      : job.source,
+  );
   const facts = $derived(
     [
       [job.posted_at ? "Veröffentlicht" : "Zuerst gesehen", age(job)],
@@ -208,7 +214,7 @@
     >
   </div>
   <p class="small source">
-    Quelle: {job.source}, zuletzt dort gesehen am
+    Quelle: {source}, zuletzt dort gesehen am
     <time datetime={job.last_seen_at}>{date(job.last_seen_at)}</time>.
     <a href={reportHref}>Stelle melden<span class="sr-only">: {job.title}</span></a>
   </p>
