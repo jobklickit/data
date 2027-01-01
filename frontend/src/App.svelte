@@ -211,15 +211,16 @@
     if (url.pathname !== "/" || toStart) activeFilters = [];
     if (!url.pathname.startsWith("/jobs/")) jobDetail = null;
     if (url.pathname !== "/statistik") stats = null;
+    // Only for the number in the footer, which reads fine without one; search and statistics
+    // bring it themselves.
+    if (!summary && (toStart || !["/", "/statistik"].includes(url.pathname)))
+      getSummary(controller.signal).then(
+        (next) => (summary ??= next),
+        () => {},
+      );
     try {
       if (toStart) {
         view = null;
-        // Only for the number in the footer, which reads fine without one.
-        if (!summary)
-          getSummary(controller.signal).then(
-            (next) => (summary ??= next),
-            () => {},
-          );
       } else if (url.pathname === "/") {
         view = null;
         // The search brings them too, but takes longer or may fail.
@@ -463,8 +464,8 @@
 >
 <a class="skip" href="#inhalt">Zum Inhalt</a>
 <a class="skip" href="#seitenuebersicht">Zur Seitenübersicht</a>
-<div class="app-shell" class:start>
-  <header class="site-header" class:pw={!start}>
+<div class="app-shell">
+  <header class="site-header">
     {#if !start}<a class="brand" href="/">jobklick.it</a>{/if}
     <nav class="site-nav" aria-label="Hauptnavigation">
       <a class="nav-secondary" href="/info" aria-current={path === "/info" ? "page" : undefined}
@@ -634,29 +635,15 @@
           }}>Rückgängig</button
         >{/if}
     </div>{/if}
-  <footer class="site-footer" class:pw={!start} id="seitenuebersicht" tabindex="-1">
-    {#if start}<p>
-        {summary ? `${number(summary.default_country_jobs)} offene` : "Offene"} Stellen in Deutschland,
-        Österreich und der Schweiz
-      </p>
-      <nav aria-label="Seitenübersicht">
-        <a href={`${jobklickApp}/funktionen`}>Mit Konto</a><a href="/info#datenschutz"
-          >Datenschutz</a
-        ><a href="/info#impressum">Impressum</a><a href="/vorschlagen">Für Arbeitgeber</a>
-      </nav>
-    {:else}<nav aria-label="Seitenübersicht">
-        <a href={`${jobklickApp}/funktionen`}>Mit Konto</a><a href="/info">Über das Projekt</a><a
-          href="/statistik">Statistik</a
-        ><a href="/api">API</a><a href="/docs/">Hilfe</a><a href="/vorschlagen"
-          >Arbeitgeber vorschlagen</a
-        ><a href="/entfernen">Arbeitgeber entfernen</a><a href="/info#impressum">Impressum</a><a
-          href="/info#datenschutz">Datenschutz</a
-        >
-      </nav>
-      <p>
-        Orte und PLZ: <a href="https://www.geonames.org/" rel="noopener noreferrer">GeoNames</a> (CC BY
-        4.0)
-      </p>{/if}
+  <footer class="site-footer" id="seitenuebersicht" tabindex="-1">
+    <p>
+      {summary ? `${number(summary.default_country_jobs)} offene` : "Offene"} Stellen in Deutschland,
+      Österreich und der Schweiz
+    </p>
+    <nav aria-label="Seitenübersicht">
+      <a href={`${jobklickApp}/funktionen`}>Mit Konto</a><a href="/info#datenschutz">Datenschutz</a
+      ><a href="/info#impressum">Impressum</a><a href="/vorschlagen">Für Arbeitgeber</a>
+    </nav>
     <button
       class="btn btn-sm btn-quiet btn-icon theme-toggle"
       type="button"

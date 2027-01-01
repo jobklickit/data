@@ -9,6 +9,9 @@
     {#each page.content.split(/(https:\/\/[^\s)]+)/) as part, j}{#if j % 2}<a href={part}>{part}</a
         >{:else}{part}{/if}{/each}
   </p>
+  {#if !i}<p>
+      <a href="/statistik">Statistik</a>, <a href="/api">API</a>, <a href="/docs/">Hilfe</a>
+    </p>{/if}
 {/each}
 
 <style>

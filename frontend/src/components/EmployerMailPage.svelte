@@ -36,6 +36,7 @@
     öffentlich und erlaubt abrufbar sind (robots.txt, Jobfeed oder strukturierte Daten), und nehmen
     sie dann auf.
   </p>
+  <p>Ihr möchtet eure Stellen hier nicht sehen? <a href="/entfernen">Arbeitgeber entfernen</a></p>
 {/if}
 <form class="employer-mail" onsubmit={submit}>
   <label for="employer-company">Unternehmen</label>

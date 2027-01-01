@@ -1046,7 +1046,9 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
         field.value = value;
         field.dispatchEvent(new window.Event("change", { bubbles: true }));
       };
-      find('.site-footer a[href="/statistik"]').click();
+      find('.site-nav a[href="/info"]').click();
+      await waitFor(() => window.document.querySelector('main a[href="/statistik"]'));
+      find('main a[href="/statistik"]').click();
       await waitFor(() => window.document.querySelector(".stats-page table"));
       assert.equal(asked(), "?page=1");
       assert.match(find(".stats-grid").textContent, /608\.398/);

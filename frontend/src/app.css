@@ -371,11 +371,13 @@ button:disabled {
   margin: 0 auto;
   padding-inline: 40px;
 }
+/* The same on every page, as the start page has it: at the window's edges, not the content's. */
 .site-header {
   display: flex;
   align-items: center;
-  gap: 24px;
-  height: 76px;
+  gap: 20px;
+  height: 68px;
+  padding-inline: 24px;
 }
 .brand {
   color: var(--text);
@@ -389,7 +391,7 @@ button:disabled {
 .site-nav {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 20px;
   margin-left: auto;
 }
 .site-nav a:not(.btn) {
@@ -397,10 +399,14 @@ button:disabled {
   align-items: center;
   gap: 6px;
   color: var(--text-2);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
+}
+.site-nav .btn {
+  height: 40px;
+  padding: 0 16px;
 }
 .site-nav a:not(.btn):hover,
 .site-nav a[aria-current="page"] {
@@ -460,18 +466,20 @@ main {
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 24px;
-  padding-top: 24px;
-  padding-bottom: 32px;
+  padding: 18px 24px;
+  background: var(--hover);
   color: var(--muted);
   font-size: 13px;
 }
 .site-footer nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 18px;
+  gap: 6px 20px;
+  margin-left: auto;
 }
 .site-footer a {
-  color: var(--muted);
+  color: var(--text-2);
+  font-weight: 500;
   text-decoration: none;
 }
 .site-footer a:hover {
@@ -482,7 +490,7 @@ main {
   margin: 0;
 }
 .theme-toggle {
-  margin-left: auto;
+  margin: -8px 0;
   color: var(--muted);
 }
 .route-error {
@@ -515,21 +523,6 @@ main {
 }
 
 /* Start page: the bare address */
-.start .site-header {
-  gap: 20px;
-  height: 68px;
-  padding-inline: 24px;
-}
-.start .site-nav {
-  gap: 20px;
-}
-.start .site-nav a:not(.btn) {
-  font-size: 14px;
-}
-.start .site-nav .btn {
-  height: 40px;
-  padding: 0 16px;
-}
 .start-page {
   display: flex;
   flex-direction: column;
@@ -656,21 +649,6 @@ main {
 }
 .start-filter .place-map {
   display: none;
-}
-.start .site-footer {
-  padding: 18px 24px;
-  background: var(--hover);
-}
-.start .site-footer nav {
-  gap: 6px 20px;
-  margin-left: auto;
-}
-.start .site-footer a {
-  color: var(--text-2);
-  font-weight: 500;
-}
-.start .theme-toggle {
-  margin: -8px 0;
 }
 
 /* Search */
@@ -1894,9 +1872,6 @@ thead th {
   .pw {
     padding-inline: 20px;
   }
-  .site-nav {
-    gap: 12px;
-  }
   .site-nav a.nav-secondary {
     display: none;
   }
@@ -1938,6 +1913,9 @@ thead th {
   }
   .pw {
     padding-inline: 12px;
+  }
+  .content-page {
+    padding-inline: 24px; /* in line with the name in the header */
   }
   /* Every job is a card of its own, on the page's background. */
   .results-list {
@@ -2019,21 +1997,12 @@ thead th {
   .start-intro h1 {
     font-size: 44px;
   }
-  .start .site-footer p {
+  .site-footer p {
     flex-basis: 100%;
   }
-  .start .site-footer nav {
+  .site-footer nav {
     flex: 1; /* keeps the theme button on the same line */
     margin-left: 0;
-  }
-  .site-header {
-    gap: 12px;
-    height: 64px;
-  }
-  .site-nav .btn {
-    height: 36px;
-    padding: 0 14px;
-    font-size: 13px;
   }
   .nav-bookmarks .label {
     position: absolute;
