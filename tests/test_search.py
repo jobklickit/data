@@ -717,7 +717,7 @@ def test_an_employer_searched_by_name_goes_first_despite_the_publisher_cap(monke
 
 
 def test_each_alternative_places_its_own_best_jobs_first():
-    ix = MagicMock(count=5, id_rank=np.arange(5))
+    ix = MagicMock(count=5, id_rank=np.arange(5), matches={})
     # A's similarities are higher throughout. Job 4 is second for B, and too far from A to
     # take a place there.
     similarities = {"A": [0.90, 0.89, 0.88, 0.70, 0.81], "B": [0.70, 0.70, 0.70, 0.84, 0.83]}
@@ -1344,7 +1344,7 @@ def test_slow_index_reloads_are_spaced_out(monkeypatch):
 
 
 def test_single_term_keeps_ties_at_the_floor_in_id_order(monkeypatch):
-    ix = MagicMock(count=5, id_rank=np.array([2, 1, 0, 4, 3]))
+    ix = MagicMock(count=5, id_rank=np.array([2, 1, 0, 4, 3]), matches={})
     ix.nearest.return_value = (np.array([3, 0, 1, 2, 4]), np.array([0.75, 0.75, 0.74, 0.9, 0.75]))
     monkeypatch.setattr(search_module, "SPREAD_LIMIT", 3)
     passing = np.ones(5, bool)
@@ -1389,3 +1389,77 @@ def test_radius_rejects_box_corners_across_batches(monkeypatch):
     ix.lat = np.array([0, np.nan, 0.2, 1, 0.1, 0.2])
     ix.lon = np.array([0, np.nan, 0.2, 0, 0.1, -0.2])
     assert ix.within(0, 0, 25).tolist() == [True, False, False, False, True, False]
+
+
+def test_reload_reads_only_missing_vectors_in_bounded_batches(monkeypatch):
+    db, ix = an_index(*[{} for _ in range(7)])
+    ix.mean = np.zeros(384)
+    ix.line[:] = [-1, 0, -1, -1, -1, 1, -1]
+    monkeypatch.setattr(index, "CHUNK", 2)
+    monkeypatch.setattr(index, "chunks", lambda db, stmt, params: [params["ids"]])
+    batches = list(index.vector_chunks(db, ix, "current"))
+    assert [len(batch) for batch in batches] == [2, 2, 1]
+    assert [job for batch in batches for job in batch] == sorted(ix.ids([0, 2, 3, 4, 6]))
+    ix.line[:] = 1
+    assert list(index.vector_chunks(db, ix, "current")) == []
+
+
+def test_text_cache_keeps_recent_matches_within_budget(monkeypatch):
+    _, ix = an_index()
+    monkeypatch.setattr(search_module, "MATCH_BYTES", 8)
+    for term in ("one", "two", "one", "three", "oversize"):
+        size = 9 if term == "oversize" else 4
+        result = search_module.remembered(ix, (term,), lambda size=size: np.ones(size, bool))
+        assert result.nbytes == size
+    assert list(ix.matches) == [("one",), ("three",)]
+
+
+@pytest.mark.parametrize("count", [10, 4100])
+def test_cached_keyword_order_survives_filters_and_rank_eviction(monkeypatch, count):
+    db, ix = an_index(*({"seen": NOW - timedelta(days=i % 4)} for i in range(count)))
+    # A title match ruled out by the full text and a job new since the snapshot.
+    titles = {n: (n % 5) / 10 for n in range(0, count + 1, 2)}
+    found = set(range(1, count + 1))
+    monkeypatch.setattr(search_module, "word_matches", lambda *_: (found, titles))
+    monkeypatch.setattr(search_module, "SPREAD_LIMIT", 2)
+    rows, titled, full = search_module.keyword_matches(db, ix, "test")
+    expected = sorted(
+        range(1, count), key=lambda n: (-titles.get(n, 0), -ix.last_seen[n], ix.id_rank[n])
+    )
+    assert rows.tolist() == expected
+    assert titled.tolist() == [titles.get(n, 0) > 0 for n in expected]
+
+    db.execute.side_effect = None
+    for start in range(0, 6, 2):
+        a, b = expected[start : start + 2]
+        db.execute.return_value.all.return_value = [(a, 0.1), (b, 0.9)]
+        mask = ix.flag([a, b])
+        assert search_module.by_words(db, ix, "test", mask).tolist() == [b, a]
+        assert len(full) <= 4
+        # A repeat needs no rank query, even after evicting old ranks.
+        db.execute.reset_mock()
+        assert search_module.by_words(db, ix, "test", mask).tolist() == [b, a]
+        db.execute.assert_called_once_with(search_module.EAGER)
+    assert rows.tolist() == expected
+
+
+def test_semantic_cache_reuses_only_identical_candidates_vectors_and_floor(monkeypatch):
+    _, ix = an_index({}, {}, {})
+    given_vectors(ix, np.array([[1.0, 0.0], [0.0, 1.0], [0.8, 0.6]]))
+    nearest = MagicMock(wraps=ix.nearest)
+    monkeypatch.setattr(ix, "nearest", nearest)
+    passing = np.ones(3, bool)
+    query = [[1.0, 0.0]]
+    first, similarity = search_module.by_meaning(ix, query, passing, 0.5)
+    assert first.tolist() == [0, 2]
+    first[:] = 1
+    similarity[:] = 0
+    repeat, scores = search_module.by_meaning(ix, query, passing.copy(), 0.5)
+    assert repeat.tolist() == [0, 2]
+    assert scores[0] == 1
+    assert nearest.call_count == 1
+    passing[0] = False
+    assert search_module.by_meaning(ix, query, passing, 0.5)[0].tolist() == [2]
+    assert search_module.by_meaning(ix, query, passing, 0.9)[0].tolist() == []
+    assert search_module.by_meaning(ix, [[0.0, 1.0]], passing, 0.9)[0].tolist() == [1]
+    assert nearest.call_count == 4

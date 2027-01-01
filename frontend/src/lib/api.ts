@@ -61,7 +61,11 @@ export async function getJSON<T>(url: string, signal?: AbortSignal, votes?: Vote
     );
   return data as T;
 }
-export const getConfig = () => getJSON<Config>("/web/config");
+export async function getConfig(): Promise<Config> {
+  const data =
+    typeof document !== "undefined" && document.getElementById("web-config")?.textContent;
+  return data ? JSON.parse(data) : getJSON<Config>("/web/config");
+}
 export function getSearch(
   filters: Filters,
   selected?: string | null,

@@ -126,3 +126,21 @@ def test_preview_never_caches_even_successful_assets(monkeypatch, path):
         frontend, "settings", lambda: SimpleNamespace(frontend_dev_url="http://localhost:5174")
     )
     assert frontend.cache_control(path, 200) == "no-store"
+
+
+def test_initial_config_embeds_only_public_json_and_escapes_markup(tmp_path, monkeypatch):
+    import json
+
+    from jobsearch.api import app
+
+    monkeypatch.setattr(frontend, "FRONTEND_DIST", tmp_path)
+    monkeypatch.setattr(frontend, "dev_origin", lambda: "")
+    (tmp_path / "index.html").write_text("<html><body></body></html>")
+    monkeypatch.setitem(app.PAGES, "test", ("Test", "</script><script>unexpected()</script>"))
+    payload = app.initial_config.__wrapped__()
+    html = bytes(frontend.serve_frontend(request(), payload).body).decode()
+    assert html.count("</script>") == 1
+    assert f'<script type="application/json" id="web-config">{payload}</script>' in html
+    assert json.loads(payload) == app.WebConfig.model_validate(app.web_config()).model_dump(
+        mode="json"
+    )

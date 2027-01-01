@@ -50,6 +50,18 @@ corpus mean, taken once per process. Vectors are reused across reloads for uncha
 in place, so a reload needs no second copy of them. Tests and the command line keep no copy:
 each search loads its own.
 
+Each snapshot caches up to 64 sets of matches, with a combined 24 MiB budget for arrays
+and binary keys. Keyword matches keep their preliminary order across filter changes,
+with full ranks for at most two result windows per keyword. Semantic matches reuse
+the shortlist only for the same query vectors, similarity threshold and exact set
+of eligible jobs. Personal votes and publisher limits apply after retrieval.
+The next snapshot starts with empty caches.
+
+On the shared VPS, the production override uses the ONNX model bundled into the
+image. Initialization runs migrations and checks the registry digest. An unchanged
+registry still applies exclusions. Updates to the generated registry are parsed in
+batches of 1,000 boards. The crawler and full embedding model run off the VPS.
+
 ### Few reads, and several at once
 
 On a server with 1 GB for PostgreSQL most pages a search needs come from disk, at about 3 ms
@@ -347,8 +359,11 @@ Nginx caches successful static-resource responses according to FastAPI's headers
 one year immutable for content-hashed `/assets/`, five minutes with revalidation
 for stable `/static/` paths. Credential-bearing requests bypass the proxy cache.
 Cache locks coalesce concurrent misses; conditional revalidation uses upstream
-ETag/Last-Modified. Its 128 MiB cache lives in ephemeral tmpfs, with 4 MiB key metadata.
-HTML and all dynamic/JSON routes are uncached, preserving freshness and quotas.
+ETag/Last-Modified. The asset cache holds up to 48 MiB. The 24 MiB search cache shares
+the same 96 MiB tmpfs. Anonymous search results, suggestions and place lookups can
+be reused for one minute. Stats and the shared summary use their own freshness headers.
+HTML includes the static public configuration so the browser can start searching
+without another round trip. HTML and personalized searches remain uncached.
 Preview substitutes a no-cache location configuration and sends `no-store` for assets.
 
 Nginx gzip compression, keepalive and response buffering reduce Python connection

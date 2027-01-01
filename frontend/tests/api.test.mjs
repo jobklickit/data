@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getJSON, getSearch, RequestError } from "../src/lib/api.ts";
+import { getConfig, getJSON, getSearch, RequestError } from "../src/lib/api.ts";
 import { cloneFilters, defaultFilters } from "../src/lib/filters.ts";
 
 test("browser requests use same-origin public endpoints without an API key", async () => {
@@ -59,6 +59,29 @@ test("non-JSON errors identify the endpoint and status without disclosing query 
         !error.message.includes("private"),
     );
   } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("uses embedded configuration and falls back to the endpoint for a development page", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls++;
+    assert.equal(url, "/web/config");
+    return Response.json({ source: "endpoint" });
+  };
+  try {
+    globalThis.document = {
+      getElementById: (id) => (id === "web-config" ? { textContent: '{"source":"page"}' } : null),
+    };
+    assert.deepEqual(await getConfig(), { source: "page" });
+    assert.equal(calls, 0);
+    globalThis.document.getElementById = () => null;
+    assert.deepEqual(await getConfig(), { source: "endpoint" });
+    assert.equal(calls, 1);
+  } finally {
+    delete globalThis.document;
     globalThis.fetch = original;
   }
 });

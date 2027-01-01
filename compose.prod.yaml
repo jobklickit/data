@@ -8,7 +8,24 @@ services:
   app:
     <<: *prod
     pull_policy: never
-  proxy: *prod
+    environment:
+      # One Uvicorn process. Keep allocation arenas and BLAS threads bounded
+      # across its request threads. ONNX uses EMBEDDING_THREADS independently.
+      MALLOC_ARENA_MAX: "2"
+      OPENBLAS_NUM_THREADS: "1"
+  proxy:
+    <<: *prod
+    networks:
+      default: {}
+      finder:
+        aliases: [jobdata-proxy]
   init:
+    # ONNX is built into the API image. Full model weights are used off-server.
+    command: ["sh", "-ec", "jobdata migrate && jobdata seed --use-cache"]
     logging:
       driver: journald
+networks:
+  # Created by the VPS playbook. Only Nginx joins the tracker's private link.
+  finder:
+    external: true
+    name: jobklick-finder

@@ -73,7 +73,7 @@ def cache_control(path: str, status_code: int) -> str:
     return "no-store"
 
 
-def serve_frontend(request: Request) -> HTMLResponse:
+def serve_frontend(request: Request, config_json: str = "") -> HTMLResponse:
     origin = dev_origin()
     entry = DEV_INDEX if origin else FRONTEND_DIST / "index.html"
     if not entry.is_file():
@@ -95,4 +95,8 @@ def serve_frontend(request: Request) -> HTMLResponse:
             "</head>",
             f'<script type="module" src="{safe_origin}/@vite/client"></script></head>',
         )
+    elif config_json:
+        # The app can start its first search as soon as the bundle loads.
+        data = f'<script type="application/json" id="web-config">{config_json}</script>'
+        html = html.replace("</body>", data + "</body>", 1)
     return HTMLResponse(html)

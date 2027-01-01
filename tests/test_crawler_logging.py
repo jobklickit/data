@@ -23,7 +23,7 @@ with (
     patch("jobsearch.db.engine", connect),
     patch("jobsearch.db.session"),
     patch("alembic.command.upgrade"),
-    patch("yaml.load", return_value={"boards": []}),
+    patch("pathlib.Path.read_bytes", return_value=b"boards: []"),
     patch("jobsearch.ingestion.crawl.crawl", return_value=[{"status": "success"}]),
     patch("jobsearch.stats.save_snapshot"),
     patch("jobsearch.db.skills.refresh"),

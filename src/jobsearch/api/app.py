@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -17,6 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 from sqlalchemy import and_, case, func, literal, select
+from sqlalchemy.orm import load_only
 from starlette.concurrency import run_in_threadpool
 
 from jobsearch import index
@@ -53,6 +55,7 @@ from jobsearch.ingestion.geocode import region_code
 from jobsearch.search import (
     MAX_COMBINED,
     PAGE_SIZE,
+    PUBLIC_COLUMNS,
     REGION_LABELS,
     SearchFilters,
     UnknownLocation,
@@ -340,7 +343,7 @@ def api_search(request: Request, filters: Annotated[SearchFilters, Query()]):
 @app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_key)], response_model=JobDetail)
 def api_job(job_id: UUID):
     with session() as db:
-        job = db.get(Job, job_id)
+        job = db.get(Job, job_id, options=[PUBLIC_COLUMNS])
         if job is None or job.closed_at is not None:
             raise HTTPException(404, "Stelle nicht gefunden")
         metadata = public_job(job)
@@ -352,7 +355,12 @@ def api_job(job_id: UUID):
                 closed_at=row.closed_at,
             )
             for row, source_type in db.execute(
-                select(JobSource, Company.ats_type).join(Company).where(JobSource.job_id == job_id)
+                select(JobSource, Company.ats_type)
+                .options(
+                    load_only(JobSource.canonical_url, JobSource.last_seen_at, JobSource.closed_at)
+                )
+                .join(Company)
+                .where(JobSource.job_id == job_id)
             )
         ]
         metadata["locations"] = [
@@ -366,6 +374,14 @@ def api_job(job_id: UUID):
             dict(code=row.code, status=row.status, method=row.method, version=row.version)
             for row in db.scalars(
                 select(JobAttribute)
+                .options(
+                    load_only(
+                        JobAttribute.code,
+                        JobAttribute.status,
+                        JobAttribute.method,
+                        JobAttribute.version,
+                    )
+                )
                 .where(JobAttribute.job_id == job_id)
                 .order_by(JobAttribute.code, JobAttribute.method)
             )
@@ -469,11 +485,19 @@ def web_config():
     }
 
 
+@cache
+def initial_config() -> str:
+    """Static public options only. Escape markup even in a non-executable JSON script."""
+    return WebConfig.model_validate(web_config()).model_dump_json().replace("<", r"\u003c")
+
+
 def degree_status(db, jobs: list[dict]) -> None:
     # One query for every visible job, so the client can switch previews without refetching.
     found: dict[str, set[str]] = {}
     for row in db.scalars(
-        select(JobAttribute).where(
+        select(JobAttribute)
+        .options(load_only(JobAttribute.job_id, JobAttribute.status))
+        .where(
             JobAttribute.job_id.in_([job["id"] for job in jobs]),
             JobAttribute.code == "education.university",
         )
@@ -696,7 +720,7 @@ def render_search(request, filters, selected, combine, votes):
 @app.get("/web/jobs/{job_id}", response_model=JobDetailView, include_in_schema=False)
 def web_job(job_id: UUID, filters: Annotated[SearchFilters, Query()]):
     with session() as db:
-        record = db.get(Job, job_id)
+        record = db.get(Job, job_id, options=[PUBLIC_COLUMNS])
         if record is None or record.closed_at is not None:
             raise HTTPException(404, "Stelle nicht gefunden")
         metadata = JobPublic.model_validate(public_job(record)).model_dump()
@@ -990,7 +1014,7 @@ def frontend_page(request: Request):
             "# Merkliste\n\nGemerkte Stellen sind ausschließlich im localStorage deines Browsers. "
             "Es gibt keine serverseitige Merkliste und keinen API-Zugriff darauf.\n"
         )
-    response = frontend.serve_frontend(request)
+    response = frontend.serve_frontend(request, initial_config())
     response.headers["Vary"] = "Accept"
     return response
 
@@ -1000,7 +1024,7 @@ def frontend_job(request: Request, job_id: UUID):
     if markdown.wants_markdown(request.headers.get("Accept", "")):
         job = JobDetail.model_validate(api_job(job_id))
         return markdown.response("\n".join(markdown.job_lines(job, heading="#")))
-    response = frontend.serve_frontend(request)
+    response = frontend.serve_frontend(request, initial_config())
     response.headers["Vary"] = "Accept"
     return response
 
@@ -1011,7 +1035,7 @@ def frontend_info(request: Request):
         return markdown.response(
             "\n".join(f"# {markdown.text(title)}\n\n{text}\n" for title, text in PAGES.values())
         )
-    response = frontend.serve_frontend(request)
+    response = frontend.serve_frontend(request, initial_config())
     response.headers["Vary"] = "Accept"
     return response
 
@@ -1035,7 +1059,7 @@ async def mcp_transport(scope, receive, send):
     if scope["type"] == "http" and scope["method"] in {"GET", "HEAD"}:
         request = Request(scope)
         if request.url.path != "/mcp" and "text/html" in request.headers.get("Accept", ""):
-            response = frontend.serve_frontend(request)
+            response = frontend.serve_frontend(request, initial_config())
             response.status_code = 404
             return await response(scope, receive, send)
     # The SDK owns protocol parsing and version negotiation. Its exact /mcp route

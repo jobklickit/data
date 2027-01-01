@@ -207,7 +207,7 @@ def web(monkeypatch):
     monkeypatch.setattr(
         app_module.frontend,
         "serve_frontend",
-        lambda request: HTMLResponse('<html lang="de"><div id="app"></div></html>'),
+        lambda request, config_json: HTMLResponse('<html lang="de"><div id="app"></div></html>'),
     )
     app_module.app.openapi_schema = None
     with TestClient(app_module.app) as client:

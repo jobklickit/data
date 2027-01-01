@@ -1,5 +1,6 @@
 import math
 import re
+import threading
 from functools import partial
 from typing import Annotated, Literal, get_args, get_origin
 from urllib.parse import parse_qs
@@ -9,7 +10,7 @@ import numpy as np
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from sqlalchemy import Integer, Text, cast, column, func, literal, literal_column, select, text
 from sqlalchemy.dialects.postgresql import ARRAY, TSQUERY
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, load_only
 
 from jobsearch import index
 from jobsearch.attributes import TAXONOMY
@@ -455,16 +456,37 @@ def coded(codes: dict, values) -> list:
     return [codes[value] for value in values if value in codes]
 
 
+# A broad keyword can keep several MiB by itself. Bound the arrays as well as
+# the number of terms, and evict one cold term at a time instead of clearing all.
+MATCH_BYTES = 24 * 1024**2
+_match_lock = threading.Lock()
+
+
+def match_bytes(key: tuple, found) -> int:
+    arrays = found[:2] if isinstance(found, tuple) else (found,)
+    return sum(a.nbytes for a in arrays) + sum(len(k) for k in key if isinstance(k, bytes))
+
+
 def remembered(ix: Index, key: tuple, compute):
-    """What a text matched, kept for the life of this index: saved searches, the next page
-    and the map ask for the same terms again."""
-    found = ix.matches.get(key)
-    if found is None:
-        found = compute()
-        if len(ix.matches) >= 64:  # up to a few hundred kB each
-            ix.matches.clear()
+    """Reuse matches for filters and pagination within one index snapshot."""
+    with _match_lock:
+        found = ix.matches.pop(key, None)
+        if found is not None:
+            ix.matches[key] = found
+            return found
+    found = compute()  # never hold the lock over a database query
+    size = match_bytes(key, found)
+    if size > MATCH_BYTES:
+        return found
+    with _match_lock:
+        if key in ix.matches:
+            return ix.matches[key]
+        used = sum(match_bytes(k, v) for k, v in ix.matches.items())
+        while len(ix.matches) >= 64 or used + size > MATCH_BYTES:
+            oldest = next(iter(ix.matches))
+            used -= match_bytes(oldest, ix.matches.pop(oldest))
         ix.matches[key] = found
-    return found  # not read back: another request may clear the cache meanwhile
+    return found
 
 
 def mentions(db: Session, ix: Index, term: str, scope: str) -> np.ndarray:
@@ -493,14 +515,21 @@ def mentions(db: Session, ix: Index, term: str, scope: str) -> np.ndarray:
     return remembered(ix, (scope, term.lower()), find)
 
 
-def employer_jobs(ix: Index, terms: list[str]) -> np.ndarray:
+def employer_jobs(ix: Index, terms: list[str]) -> np.ndarray | None:
     """Jobs of the employers that a search, or one of its alternatives, names."""
-    found = np.zeros(ix.count, bool)
+
+    def matching_rows(name):
+        return np.flatnonzero(ix.at_employer(name)).astype(np.int32)
+
+    found = None
     for term in terms:
         name = term.strip('" ').lower()
-        # Most searches name no employer: they take no place among the remembered matches.
-        if name and any(name in company for company in ix.companies):
-            found |= remembered(ix, ("employer", name), partial(ix.at_employer, name))
+        if name:
+            rows = remembered(ix, ("employer", name), partial(matching_rows, name))
+            if len(rows):
+                if found is None:
+                    found = np.zeros(ix.count, bool)
+                found[rows] = True
     return found
 
 
@@ -512,33 +541,36 @@ def region_mask(ix: Index, regions: list[str]) -> np.ndarray:
 
 def geography(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
     areas = search_areas(db, filters)
-    included = [ix.within(a["lat"], a["lon"], a["radius_km"]) for a in areas if not a["excluded"]]
-    excluded = [ix.within(a["lat"], a["lon"], a["radius_km"]) for a in areas if a["excluded"]]
-    if filters.regions:
-        included.append(region_mask(ix, filters.regions))
-    if filters.excluded_regions:
-        excluded.append(region_mask(ix, filters.excluded_regions))
-    remote = ix.remote == ix.remotes.get("remote", -1)
-    # Per workplace: inside an included area and, in workplace mode, outside every excluded
-    # one. A job passes with one such workplace.
+
+    # Accumulate one mask per side, even for eleven circles and two region lists.
+    def offices(excluded: bool, regions: list[str]):
+        mask = region_mask(ix, regions) if regions else None
+        for area in areas:
+            if area["excluded"] == excluded:
+                inside = ix.within(area["lat"], area["lon"], area["radius_km"])
+                if mask is None:
+                    mask = inside
+                else:
+                    mask |= inside
+        return mask
+
+    included = offices(False, filters.regions)
+    excluded = offices(True, filters.excluded_regions)
     workplace = filters.exclude_location_mode == "workplace"
-    office = np.ones(len(ix.location_row), bool)
-    if included:
-        office &= np.logical_or.reduce(included)
-    if excluded and workplace:
-        office &= ~np.logical_or.reduce(excluded)
-    passing = np.ones(ix.count, bool)
-    if filters.include_remote_anywhere and not included:
-        passing &= remote
-    elif included or (excluded and workplace):
-        choices = ix.flag(ix.location_row[office])
-        if not included:
-            choices |= ~ix.has_location
+    if filters.include_remote_anywhere and included is None:
+        passing = ix.remote == ix.remotes.get("remote", -1)
+    elif included is not None:
+        if workplace and excluded is not None:
+            included &= ~excluded
+        passing = ix.flag(ix.location_row[included])
         if filters.include_remote_anywhere:
-            choices |= remote
-        passing &= choices
-    if excluded and not workplace:
-        passing &= ~ix.flag(ix.location_row[np.logical_or.reduce(excluded)])
+            passing |= ix.remote == ix.remotes.get("remote", -1)
+    elif workplace and excluded is not None:
+        passing = ix.flag(ix.location_row[~excluded]) | ~ix.has_location
+    else:
+        passing = np.ones(ix.count, bool)
+    if excluded is not None and not workplace:
+        passing[ix.location_row[excluded]] = False
     if filters.located_only:
         passing &= ix.has_point
     return passing
@@ -591,9 +623,12 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
                 passing[ix.attributes.get((code, against), EMPTY)] = False
     for required, terms in ((True, filters.required_text), (False, filters.excluded_text)):
         for term in terms:
-            mention = np.logical_or.reduce(
-                [mentions(db, ix, some, filters.text_scope) for some in alternatives(term)]
-            )
+            first, *rest = alternatives(term)
+            mention = mentions(db, ix, first, filters.text_scope)
+            if rest:
+                mention = mention.copy()
+                for some in rest:
+                    mention |= mentions(db, ix, some, filters.text_scope)
             passing &= mention if required else ~mention
     if "ANY" not in filters.countries:
         # A workplace in a selected country, or no workplace at all (e.g. fully remote
@@ -613,7 +648,19 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
     if filters.excluded_companies:
         names = [name.lower() for name in filters.excluded_companies]
         passing &= ~np.isin(ix.company, coded(ix.companies, names))
-    return passing & geography(db, ix, filters)
+    if (
+        filters.location
+        or filters.latitude is not None
+        or filters.locations
+        or filters.excluded_locations
+        or filters.regions
+        or filters.excluded_regions
+        or filters.include_remote_anywhere
+    ):
+        passing &= geography(db, ix, filters)
+    elif filters.located_only:
+        passing &= ix.has_point
+    return passing
 
 
 PAGE_SIZE = 100
@@ -718,10 +765,11 @@ class Ranking:
         """Reorder: the same jobs, in the order of a sort key over the whole index. "newest"
         lists the CLOSE best and the `titled` jobs before the rest: by date alone, "Koch"
         began with today's care jobs that mention cooking."""
-        close = self.index.flag(np.concatenate([self.rows[:CLOSE], titled]))
+        closest = self.rows[:CLOSE]
         order = self.index.order(db, sort)
         self.rows = order[self.index.flag(self.rows)[order]]
         if sort == "newest":
+            close = self.index.flag(np.concatenate([closest, titled]))
             first = close[self.rows]
             self.rows = np.concatenate([self.rows[first], self.rows[~first]])
 
@@ -837,6 +885,24 @@ def hints(
 def by_meaning(ix: Index, vectors: list, passing: np.ndarray, floor: float):
     """The SPREAD_LIMIT passing jobs closest in meaning to any of the vectors, and each one's
     best similarity. Reads nothing from the database."""
+    # Pagination, map and sort changes can reuse the same shortlist. Match the
+    # exact eligibility mask (even for time-sensitive filters) before any votes.
+    queries = np.asarray(vectors)
+    key = (
+        "semantic",
+        floor,
+        queries.shape,
+        queries.dtype.str,
+        queries.tobytes(),
+        np.packbits(passing).tobytes(),
+    )
+    found, best = remembered(ix, key, partial(closest_matches, ix, vectors, passing, floor))
+    similarity = np.full(ix.count, np.nan)
+    similarity[found] = best
+    return found.copy(), similarity
+
+
+def closest_matches(ix: Index, vectors: list, passing: np.ndarray, floor: float):
     # Each vector ranks the jobs it finds, and a job keeps its best place. Similarities of
     # different terms are not comparable: by the highest one, "Elektrophysiologie" (0.85 for
     # any Elektroniker) would fill the page before the first job for "Parkinson" (0.83).
@@ -847,21 +913,18 @@ def by_meaning(ix: Index, vectors: list, passing: np.ndarray, floor: float):
         keep = cosines >= floor
         near, cosines = near[keep], cosines[keep]
         order = np.lexsort((ix.id_rank[near], -cosines))[:SPREAD_LIMIT]
-        found = near[order]
-        similarity = np.full(ix.count, np.nan)
-        similarity[found] = cosines[order]
-        return found, similarity
-    place, closest = np.full(ix.count, ix.count), np.full(ix.count, -np.inf)
+        return near[order], cosines[order]
+    place, closest = np.full(ix.count, ix.count, np.int32), np.full(ix.count, -np.inf)
     for vector in vectors:
         near, cosines = ix.nearest(vector, rows)
-        near, cosines = near[cosines >= floor], cosines[cosines >= floor]
+        keep = cosines >= floor
+        near, cosines = near[keep], cosines[keep]
         place[near] = np.minimum(place[near], np.searchsorted(np.sort(-cosines), -cosines))
         closest[near] = np.maximum(closest[near], cosines)
     found = np.flatnonzero(place < ix.count)
-    found = found[np.lexsort((ix.id_rank[found], -closest[found], place[found]))][:SPREAD_LIMIT]
-    similarity = np.full(ix.count, np.nan)
-    similarity[found] = closest[found]
-    return found, similarity
+    order = np.lexsort((ix.id_rank[found], -closest[found], place[found]))[:SPREAD_LIMIT]
+    found = found[order]
+    return found, closest[found]
 
 
 MAX_SEMANTIC_TERMS = 5
@@ -945,17 +1008,36 @@ def word_matches(db: Session, query: str) -> tuple[set[int], dict[int, float]]:
 
 
 def keyword_matches(db: Session, ix: Index, query: str) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Rows that match the keywords and how well their title, company and place do (0: only
-    the rest of the posting). The last: full ranks by job number, filled in as filters and
+    """Rows in preliminary order and whether the title, company or place matched.
+    The last item holds full ranks by job number, filled in as filters and
     pages ask for them."""
     query = OR_OPERATOR.sub(" or ", query)
 
     def match():
         found, titles = word_matches(db, query)
-        found = np.array(sorted(found), np.int32)
-        rows = ix.rows_of_numbers(found)
-        ranks = np.array([titles.get(number, 0) for number in found.tolist()], float)
-        return rows[rows >= 0], ranks[rows >= 0], {}
+        numbers = np.fromiter(found, np.int32, len(found))
+        del found
+        numbers.sort()
+        rows = ix.rows_of_numbers(numbers)
+        del numbers
+        rows = rows[rows >= 0]
+        # The preliminary order is independent of every filter and page. Keep a
+        # single flag for newest sorting once the actual title ranks have been used.
+        if len(rows) < max(4096, ix.count // 32):
+            ranks = np.array([titles.get(n, 0) for n in ix.number[rows].tolist()], float)
+            order = np.lexsort((ix.id_rank[rows], -ix.last_seen[rows], -ranks))
+        else:
+            # For broad matches, filter the existing freshness/UUID order once
+            # and stable-sort only by title rank (PostgreSQL ts_rank_cd is real).
+            fresh = ix.orders["last_seen"]
+            rows = fresh[ix.flag(rows)[fresh]]
+            ranks = np.zeros(ix.count + 1, np.float32)
+            # The extra slot absorbs title matches absent from this snapshot (-1).
+            titled = ix.rows_of_numbers(np.fromiter(titles, np.int32, len(titles)))
+            ranks[titled] = np.fromiter(titles.values(), np.float32, len(titles))
+            ranks = ranks[rows]
+            order = np.argsort(-ranks, kind="stable")
+        return rows[order], ranks[order] > 0, {}
 
     return remembered(ix, ("q", query), match)
 
@@ -971,20 +1053,28 @@ def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndar
     query = OR_OPERATOR.sub(" or ", query)
     db.execute(EAGER)
     tsquery = func.websearch_to_tsquery("german", query)
-    rows, title_ranks, full = keyword_matches(db, ix, query)
-    rows, title_ranks = rows[passing[rows]], title_ranks[passing[rows]]
-    rows = rows[np.lexsort((ix.id_rank[rows], -ix.last_seen[rows], -title_ranks))]
+    rows, _, full = keyword_matches(db, ix, query)
+    rows = rows[passing[rows]]  # private copy for reordering the head
     head = rows[:SPREAD_LIMIT]
     wanted_ranks = ix.number[head].tolist()
-    if unread := [number for number in wanted_ranks if number not in full]:
-        full.update(
+    with _match_lock:
+        known = {n: full[n] for n in wanted_ranks if n in full}
+    if len(known) < len(wanted_ranks):
+        unread = [n for n in wanted_ranks if n not in known]
+        known.update(
             db.execute(
                 select(
                     JobSearch.n, func.ts_rank_cd(RANK_WEIGHTS, JobSearch.search_vector, tsquery)
                 ).where(JobSearch.n == func.any(literal(unread, ARRAY(Integer))))
             ).all()
         )
-    ranks = np.array([full.get(number, 0) for number in wanted_ranks], float)
+        with _match_lock:
+            # A different filter can select another thousand jobs on every request.
+            full.update(known)
+            if len(full) > 2 * SPREAD_LIMIT:
+                full.clear()
+                full.update(known)
+    ranks = np.array([known.get(number, 0) for number in wanted_ranks], float)
     rows[: len(head)] = head[np.lexsort((ix.id_rank[head], -ranks))]
     return rows
 
@@ -1124,7 +1214,9 @@ def rank(
         ranks.append(np.zeros(ix.count, np.int32))
         ranks[-1][rows] = positions
     if len(vectors) and len(texts):
-        rows = np.union1d(vectors, texts)
+        # Both branches are unique. Append only vector-only jobs, then sort
+        # once by the final score and UUID.
+        rows = np.concatenate([texts, vectors[ranks[1][vectors] == 0]])
         keys = (ix.id_rank[rows], -score[rows])
         if len(terms) > 1:
             keys += (ranks[1][rows] == 0,)
@@ -1161,6 +1253,33 @@ def grouped_page(ranking: Ranking, start: int) -> tuple[list, dict, int, int]:
     return page.tolist(), members, len(representatives), len(np.unique(groups[:20]))
 
 
+# Read only the fields displayed. In particular, skip both full-text vectors, the
+# description and the crawler's classification evidence even for a single job.
+PUBLIC_FIELDS = (
+    "id",
+    "title",
+    "company_name",
+    "snippet",
+    "canonical_url",
+    "apply_url",
+    "location_text",
+    "remote_type",
+    "employment_type",
+    "offer_type",
+    "entry_level",
+    "salary_min",
+    "salary_max",
+    "salary_currency",
+    "salary_period",
+    "posted_at",
+    "first_seen_at",
+    "last_seen_at",
+    "source",
+    "is_staffing_agency",
+)
+PUBLIC_COLUMNS = load_only(*(getattr(Job, key) for key in PUBLIC_FIELDS), Job.closed_at)
+
+
 def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
     """One page of a ranking, with the public fields of its jobs."""
     start = (page - 1) * PAGE_SIZE
@@ -1178,10 +1297,7 @@ def page_of(db: Session, ranking: Ranking, page: int, *, grouped=False) -> dict:
     rows = {
         job.id: job
         for job in db.scalars(
-            select(Job)
-            # Both out of line, ~3 page reads a job, and not shown in a result list.
-            .options(defer(Job.description_text), defer(Job.search_vector))
-            .where(Job.id.in_(ids), Job.closed_at.is_(None))
+            select(Job).options(PUBLIC_COLUMNS).where(Job.id.in_(ids), Job.closed_at.is_(None))
         )
     }
     hits = {
@@ -1240,16 +1356,20 @@ def rank_many(
     ranking names the searches (their indexes) that found it."""
     config = settings()
     ix = index.current(db)
-    rankings = [rank(db, encoder, filters, ix=ix) for filters in filter_sets]
+    sources = []
     score = np.zeros(ix.count)
     similarity = np.full(ix.count, np.nan)
-    for ranking in rankings:
+    for filters in filter_sets:
+        ranking = rank(db, encoder, filters, ix=ix)
         # Same fusion as keyword + vector: a job high in any search ranks high.
         score[ranking.rows] += 1 / (config.rrf_k + np.arange(1, len(ranking) + 1))
         if ranking.similarity is not None:
-            similarity = np.fmax(similarity, ranking.similarity)
-    sources = [ix.flag(ranking.rows) for ranking in rankings]
-    rows = np.flatnonzero(np.logical_or.reduce(sources)) if sources else EMPTY
+            np.fmax(similarity, ranking.similarity, out=similarity)
+        sources.append(ix.flag(ranking.rows))
+        # Release the full score and rank columns before running the next search.
+        del ranking
+    # Each included job received a positive reciprocal rank above.
+    rows = np.flatnonzero(score)
     none = np.zeros(ix.count, np.int32)
     merged = Ranking(ix, rows[np.lexsort((ix.id_rank[rows], -score[rows]))], score, none, none)
     merged.similarity, merged.sources = similarity, sources
@@ -1273,31 +1393,7 @@ def search_many(
 
 def public_job(job: Job) -> dict:
     # Explicit allowlist: never serialize ORM objects/description_text as a response.
-    result = {
-        key: getattr(job, key)
-        for key in (
-            "id",
-            "title",
-            "company_name",
-            "snippet",
-            "canonical_url",
-            "apply_url",
-            "location_text",
-            "remote_type",
-            "employment_type",
-            "offer_type",
-            "entry_level",
-            "salary_min",
-            "salary_max",
-            "salary_currency",
-            "salary_period",
-            "posted_at",
-            "first_seen_at",
-            "last_seen_at",
-            "source",
-            "is_staffing_agency",
-        )
-    }
+    result = {key: getattr(job, key) for key in PUBLIC_FIELDS}
     # Older imports can contain zero placeholders from the publisher.
     for key in ("salary_min", "salary_max"):
         if result[key] == 0:

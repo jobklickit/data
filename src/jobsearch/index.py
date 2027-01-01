@@ -193,10 +193,12 @@ class Index:
     vectors: np.ndarray  # int8, see quantized
     bits: np.ndarray  # signs of (vector - mean)
     mean: np.ndarray | None  # None without vectors
-    # Filled while serving: sort orders, resolved place names, text filter matches.
+    # Filled while serving: sort orders, resolved place names, reusable matches.
     orders: dict[str, np.ndarray]
     origins: dict[str, tuple[float, float]]
-    matches: dict[tuple, np.ndarray]
+    matches: dict[
+        tuple, np.ndarray | tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, dict]
+    ]
 
     def rows_of(self, high: np.ndarray, low: np.ndarray) -> np.ndarray:
         """The row of each uuid, -1 for jobs this index does not hold."""
@@ -286,7 +288,8 @@ class Index:
             for spelled, part in enumerate(SPELLED.split(needle))
         )
         # Through the end of the title: a one-letter term is one match per job.
-        found = [m.start() for m in re.finditer(pattern.encode() + rb"[^\0]*", self.titles)]
+        matches = re.finditer(pattern.encode() + rb"[^\0]*", self.titles)
+        found = np.fromiter((m.start() for m in matches), np.intp)
         return self.flag(np.searchsorted(self.title_start, found, "right") - 1)
 
     def at_employer(self, name: str) -> np.ndarray:
@@ -300,6 +303,8 @@ class Index:
             for company, code in self.companies.items()
             if needle in company and words.search(company)
         ]
+        if not codes:
+            return np.zeros(self.count, bool)
         own = np.isin(self.company, codes)
         jobs = int(own.sum())
         titles = map(self.title_at, np.flatnonzero(self.title_has(needle) & ~own))
@@ -420,7 +425,7 @@ def grouped(keys: Codes, codes: list, rows: list) -> dict:
     """Rows per key, from (code, row) pairs collected in chunks."""
     if not codes:
         return {}
-    code, row = np.concatenate(codes), np.concatenate(rows).astype(np.int32)
+    code, row = np.concatenate(codes), np.concatenate(rows, dtype=np.int32)
     order = np.argsort(code, kind="stable")
     bounds = np.searchsorted(code[order], np.arange(len(keys) + 1))
     return {key: row[order[bounds[i] : bounds[i + 1]]] for key, i in keys.items()}
@@ -501,6 +506,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         count += len(c[0])
     ix.count = count
     ix.high, ix.low = halves(b"".join(ids))
+    del ids
     kinds = (
         [np.int64] * 2
         + [np.int32] * 2
@@ -532,9 +538,11 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         if columns
         else [np.empty(0, kind) for kind in [*kinds, "S16"]]
     )
+    del columns
     ix.company_counts = np.bincount(ix.company)
     ix.common_titles = [spelled(core, title) for core, title in db.execute(TITLES)]
     ix.opportunity = opportunity_rows(opportunity_keys, ix.place)
+    del opportunity_keys
     ix.offers, ix.remotes, ix.currencies, ix.periods, ix.companies, ix.places = (
         offers,
         remotes,
@@ -546,8 +554,13 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.by_high = np.argsort(ix.high, kind="stable").astype(np.int32)
     ix.sorted_high = ix.high[ix.by_high]
     ix.id_rank = np.empty(count, np.int32)
-    ix.id_rank[np.lexsort((ix.low, ix.high))] = np.arange(count, dtype=np.int32)
+    # The high half already orders UUIDs unless two jobs share that half.
+    by_id = ix.by_high
+    if np.any(ix.sorted_high[1:] == ix.sorted_high[:-1]):
+        by_id = np.lexsort((ix.low, ix.high))
+    ix.id_rank[by_id] = np.arange(count, dtype=np.int32)
     ix.newest = np.lexsort((ix.id_rank, -arrived)).astype(np.int32)
+    del arrived
     ix.number = np.full(count, -1, np.int32)
     for c in chunks(db, NUMBERS):
         rows = ix.rows_of(*halves(b"".join(c[0])))
@@ -556,6 +569,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.by_number = ix.by_number[ix.number[ix.by_number] >= 0]
     ix.numbers = ix.number[ix.by_number]
     ix.titles = b"\0".join(titles)
+    del titles
     ends = np.flatnonzero(np.frombuffer(ix.titles, np.uint8) == 0)
     ix.title_start = np.concatenate(([0], ends + 1))
     ix.mean = None
@@ -563,10 +577,19 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.countries = grouped(country, country_codes, country_rows)
     ix.orders = {"last_seen": np.lexsort((ix.id_rank, -ix.last_seen)).astype(np.int32)}
     ix.origins, ix.matches = {}, {}
-    del ids, columns, titles, country_codes, country_rows, stateless
+    del ends, country_codes, country_rows, stateless
 
     ix.display_group = join_translations(db, ix, display_groups(db, ix))
 
+    # Drop each table's temporary chunks before reading the next one.
+    load_locations(db, ix)
+    load_metadata(db, ix)
+    load_vectors(db, ix, previous)
+    logger.info("Search index: %d jobs in %.1f s", count, time.monotonic() - started)
+    return ix
+
+
+def load_locations(db: Session, ix: Index) -> None:
     parts: list[tuple] = []
 
     @lru_cache(None)
@@ -575,22 +598,18 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
 
     for c in chunks(db, LOCATIONS):
         rows = ix.rows_of(*halves(b"".join(c[0])))
+        known = rows >= 0
         parts.append(
             (
-                rows,
-                np.array([np.nan if lat is None else lat for lat in c[1]], float),
-                np.array([np.nan if lon is None else lon for lon in c[2]], float),
-                np.array([region(name) for name in c[3]], np.uint8),
+                rows[known],
+                np.array(c[1], float)[known],
+                np.array(c[2], float)[known],
+                np.fromiter(map(region, c[3]), np.uint8, len(rows))[known],
             )
         )
     if parts:
-        rows, lat, lon, regions = (np.concatenate(part) for part in zip(*parts, strict=True))
-        known = rows >= 0
         ix.location_row, ix.lat, ix.lon, ix.region = (
-            rows[known],
-            lat[known],
-            lon[known],
-            regions[known],
+            np.concatenate(part) for part in zip(*parts, strict=True)
         )
     else:
         ix.location_row = np.empty(0, np.int32)
@@ -599,12 +618,16 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.has_location = ix.flag(ix.location_row)
     ix.has_point = ix.flag(ix.location_row[~np.isnan(ix.lat)])
 
+
+def load_metadata(db: Session, ix: Index) -> None:
     listed, boards = [np.empty(0, np.int32)], [np.empty(0, np.int32)]
     for c in chunks(db, SOURCES):
         rows = ix.rows_of(*halves(b"".join(c[0])))
         listed.append(rows[rows >= 0])
         boards.append(np.array(c[1], np.int32)[rows >= 0])
     ix.source_row, ix.source_board = np.concatenate(listed), np.concatenate(boards)
+
+    del listed, boards
 
     statuses, status_codes, status_rows = Codes(), [], []
     for c in chunks(db, ATTRIBUTES):
@@ -613,9 +636,18 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
         status_rows.append(rows[rows >= 0])
     ix.attributes = grouped(statuses, status_codes, status_rows)
 
-    load_vectors(db, ix, previous)
-    logger.info("Search index: %d jobs in %.1f s", count, time.monotonic() - started)
-    return ix
+
+def vector_chunks(db: Session, ix: Index, key: str):
+    if ix.mean is None:
+        yield from chunks(db, text(VECTORS), {"key": key})
+        return
+    # Hundreds of thousands of new ads can still be waiting for their first embedding.
+    # Limit the UUID list and its encoded SQL parameter. Nearby IDs share index pages.
+    statement = text(VECTORS + " AND job_id = ANY (:ids)")
+    missing = ix.by_high[ix.line[ix.by_high] < 0]
+    for start in range(0, len(missing), CHUNK):
+        ids = ix.ids(missing[start : start + CHUNK])
+        yield from chunks(db, statement, {"key": key, "ids": ids})
 
 
 def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
@@ -627,8 +659,6 @@ def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
     ix.vectors = np.zeros((0, dimensions), np.int8)
     ix.bits = np.zeros((0, words), np.uint64)
     ix.mean = None
-    parameters: dict = {"key": config.model_key}
-    statement = VECTORS
     taken = np.empty(0, np.int32)
     if previous is not None and previous.mean is not None and previous.count:
         # Stored bits and query bits must share one mean, so it stays for the process's life.
@@ -637,8 +667,7 @@ def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
         kept = (old >= 0) & (previous.content[old] == ix.content)
         ix.line[kept] = previous.line[old[kept]]
         taken = previous.line[previous.line >= 0]
-        statement += " AND job_id = ANY (:ids)"
-        parameters["ids"] = ix.ids(np.flatnonzero(ix.line < 0))
+        del old, kept
     unused = np.ones(len(ix.vectors), bool)
     unused[taken] = False
     free = np.flatnonzero(unused)
@@ -649,11 +678,15 @@ def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
         more = missing - len(free) + max(ix.count // 4, CHUNK)
         vectors = np.zeros((size + more, dimensions), np.int8)
         bits = np.zeros((size + more, words), np.uint64)
-        vectors[taken], bits[taken] = ix.vectors[taken], ix.bits[taken]
+        # Fancy indexing all taken lines at once makes a third copy of the vectors.
+        for start in range(0, len(taken), CHUNK):
+            batch = taken[start : start + CHUNK]
+            vectors[batch] = ix.vectors[batch]
+            bits[batch] = ix.bits[batch]
         ix.vectors, ix.bits = vectors, bits
         free = np.concatenate([free, np.arange(size, size + more)])
     used = 0
-    for c in chunks(db, text(statement), parameters):
+    for c in vector_chunks(db, ix, config.model_key):
         rows = ix.rows_of(*halves(b"".join(c[0])))
         # Only a vector of the job's current content counts (a stale one waits for the crawl).
         current = rows >= 0
@@ -669,7 +702,10 @@ def load_vectors(db: Session, ix: Index, previous: Index | None) -> None:
     new = free[:used]
     batches = [new[start : start + CHUNK] for start in range(0, used, CHUNK)]
     if ix.mean is None and used:
-        ix.mean = sum(unit(ix.vectors[lines]).sum(axis=0) for lines in batches) / np.float32(used)
+        total = np.zeros(dimensions, np.float32)
+        for lines in batches:
+            total += unit(ix.vectors[lines]).sum(axis=0)
+        ix.mean = total / np.float32(used)
     for lines in batches:
         ix.bits[lines] = pack((unit(ix.vectors[lines]) - ix.mean)[:, : words * 64])
 

@@ -72,6 +72,12 @@ docker compose up --no-build --wait
 
 Both the initialization service and the API use the same local image tag.
 
+The shared VPS adds `compose.prod.yaml`. The deployment playbook creates its
+internal `jobklick-finder` network so the tracker can reach Nginx directly.
+For a manual deployment with that override, create the network once with
+`docker network create --internal jobklick-finder`. The base Compose stack
+runs independently.
+
 ### Populate the index
 
 For a local crawl, install [uv](https://docs.astral.sh/uv/) and use Python 3.12.

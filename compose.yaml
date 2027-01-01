@@ -65,7 +65,7 @@ services:
       - ./deploy/nginx/limits.conf:/etc/nginx/limits.conf:ro
     # Ephemeral, bounded file cache; PostgreSQL remains the only datastore.
     tmpfs:
-      - /var/cache/nginx:size=160m,mode=1777
+      - /var/cache/nginx:size=96m,mode=1777
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 20s
