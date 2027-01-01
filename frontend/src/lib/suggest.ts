@@ -106,20 +106,24 @@ export function suggest(
     if (active >= 0) node.setAttribute("aria-activedescendant", `${list.id}-${active}`);
     else node.removeAttribute("aria-activedescendant");
     // Same containing block as the input, so offsets line the list up under it. The search box
-    // continues into its list, whose upper edge hides behind it (app.css).
-    list.style.top = `${box.offsetTop + box.offsetHeight + (kind === "any" ? -2 : 4)}px`;
-    list.style.left = `${box.offsetLeft}px`;
+    // continues into its list, whose upper edge hides behind it (app.css). Measured with rects:
+    // offsetLeft and offsetWidth are rounded, and the centered box often starts at half a pixel.
+    const container = (box.offsetParent ?? document.body) as HTMLElement;
+    const field = box.getBoundingClientRect();
+    const origin = container.getBoundingClientRect();
+    const left = field.left - origin.left - container.clientLeft + container.scrollLeft;
+    const bottom = field.bottom - origin.top - container.clientTop + container.scrollTop;
+    list.style.top = `${bottom + (kind === "any" ? -2 : 4)}px`;
+    list.style.left = `${left}px`;
     // At least the field's width (up to 20rem), growing past
     // it so labels like the PLZ stay readable...
     // The search box is wide enough: its list is exactly as wide.
-    const width = kind === "any" ? box.offsetWidth : Math.min(box.offsetWidth, 320);
+    const width = kind === "any" ? field.width : Math.min(field.width, 320);
     list.style.minWidth = `${width}px`;
     // ...but only up to its container's edge: the filter sidebar scrolls, so anything wider
     // would be cut off and scroll sideways. Longer labels end in "…" (CSS) instead.
-    const container = box.offsetParent as HTMLElement | null;
     if (kind === "any") list.style.maxWidth = `${width}px`;
-    else if (container)
-      list.style.maxWidth = `${Math.max(width, container.clientWidth - box.offsetLeft - 8)}px`;
+    else list.style.maxWidth = `${Math.max(width, container.clientWidth - left - 8)}px`;
   }
   function close() {
     items = [];

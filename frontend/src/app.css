@@ -809,7 +809,7 @@ main {
   border-radius: 28px 28px 0 0;
   z-index: 31; /* covers the list's upper edge */
   box-shadow: none;
-  clip-path: inset(-2px -2px 1px); /* without its own lower edge, also at half pixels */
+  clip-path: inset(-4px -4px 1px); /* no lower edge; room for a half-pixel outline */
 }
 .search-row + .suggest-list {
   max-height: min(440px, 55dvh);
