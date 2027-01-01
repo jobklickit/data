@@ -10,37 +10,43 @@ from jobsearch.db.models import Place, WorldCity
 from jobsearch.ingestion.privacy import clean_text
 from jobsearch.sources.base import Location
 
+_REGIONS = {
+    "BW": ("Baden-Württemberg",),
+    "BY": ("Bayern", "Bavaria"),
+    "BE": ("Berlin", "Land Berlin"),
+    "BB": ("Brandenburg",),
+    "HB": ("Bremen",),
+    "HH": ("Hamburg",),
+    "HE": ("Hessen", "Hesse"),
+    "MV": ("Mecklenburg-Vorpommern", "Mecklenburg-Western Pomerania"),
+    "NI": ("Niedersachsen", "Lower Saxony"),
+    "NW": ("Nordrhein-Westfalen", "North Rhine-Westphalia"),
+    "RP": ("Rheinland-Pfalz", "Rhineland-Palatinate"),
+    "SL": ("Saarland",),
+    "SN": ("Sachsen", "Saxony"),
+    "ST": ("Sachsen-Anhalt", "Saxony-Anhalt"),
+    "SH": ("Schleswig-Holstein",),
+    "TH": ("Thüringen", "Thuringia"),
+}
+
+REGION_LABELS = {"DE-" + code: names[0] for code, names in _REGIONS.items()}
+REGION_IDS = {name: i for i, name in enumerate(REGION_LABELS, 1)}
+
+
+def _region_key(text: str) -> str:
+    text = text.casefold().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+    return re.sub(r"[^a-z]", "", text)
+
+
+_REGION_CODES = {
+    _region_key(name): "DE-" + code
+    for code, names in _REGIONS.items()
+    for name in (code, "DE-" + code, *names)
+}
+
 
 def region_code(value: str | None) -> str | None:
-    if not value:
-        return None
-
-    def key(text):
-        text = text.casefold().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
-        return re.sub(r"[^a-z]", "", text)
-
-    regions = {
-        "BW": ("Baden-Württemberg",),
-        "BY": ("Bayern", "Bavaria"),
-        "BE": ("Berlin", "Land Berlin"),
-        "BB": ("Brandenburg",),
-        "HB": ("Bremen",),
-        "HH": ("Hamburg",),
-        "HE": ("Hessen", "Hesse"),
-        "MV": ("Mecklenburg-Vorpommern", "Mecklenburg-Western Pomerania"),
-        "NI": ("Niedersachsen", "Lower Saxony"),
-        "NW": ("Nordrhein-Westfalen", "North Rhine-Westphalia"),
-        "RP": ("Rheinland-Pfalz", "Rhineland-Palatinate"),
-        "SL": ("Saarland",),
-        "SN": ("Sachsen", "Saxony"),
-        "ST": ("Sachsen-Anhalt", "Saxony-Anhalt"),
-        "SH": ("Schleswig-Holstein",),
-        "TH": ("Thüringen", "Thuringia"),
-    }
-    for code, names in regions.items():
-        if key(value) in {key(name) for name in (code, "DE-" + code, *names)}:
-            return "DE-" + code
-    return value
+    return _REGION_CODES.get(_region_key(value), value) if value else None
 
 
 # Supported workplace countries: names a source may use, and a conservative bounding box

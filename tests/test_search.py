@@ -1341,3 +1341,51 @@ def test_slow_index_reloads_are_spaced_out(monkeypatch):
         monkeypatch.setattr(index, "_load_seconds", seconds)
         index.keep_fresh(stop)
         stop.wait.assert_called_with(pause)
+
+
+def test_single_term_keeps_ties_at_the_floor_in_id_order(monkeypatch):
+    ix = MagicMock(count=5, id_rank=np.array([2, 1, 0, 4, 3]))
+    ix.nearest.return_value = (np.array([3, 0, 1, 2, 4]), np.array([0.75, 0.75, 0.74, 0.9, 0.75]))
+    monkeypatch.setattr(search_module, "SPREAD_LIMIT", 3)
+    passing = np.ones(5, bool)
+    rows, scores = search_module.by_meaning(ix, ["A"], passing, 0.75)
+    assert rows.tolist() == [2, 0, 4]
+    np.testing.assert_array_equal(scores, [0.75, np.nan, 0.9, np.nan, 0.75])
+
+
+@pytest.mark.parametrize("dimensions", [384, 1024, 2000])
+def test_vector_normalization_matches_dense_calculation(dimensions):
+    rng = np.random.default_rng(42)
+    lines = rng.integers(-128, 128, size=(100, dimensions), dtype=np.int8)
+    lines[0], lines[1] = 0, -128
+    values = lines.astype(np.float32)
+    expected = values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
+    np.testing.assert_array_equal(index.unit(lines), expected)
+
+
+def test_batched_sign_comparison_preserves_shortlist_and_shared_index(monkeypatch):
+    monkeypatch.setattr(index, "WIDE", 17)
+    monkeypatch.setattr(index, "CHUNK", 7)
+    rng = np.random.default_rng(1)
+    ix = index.Index()
+    given_vectors(ix, rng.normal(size=(64, 384)).astype(np.float32))
+    ix.line[4] = -1
+    bits = ix.bits.copy()
+    rows = rng.permutation(64)
+    query = rng.normal(size=384).astype(np.float32)
+    assert ix.mean is not None
+    signs = index.pack(query / np.linalg.norm(query) - ix.mean)
+    eligible = rows[ix.line[rows] >= 0]
+    distance = np.bitwise_count(bits[ix.line[eligible]] ^ signs).sum(axis=1)
+    expected = eligible[np.argpartition(distance, index.WIDE)[: index.WIDE]]
+    actual, _ = ix.nearest(query, rows)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(ix.bits, bits)
+
+
+def test_radius_rejects_box_corners_across_batches(monkeypatch):
+    monkeypatch.setattr(index, "CHUNK", 2)
+    ix = index.Index()
+    ix.lat = np.array([0, np.nan, 0.2, 1, 0.1, 0.2])
+    ix.lon = np.array([0, np.nan, 0.2, 0, 0.1, -0.2])
+    assert ix.within(0, 0, 25).tolist() == [True, False, False, False, True, False]

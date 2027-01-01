@@ -20,6 +20,8 @@ from jobsearch.index import Index
 from jobsearch.ingestion.geocode import (
     DACH,
     EUROPE,
+    REGION_IDS,
+    REGION_LABELS,
     centroid,
     named_like,
     region_code,
@@ -42,24 +44,6 @@ TermText = Annotated[str, Field(max_length=300)]
 MAX_ALTERNATIVES = 20  # each one is a full-text query
 # Only standalone operators outside double-quoted phrases.
 OR_OPERATOR = re.compile(r'\s+(?:oder|or)\s+(?=(?:[^"]*"[^"]*")*[^"]*$)', re.I)
-REGION_LABELS = {
-    "DE-BW": "Baden-Württemberg",
-    "DE-BY": "Bayern",
-    "DE-BE": "Berlin",
-    "DE-BB": "Brandenburg",
-    "DE-HB": "Bremen",
-    "DE-HH": "Hamburg",
-    "DE-HE": "Hessen",
-    "DE-MV": "Mecklenburg-Vorpommern",
-    "DE-NI": "Niedersachsen",
-    "DE-NW": "Nordrhein-Westfalen",
-    "DE-RP": "Rheinland-Pfalz",
-    "DE-SL": "Saarland",
-    "DE-SN": "Sachsen",
-    "DE-ST": "Sachsen-Anhalt",
-    "DE-SH": "Schleswig-Holstein",
-    "DE-TH": "Thüringen",
-}
 SortOrder = Literal[
     "relevance",
     "newest",
@@ -520,14 +504,20 @@ def employer_jobs(ix: Index, terms: list[str]) -> np.ndarray:
     return found
 
 
+def region_mask(ix: Index, regions: list[str]) -> np.ndarray:
+    selected = np.zeros(len(REGION_IDS) + 1, bool)
+    selected[coded(REGION_IDS, regions)] = True
+    return selected[ix.region]
+
+
 def geography(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
     areas = search_areas(db, filters)
     included = [ix.within(a["lat"], a["lon"], a["radius_km"]) for a in areas if not a["excluded"]]
     excluded = [ix.within(a["lat"], a["lon"], a["radius_km"]) for a in areas if a["excluded"]]
     if filters.regions:
-        included.append(np.isin(ix.region, filters.regions))
+        included.append(region_mask(ix, filters.regions))
     if filters.excluded_regions:
-        excluded.append(np.isin(ix.region, filters.excluded_regions))
+        excluded.append(region_mask(ix, filters.excluded_regions))
     remote = ix.remote == ix.remotes.get("remote", -1)
     # Per workplace: inside an included area and, in workplace mode, outside every excluded
     # one. A job passes with one such workplace.
@@ -850,8 +840,18 @@ def by_meaning(ix: Index, vectors: list, passing: np.ndarray, floor: float):
     # Each vector ranks the jobs it finds, and a job keeps its best place. Similarities of
     # different terms are not comparable: by the highest one, "Elektrophysiologie" (0.85 for
     # any Elektroniker) would fill the page before the first job for "Parkinson" (0.83).
-    place, closest = np.full(ix.count, ix.count), np.full(ix.count, -np.inf)
     rows = np.flatnonzero(passing)
+    # With one term, descending cosine already gives the same order as best place.
+    if len(vectors) == 1:
+        near, cosines = ix.nearest(vectors[0], rows)
+        keep = cosines >= floor
+        near, cosines = near[keep], cosines[keep]
+        order = np.lexsort((ix.id_rank[near], -cosines))[:SPREAD_LIMIT]
+        found = near[order]
+        similarity = np.full(ix.count, np.nan)
+        similarity[found] = cosines[order]
+        return found, similarity
+    place, closest = np.full(ix.count, ix.count), np.full(ix.count, -np.inf)
     for vector in vectors:
         near, cosines = ix.nearest(vector, rows)
         near, cosines = near[cosines >= floor], cosines[cosines >= floor]
@@ -952,7 +952,7 @@ def keyword_matches(db: Session, ix: Index, query: str) -> tuple[np.ndarray, np.
 
     def match():
         found, titles = word_matches(db, query)
-        found = np.array(sorted(found), np.int64)
+        found = np.array(sorted(found), np.int32)
         rows = ix.rows_of_numbers(found)
         ranks = np.array([titles.get(number, 0) for number in found.tolist()], float)
         return rows[rows >= 0], ranks[rows >= 0], {}

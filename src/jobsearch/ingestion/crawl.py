@@ -160,23 +160,23 @@ class Validators:
     def __init__(self):
         with session() as db:
             # Stream columns in batches to avoid building an ORM object per cached URL.
-            query = select(
-                HttpResource.url, HttpResource.etag, HttpResource.last_modified
-            ).execution_options(yield_per=5000)
-            self.rows = {
-                url: {
-                    k: v
-                    for k, v in (
-                        ("If-None-Match", etag),
-                        ("If-Modified-Since", last_modified),
-                    )
-                    if v
-                }
-                for url, etag, last_modified in db.execute(query)
-            }
+            # A row with neither header clears a previous validator on save. It has
+            # nothing to send on the next crawl, so leave it in the database.
+            query = (
+                select(HttpResource.url, HttpResource.etag, HttpResource.last_modified)
+                .where(or_(HttpResource.etag != "", HttpResource.last_modified != ""))
+                .execution_options(yield_per=5000)
+            )
+            self.rows = {url: (etag, modified) for url, etag, modified in db.execute(query)}
 
     def load(self, url: str) -> dict[str, str]:
-        return self.rows.get(url, {})
+        etag, modified = self.rows.get(url, (None, None))
+        headers = {}
+        if etag:
+            headers["If-None-Match"] = etag
+        if modified:
+            headers["If-Modified-Since"] = modified
+        return headers
 
 
 # Sync SQLAlchemy runs in threads so one board's DB work never stalls every other board's

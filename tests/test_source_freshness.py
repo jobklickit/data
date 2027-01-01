@@ -617,3 +617,31 @@ def test_a_discovered_site_with_an_employer_index_is_a_job_market(monkeypatch):
     with pytest.raises(module.Aggregator):
         run("commoncrawl:CC-MAIN-2026-43")
     assert run("companies.yaml") == {"stored": True}  # a curated board is never judged
+
+
+def test_validator_query_skips_empty_rows_without_losing_either_header(monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from jobsearch.db.models import HttpResource
+    from jobsearch.ingestion import crawl
+
+    engine = create_engine("sqlite://")
+    HttpResource.metadata.tables["http_resources"].create(engine)
+    sessions = sessionmaker(engine)
+    with sessions.begin() as db:
+        db.add_all(
+            [
+                HttpResource(url="cleared", etag=None, last_modified=None),
+                HttpResource(url="blank", etag="", last_modified=None),
+                HttpResource(url="etag", etag="abc", last_modified=None),
+                HttpResource(url="modified", etag="", last_modified="Mon"),
+                HttpResource(url="both", etag="xyz", last_modified="Tue"),
+            ]
+        )
+    monkeypatch.setattr(crawl, "session", sessions.begin)
+    cache = crawl.Validators()
+    assert set(cache.rows) == {"etag", "modified", "both"}
+    assert cache.load("cleared") == cache.load("blank") == {}
+    assert cache.load("etag") == {"If-None-Match": "abc"}
+    assert cache.load("modified") == {"If-Modified-Since": "Mon"}
+    assert cache.load("both") == {"If-None-Match": "xyz", "If-Modified-Since": "Tue"}

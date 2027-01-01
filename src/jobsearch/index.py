@@ -29,7 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from jobsearch.config import settings
-from jobsearch.ingestion.geocode import region_code
+from jobsearch.ingestion.geocode import REGION_IDS, region_code
 from jobsearch.title_groups import display_groups
 from jobsearch.translations import LANGUAGE, join_translations
 
@@ -123,7 +123,13 @@ def quantized(vectors: np.ndarray) -> np.ndarray:
 def unit(lines: np.ndarray) -> np.ndarray:
     """int8 vectors as floats of length one."""
     values = lines.astype(np.float32)
-    return values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-30)
+    # For up to 1024 int8 values the sum of squares fits exactly in float32.
+    if values.shape[1] <= 1024:
+        lengths = np.sqrt(np.einsum("ij,ij->i", values, values))
+    else:
+        lengths = np.linalg.norm(values, axis=1)
+    values /= np.maximum(lengths[:, None], 1e-30)
+    return values
 
 
 class Index:
@@ -176,7 +182,7 @@ class Index:
     location_row: np.ndarray
     lat: np.ndarray  # NaN without a point
     lon: np.ndarray
-    region: np.ndarray  # German state code or ""
+    region: np.ndarray  # German state ID, 0 if unknown
     has_location: np.ndarray
     has_point: np.ndarray
     source_row: np.ndarray  # one entry per job_sources row: the job, and the board listing it
@@ -203,7 +209,7 @@ class Index:
     def rows_of_numbers(self, numbers) -> np.ndarray:
         """The row of each job_search.n, as a keyword query returns them; -1 for a job
         stored after this index was loaded."""
-        numbers = np.asarray(numbers, np.int64)
+        numbers = np.asarray(numbers, np.int32)
         if not len(self.numbers):
             return np.full(len(numbers), -1, np.int32)
         at = np.minimum(np.searchsorted(self.numbers, numbers), len(self.numbers) - 1)
@@ -306,20 +312,25 @@ class Index:
         latitude_delta = radius_km / 110
         maximum_latitude = min(90, abs(lat) + latitude_delta)
         longitude_delta = radius_km / (110 * max(0.01, math.cos(math.radians(maximum_latitude))))
-        a = (
-            np.sin(np.radians(self.lat - lat) / 2) ** 2
-            + math.cos(math.radians(lat))
-            * np.cos(np.radians(self.lat))
-            * np.sin(np.radians(self.lon - lon) / 2) ** 2
-        )
-        distance = 6371 * 2 * np.arcsin(np.sqrt(np.minimum(1.0, a)))
-        return (  # NaN (no coordinates) fails every comparison
+        box = (
             (self.lat >= lat - latitude_delta)
             & (self.lat <= lat + latitude_delta)
             & (self.lon >= lon - longitude_delta)
             & (self.lon <= lon + longitude_delta)
-            & (distance <= radius_km)
         )
+        rows = np.flatnonzero(box)
+        for start in range(0, len(rows), CHUNK):
+            batch = rows[start : start + CHUNK]
+            latitude, longitude = self.lat[batch], self.lon[batch]
+            a = (
+                np.sin(np.radians(latitude - lat) / 2) ** 2
+                + math.cos(math.radians(lat))
+                * np.cos(np.radians(latitude))
+                * np.sin(np.radians(longitude - lon) / 2) ** 2
+            )
+            distance = 6371 * 2 * np.arcsin(np.sqrt(np.minimum(1.0, a)))
+            box[batch] = distance <= radius_km
+        return box
 
     def since(self, column: np.ndarray, days: int) -> np.ndarray:
         cutoff = datetime.now(UTC) - timedelta(days=days)
@@ -372,10 +383,19 @@ class Index:
         words = self.bits.shape[1]
         if len(rows) > WIDE and words:
             signs = pack((query - self.mean)[: words * 64])
-            differing = np.bitwise_count(self.bits[self.line[rows]] ^ signs).sum(axis=1)
+            # Keep the original uint64 reduction and partition order, including ties.
+            # Gather only a batch of sign bits at once. np.take returns a private copy.
+            differing = np.empty(len(rows), np.uint64)
+            for start in range(0, len(rows), CHUNK):
+                batch = slice(start, start + CHUNK)
+                bits = np.take(self.bits, self.line[rows[batch]], axis=0)
+                bits ^= signs
+                differing[batch] = np.bitwise_count(bits).sum(axis=1)
             rows = rows[np.argpartition(differing, WIDE)[:WIDE]]
         batches = [self.line[rows[at : at + CHUNK]] for at in range(0, len(rows), CHUNK)]
-        return rows, np.concatenate([unit(self.vectors[lines]) @ query for lines in batches])
+        return rows, np.concatenate(
+            [unit(np.take(self.vectors, lines, axis=0)) @ query for lines in batches]
+        )
 
 
 def collated(db: Session, values) -> dict:
@@ -528,10 +548,10 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     ix.id_rank = np.empty(count, np.int32)
     ix.id_rank[np.lexsort((ix.low, ix.high))] = np.arange(count, dtype=np.int32)
     ix.newest = np.lexsort((ix.id_rank, -arrived)).astype(np.int32)
-    ix.number = np.full(count, -1, np.int64)
+    ix.number = np.full(count, -1, np.int32)
     for c in chunks(db, NUMBERS):
         rows = ix.rows_of(*halves(b"".join(c[0])))
-        ix.number[rows[rows >= 0]] = np.array(c[1], np.int64)[rows >= 0]
+        ix.number[rows[rows >= 0]] = np.array(c[1], np.int32)[rows >= 0]
     ix.by_number = np.argsort(ix.number, kind="stable").astype(np.int32)
     ix.by_number = ix.by_number[ix.number[ix.by_number] >= 0]
     ix.numbers = ix.number[ix.by_number]
@@ -551,8 +571,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
 
     @lru_cache(None)
     def region(name):  # a German state's code, or nothing
-        code = region_code(name) or ""
-        return code if len(code) == 5 and code.startswith("DE-") else ""
+        return REGION_IDS.get(region_code(name) or "", 0)
 
     for c in chunks(db, LOCATIONS):
         rows = ix.rows_of(*halves(b"".join(c[0])))
@@ -561,7 +580,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
                 rows,
                 np.array([np.nan if lat is None else lat for lat in c[1]], float),
                 np.array([np.nan if lon is None else lon for lon in c[2]], float),
-                np.array([region(name) for name in c[3]], "U5"),
+                np.array([region(name) for name in c[3]], np.uint8),
             )
         )
     if parts:
@@ -576,7 +595,7 @@ def load(db: Session, previous: "Index | None" = None) -> Index:
     else:
         ix.location_row = np.empty(0, np.int32)
         ix.lat = ix.lon = np.empty(0, float)
-        ix.region = np.empty(0, "U5")
+        ix.region = np.empty(0, np.uint8)
     ix.has_location = ix.flag(ix.location_row)
     ix.has_point = ix.flag(ix.location_row[~np.isnan(ix.lat)])
 
@@ -728,7 +747,7 @@ def cache_key() -> bytes:
     return hashlib.sha256(
         b"".join(
             (here / name).read_bytes()
-            for name in ("index.py", "title_groups.py", "translations.py")
+            for name in ("index.py", "title_groups.py", "translations.py", "ingestion/geocode.py")
         )
     ).digest()
 
@@ -742,8 +761,9 @@ def from_cache() -> "Index | None":
         info = os.stat(path, follow_symlinks=False)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             return None
-        key, ix = pickle.loads(Path(path).read_bytes())
-    except (OSError, pickle.UnpicklingError, ValueError):
+        with Path(path).open("rb") as f:
+            key, ix = pickle.load(f)
+    except (OSError, EOFError, pickle.UnpicklingError, ValueError):
         return None
     if key != cache_key():
         return None
