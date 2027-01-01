@@ -423,11 +423,32 @@ main {
   color: var(--muted);
   text-align: center;
 }
+/* Flat, like the app's pages: the text sits on the page background, without a white card. Tinted parts
+   (tiles, code, soft buttons) go one step darker, because --soft and --row-active vanish there. */
 .content-page {
+  --soft: var(--seg);
+  --soft-hover: light-dark(#dddfd7, #2c2e28);
+  --row-active: var(--seg);
+  padding-top: clamp(32px, 5vw, 64px);
   padding-bottom: 48px;
+  font-size: 16px;
 }
 .content-page > .card {
-  padding: 32px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.content-page h1 {
+  font-size: clamp(32px, 4vw, 44px);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+.content-page h2 {
+  font-size: 22px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 .content-page.prose > .card,
 .job-detail-page > .card,
@@ -2035,9 +2056,6 @@ thead th {
   }
   .sort select {
     font-size: 16px; /* iOS zooms in on smaller ones */
-  }
-  .content-page > .card {
-    padding: 20px;
   }
   .job-card {
     padding: 20px;

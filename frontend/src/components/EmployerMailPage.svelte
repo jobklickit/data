@@ -76,6 +76,11 @@
     gap: 8px;
     max-width: 36rem;
   }
+  /* The app's fields: white with an outline, on the page background. */
+  .employer-mail :is(input, textarea) {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px light-dark(#cdd0c6, #4b4e46);
+  }
   .employer-mail textarea {
     resize: vertical;
   }
