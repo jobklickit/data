@@ -37,7 +37,7 @@ Honor HTTP 429 and `Retry-After`; back off after a busy tool error or HTTP 503.
 | `search_jobs` | `{"filters": {...}}`; `{}` inside filters browses jobs | Public search hits, page, has_more and total candidate_count |
 | `get_job` | `{"job_id": "UUID"}` | Open-job metadata, snippet, original links, locations, attribute statuses |
 | `get_attributes` | `{}` | Attribute code/label/group catalog |
-| `get_database_stats` | `{}` | Allowlisted index counts and crawl status |
+| `get_database_stats` | `{}`, or `{"filters": {...}}` with `q`, `status`, `source`, `enabled`, `sort`, `page` | Allowlisted index counts and 50 source boards with their crawl status; boards_matching, page, pages |
 
 For example, the `search_jobs` arguments below express BW **or** fully remote,
 with either of two offer types and a text exclusion:

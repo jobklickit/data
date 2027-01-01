@@ -66,7 +66,7 @@ from jobsearch.search import (
     search_areas,
     search_many,
 )
-from jobsearch.stats import stats_snapshot, stored_summary
+from jobsearch.stats import BoardFilters, stats_page, stats_snapshot, stored_summary
 from jobsearch.title_groups import label_variants
 from jobsearch.web.presentation import (
     EMPLOYMENT,
@@ -106,7 +106,7 @@ async def lifespan(app: FastAPI):
             search=mcp_search,
             get_job=lambda job_id: api_job(job_id),
             get_attributes=lambda: attribute_catalog(),
-            get_database_stats=lambda: per_minute("stats", stats_snapshot),
+            get_database_stats=web_statistics,
         ),
         allowed_hosts=[
             parsed_origin.netloc,
@@ -942,14 +942,14 @@ def towns_around(db, points: list[dict], radius: int) -> list[dict]:
 
 @app.get("/web/summary", response_model=IndexSummary, include_in_schema=False)
 def web_summary():
-    """The counts alone, for the start page: /web/stats lists every board (35 MB)."""
+    """The counts alone, for the start page."""
     with session() as db:
         return per_minute("summary", lambda: stored_summary(db))
 
 
 @app.get("/web/stats", response_model=StatsView, include_in_schema=False)
-def web_statistics():
-    return per_minute("stats", stats_snapshot)
+def web_statistics(filters: Annotated[BoardFilters, Query()]):
+    return stats_page(per_minute("stats", stats_snapshot), filters)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -960,24 +960,21 @@ def web_statistics():
 @app.get("/entfernen", response_class=HTMLResponse, include_in_schema=False)
 def frontend_page(request: Request):
     if markdown.wants_markdown(request.headers.get("Accept", "")):
-        if request.url.path == "/":
-            try:
+        base = settings().public_base_url
+        try:
+            if request.url.path == "/":
                 filters = markdown.query_filters(request)
                 payload = SearchResponse.model_validate(api_search(request, filters))
-            except ValidationError as exc:
-                errors = "\n".join(
-                    "- " + markdown.text(filter_validation_message(error)) for error in exc.errors()
-                )
-                return markdown.response("# Ungültige Suchfilter\n\n" + errors + "\n", 422)
-            return markdown.response(
-                markdown.search_document(payload, filters, settings().public_base_url)
+                return markdown.response(markdown.search_document(payload, filters, base))
+            if request.url.path == "/statistik":
+                boards = BoardFilters.model_validate(dict(request.query_params))
+                view = StatsView.model_validate(web_statistics(boards))
+                return markdown.response(markdown.stats_document(view, boards, base))
+        except ValidationError as exc:
+            errors = "\n".join(
+                "- " + markdown.text(filter_validation_message(error)) for error in exc.errors()
             )
-        if request.url.path == "/statistik":
-            return markdown.response(
-                markdown.stats_document(
-                    StatsView.model_validate(per_minute("stats", stats_snapshot))
-                )
-            )
+            return markdown.response("# Ungültige Suchfilter\n\n" + errors + "\n", 422)
         if request.url.path == "/api":
             return markdown.response(discovery.api_markdown())
         if request.url.path == "/vorschlagen":

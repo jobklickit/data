@@ -103,6 +103,10 @@ def stats_payload():
                 "snapshot": "PRIVATE_STATS_BOARD",
             }
         ],
+        "boards_matching": 1,
+        "page": 1,
+        "pages": 1,
+        "sources": ["personio"],
         "credentials": "PRIVATE_STATS_TOPLEVEL",
     }
 
@@ -298,6 +302,9 @@ def test_catalog_and_stats_allowlist_nested_public_fields(mcp, tool):
     else:
         assert result["structuredContent"]["summary"]["open_jobs"] == 1
         assert result["structuredContent"]["boards"][0]["last_run_complete"] is True
+        call(mcp, tool, {"filters": {"status": "failed", "page": 2}})
+        asked = [item.args[0] for item in mcp.callbacks.get_database_stats.call_args_list]
+        assert [(each.status, each.page) for each in asked] == [(None, 1), ("failed", 2)]
 
 
 @pytest.mark.parametrize(

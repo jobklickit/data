@@ -250,7 +250,7 @@
         if (disposed || request !== sequence) return;
         jobDetail = next;
       } else if (url.pathname === "/statistik") {
-        const next = await getStats(controller.signal);
+        const next = await getStats(url.search, controller.signal);
         if (disposed || request !== sequence) return;
         stats = next;
         summary = next.summary;
@@ -271,9 +271,14 @@
       if (url.hash)
         document
           .getElementById(url.hash.slice(1))
-          ?.scrollIntoView(path === "/info" ? {} : { block: "nearest", inline: "nearest" });
+          ?.scrollIntoView(
+            path === "/info" || (path === "/statistik" && !push)
+              ? {}
+              : { block: "nearest", inline: "nearest" },
+          );
     } catch (failure) {
       if (disposed || request !== sequence || controller.signal.aborted) return;
+      stats = null; // its table would answer an older filter, below an error out of view
       error = failure instanceof Error ? failure.message : "Die Seite konnte nicht geladen werden.";
       if (failure instanceof RequestError && failure.retryAfter)
         error += ` Bitte in ${failure.retryAfter} Sekunden erneut versuchen.`;
@@ -597,7 +602,9 @@
           onClose={() => void closeSheet()}
           onReset={reset}
         />
-      {:else if path === "/statistik" && stats}<div class="card"><StatsPage view={stats} /></div>
+      {:else if path === "/statistik" && stats}<div class="card">
+          <StatsPage view={stats} params={currentURL.searchParams} onNavigate={navigate} />
+        </div>
       {:else if path === "/merkliste"}<div class="card"><BookmarksPage /></div>
       {:else if path === "/api"}<div class="card"><DocsPage webMCPState={browserTools} /></div>
       {:else if path === "/vorschlagen"}<div class="card"><EmployerMailPage /></div>

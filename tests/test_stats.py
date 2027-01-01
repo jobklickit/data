@@ -135,11 +135,18 @@ def test_snapshot_is_served_without_recomputing(monkeypatch):
 
     from jobsearch import stats
 
-    stored = {"data": None}
+    stored = {"data": None, "computed_at": None}
+    reads = []
     db = Mock()
-    db.scalar.side_effect = lambda *_: stored["data"]
+
+    def scalar(statement):
+        (column,) = statement.selected_columns.keys()
+        reads.append(column)
+        return stored[column]
+
+    db.scalar.side_effect = scalar
     db.execute.side_effect = lambda statement: stored.update(
-        data=statement.compile().params["data"]
+        data=statement.compile().params["data"], computed_at=datetime.now(UTC)
     )
 
     @contextmanager
@@ -149,6 +156,7 @@ def test_snapshot_is_served_without_recomputing(monkeypatch):
     live = Mock(return_value={"summary": {"open_jobs": 1}})
     monkeypatch.setattr(stats, "session", database)
     monkeypatch.setattr(stats, "database_stats", live)
+    monkeypatch.setattr(stats, "_stored", None)
     assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}  # no snapshot yet: live
     stats.save_snapshot()
     statement = db.execute.call_args.args[0]
@@ -156,6 +164,57 @@ def test_snapshot_is_served_without_recomputing(monkeypatch):
     assert "data = excluded.data" in str(statement.compile())
     assert stats.stats_snapshot() == {"summary": {"open_jobs": 1}}
     assert live.call_count == 2  # once for the fallback, once for the save; none after
+    stats.stats_snapshot()
+    assert reads.count("data") == 1  # 33 MB: read once per stored snapshot
+    live.return_value = {"summary": {"open_jobs": 2}}
+    stats.save_snapshot()
+    assert stats.stats_snapshot() == {"summary": {"open_jobs": 2}}
+
+
+def test_boards_are_filtered_sorted_and_paged():
+    def board(name, open_jobs=0, seen=None, **other):
+        return {
+            "name": name,
+            "source": "generic",
+            "enabled": True,
+            "last_crawl_status": "success",
+            "error_code": None,
+            "open_jobs_from_board": open_jobs,
+            "last_run_seen": seen,
+            **other,
+        }
+
+    data = {
+        "boards_total": 99,
+        "boards": [
+            board("Zahnrad AG", 5, 2),
+            board("Ärztehaus", 9),
+            board("Bau GmbH", 7, 1, source="personio", last_crawl_status="failed:CrawlDenied"),
+            board("Alt GmbH", enabled=False, last_crawl_status="failed", error_code="TenantGone"),
+        ],
+    }
+
+    def names(**filters):
+        page = stats.stats_page(data, stats.BoardFilters(**filters))
+        assert page["boards_matching"] == len(page["boards"]) and page["boards_total"] == 99
+        assert page["sources"] == ["generic", "personio"]  # all, or a choice couldn't be changed
+        return [row["name"].split()[0] for row in page["boards"]]
+
+    assert names() == ["Ärztehaus", "Bau", "Zahnrad", "Alt"]  # most open jobs first
+    assert names(sort="name") == ["Alt", "Ärztehaus", "Bau", "Zahnrad"]
+    assert names(sort="last_run_seen")[:2] == ["Bau", "Zahnrad"]  # no value: last, both ways
+    assert names(sort="-last_run_seen")[:2] == ["Zahnrad", "Bau"]
+    assert names(q=" ÄRZTE ") == ["Ärztehaus"] and names(q="tenantgone") == ["Alt"]
+    assert names(status="failed") == ["Bau", "Alt"]
+    assert names(status="failed", enabled=True) == ["Bau"] == names(source="personio")
+    assert names(q="nichts") == []
+    with pytest.raises(ValueError):
+        stats.BoardFilters(sort="id")
+
+    data["boards"] = [board(f"B{n}", 200 - n) for n in range(120)]
+    last = stats.stats_page(data, stats.BoardFilters(page=9))  # past the end: the last page
+    assert (last["page"], last["pages"], last["boards_matching"]) == (3, 3, 120)
+    assert [row["name"] for row in last["boards"]] == [f"B{n}" for n in range(100, 120)]
 
 
 def test_a_crawl_that_stops_early_still_stores_the_statistics_page(monkeypatch):

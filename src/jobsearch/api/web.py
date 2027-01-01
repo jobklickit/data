@@ -176,7 +176,12 @@ class StatsView(BaseModel):
     boards_unlisted: int = 0
     board_status_totals: dict[str, int]
     enabled_board_status_totals: dict[str, int]
+    # One page of the boards that match the filters, see stats.BoardFilters.
     boards: list[BoardStats]
+    boards_matching: int
+    page: int
+    pages: int
+    sources: list[str]
     counting_note: str = ""
 
 

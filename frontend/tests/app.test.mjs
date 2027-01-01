@@ -994,6 +994,85 @@ test("mounted Svelte application preserves search, drafts, navigation and bookma
     await cleanup();
   });
 
+  await t.test(
+    "the statistics' source table is filtered, sorted and paged by its address",
+    async () => {
+      await setup("/?q=");
+      const search = responder;
+      let failing = false;
+      responder = (parsed) => {
+        if (parsed.pathname !== "/web/stats") return search(parsed);
+        if (failing) return { status: 429, body: { detail: "Bitte warten" } };
+        const page = Number(parsed.searchParams.get("page") || 1);
+        return {
+          summary: {
+            ...Object.fromEntries(
+              [
+                "total_jobs",
+                "closed_jobs",
+                "located_jobs",
+                "other_country_jobs",
+                "unknown_country_jobs",
+                "valid_embeddings",
+                "missing_embeddings",
+                "stale_embeddings",
+                "pending_embeddings",
+              ].map((name) => [name, 1]),
+            ),
+            ...summary,
+            captured_at: stamp,
+            open_jobs: 608398,
+          },
+          boards_total: 200,
+          boards_enabled: 150,
+          boards_unlisted: 80,
+          boards: [{ id: page, name: `Quelle ${page}`, source: "join", last_run_seen: null }].map(
+            (board) => ({ ...board, active_source_entries: 1, open_jobs_from_board: 1200 }),
+          ),
+          boards_matching: 120,
+          page,
+          pages: 3,
+          sources: ["join", "personio"],
+        };
+      };
+      const asked = () => requests.at(-1).url.search;
+      const link = (text) =>
+        [...window.document.querySelectorAll(".stats-page a")].find((node) =>
+          node.textContent.includes(text),
+        );
+      const row = (text) => waitFor(() => find("tbody").textContent.includes(text));
+      const choose = (name, value) => {
+        const field = find(`.stats-filter [name=${name}]`);
+        field.value = value;
+        field.dispatchEvent(new window.Event("change", { bubbles: true }));
+      };
+      find('.site-footer a[href="/statistik"]').click();
+      await waitFor(() => window.document.querySelector(".stats-page table"));
+      assert.equal(asked(), "?page=1");
+      assert.match(find(".stats-grid").textContent, /608\.398/);
+      assert.equal(find("th[aria-sort=descending]").textContent, "Offene Stellen");
+      link("Weiter").click();
+      await row("Quelle 2");
+      assert.equal(window.location.search + window.location.hash, "?page=2#quellen");
+      choose("status", "failed"); // a filter starts at the first page again
+      await row("Quelle 1");
+      assert.equal(asked(), "?status=failed");
+      choose("q", " bau ");
+      await waitFor(() => asked() === "?status=failed&q=bau");
+      link("Quelleneinträge").click();
+      await waitFor(() => asked() === "?status=failed&q=bau&sort=active_source_entries");
+      await waitFor(() => find("main").getAttribute("aria-busy") === "false");
+      link("Filter zurücksetzen").click();
+      await waitFor(() => asked() === "?page=1");
+      assert.equal(find(".stats-filter [name=status]").value, "");
+      failing = true;
+      choose("source", "join");
+      await waitFor(() => window.document.querySelector(".route-error"));
+      assert.equal(window.document.querySelector(".stats-page table"), null);
+      await cleanup();
+    },
+  );
+
   await t.test("the search box's x clears the search: results, URL and box", async () => {
     await setup("/?q=Pflege+Praktikum");
     assert.equal(find("#q").value, "Pflege Praktikum");

@@ -188,7 +188,11 @@ export interface BoardStats {
 }
 export interface StatsView {
   summary: IndexSummary;
-  boards: BoardStats[];
+  boards: BoardStats[]; // one page of those that match the filters in the address
+  boards_matching: number;
+  page: number;
+  pages: number;
+  sources: string[];
   boards_total: number;
   boards_enabled: number;
   boards_disabled: number;

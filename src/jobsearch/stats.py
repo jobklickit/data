@@ -1,9 +1,12 @@
 """Read-only database counts; never select descriptions, snippets, snapshots or credentials."""
 
 import re
+import unicodedata
 from collections import Counter
 from datetime import UTC, datetime
+from typing import Literal
 
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -292,11 +295,89 @@ def save_snapshot() -> None:
         )
 
 
+_stored: tuple[datetime, dict] | None = None
+
+
 def stats_snapshot() -> dict:
-    """The stored page; computed live only before the first crawl stored one."""
+    """The stored page; computed live only before the first crawl stored one.
+
+    Kept in memory until a crawl stores the next: it is 33 MB, and every filter and page
+    of the board table asks for it."""
+    global _stored
     with session() as db:
-        data = db.scalar(select(StatsSnapshot.data).where(StatsSnapshot.id == 1))
-    return data if data is not None else database_stats()
+        computed_at = db.scalar(select(StatsSnapshot.computed_at).where(StatsSnapshot.id == 1))
+        if computed_at is None:
+            return database_stats()
+        if _stored is None or _stored[0] != computed_at:
+            data = db.scalar(select(StatsSnapshot.data).where(StatsSnapshot.id == 1))
+            _stored = (computed_at, data)
+        return _stored[1]
+
+
+BOARDS_PER_PAGE = 50
+BOARD_COLUMNS = (
+    "name",
+    "enabled",
+    "active_source_entries",
+    "open_jobs_from_board",
+    "status_label",
+    "last_crawled_at",
+    "last_run_seen",
+)
+
+
+class BoardFilters(BaseModel):
+    """Which source boards to list, 50 per page."""
+
+    q: str = Field("", max_length=100, description="Part of a board's name or error code.")
+    status: Literal["success", "partial", "failed", "running"] | None = Field(
+        None, description="Result of the latest crawl."
+    )
+    source: str = Field("", max_length=40, description="Applicant system, one of `sources`.")
+    enabled: bool | None = Field(None, description="Whether the board is still crawled.")
+    sort: str = Field(
+        "-open_jobs_from_board",
+        pattern=f"^-?({'|'.join(BOARD_COLUMNS)})$",
+        description=f"One of {', '.join(BOARD_COLUMNS)}; a leading - sorts descending.",
+    )
+    page: int = Field(1, ge=1)
+
+
+def _folded(value: str) -> str:
+    return unicodedata.normalize("NFKD", value).casefold()  # "Ä" sorts within A, not after Z
+
+
+def stats_page(data: dict, filters: BoardFilters) -> dict:
+    """The statistics with one page of the matching boards instead of all of them."""
+    text = _folded(filters.q.strip())
+    boards = [
+        board
+        for board in data["boards"]
+        if (text in _folded(board["name"]) or text in _folded(board["error_code"] or ""))
+        and filters.status in (None, (board["last_crawl_status"] or "").partition(":")[0])
+        and filters.source in ("", board["source"])
+        and filters.enabled in (None, board["enabled"])
+    ]
+    column = filters.sort.removeprefix("-")
+
+    def key(board: dict):
+        value = board[column]
+        return _folded(value) if isinstance(value, str) else value
+
+    # Boards without a value come last in both directions.
+    known = [board for board in boards if board[column] is not None]
+    known.sort(key=key, reverse=filters.sort.startswith("-"))
+    boards = known + [board for board in boards if board[column] is None]
+    pages = max(1, -(-len(boards) // BOARDS_PER_PAGE))
+    page = min(filters.page, pages)
+    return {
+        **data,
+        "boards": boards[(page - 1) * BOARDS_PER_PAGE : page * BOARDS_PER_PAGE],
+        "boards_matching": len(boards),
+        "page": page,
+        "pages": pages,
+        "sources": sorted({board["source"] for board in data["boards"]}),
+    }
 
 
 def stored_summary(db: Session) -> dict:

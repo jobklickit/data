@@ -3,7 +3,7 @@
 import re
 from html import escape
 from typing import get_origin
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import Request
 from fastapi.responses import Response
@@ -12,6 +12,7 @@ from jobsearch.api.schemas import JobPublic, SearchResponse
 from jobsearch.api.web import StatsView
 from jobsearch.search import SearchFilters
 from jobsearch.sources.urls import safe_url
+from jobsearch.stats import BoardFilters
 
 
 def wants_markdown(accept: str) -> bool:
@@ -114,7 +115,7 @@ def search_document(result: SearchResponse, filters: SearchFilters, base: str) -
     return "\n".join(lines)
 
 
-def stats_document(view: StatsView) -> str:
+def stats_document(view: StatsView, filters: BoardFilters, base: str) -> str:
     summary = view.summary
     lines = [
         "# Datenbestand & Quellenstatus",
@@ -132,6 +133,8 @@ def stats_document(view: StatsView) -> str:
         f"Nicht aufgeführt: {view.boards_unlisted} Quellen ohne offene Stellen und ohne "
         "Fehler (noch nicht abgerufen, leer oder als entfernt erkannt).",
         "",
+        f"Quellen: {view.boards_matching}, Seite {view.page} von {view.pages}.",
+        "",
     ]
     for board in view.boards:
         lines.extend(
@@ -142,4 +145,7 @@ def stats_document(view: StatsView) -> str:
                 "",
             ]
         )
+    if view.page < view.pages:
+        query = urlencode(filters.model_dump(exclude_defaults=True) | {"page": view.page + 1})
+        lines.extend([f"[Nächste Seite]({base}/statistik?{query})", ""])
     return "\n".join(lines)

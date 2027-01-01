@@ -235,6 +235,8 @@ def robots() -> PlainTextResponse:
         # so one job had a URL per search; only the plain /jobs/<id> stays crawlable.
         "Disallow: /?\n"
         "Disallow: /jobs/*?\n"
+        # Filters and pages of one table of sources.
+        "Disallow: /statistik?\n"
         # Not /web/search: the plain start page loads its jobs from there, and without it
         # Google saw only "Die Verbindung ist gerade nicht verfügbar" (19 Nov to Dec 2026).
         "Disallow: /web/suggest\n"

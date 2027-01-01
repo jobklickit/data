@@ -420,6 +420,8 @@ website's pseudonymized per-IP request budget (20/minute by default), checked be
 inference; the static HTML pages cost none. All use explicit response models. They expose configuration and public snippets/metadata, never internal
 job descriptions, embeddings, cleaned source snapshots or raw extraction evidence.
 The browser search uses the same eligibility/ranking functions as the keyed API.
+`/web/stats` filters, sorts and pages its source table on the server (`stats.BoardFilters`, 50
+per page), because the whole list is 33 MB. `/statistik` takes the same parameters.
 
 `/api/v1/search`, `/api/v1/jobs/{id}` and the attribute catalogue still require hashed
 keys and per-key quotas. Their authentication and JSON response contract are unchanged.

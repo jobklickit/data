@@ -59,6 +59,7 @@ def test_robots_expresses_purpose_preferences_without_inventing_license_or_enfor
     assert "do not enforce access or grant" in response.text
     assert f"Sitemap: {BASE}/sitemap.xml" in response.text
     assert "Allow: /" in response.text
+    assert "Disallow: /statistik?\n" in response.text
     assert "Disallow: /?\n" in response.text and "Disallow: /jobs/*?\n" in response.text
     # What a crawler needs to render the start page and a plain job page.
     for path in ("/web/search", "/web/config", "/web/jobs", "/assets"):

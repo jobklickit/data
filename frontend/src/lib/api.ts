@@ -83,7 +83,9 @@ export function getJob(id: string, filters?: Filters, signal?: AbortSignal) {
   );
 }
 export const getSummary = (signal?: AbortSignal) => getJSON<IndexSummary>("/web/summary", signal);
-export const getStats = (signal?: AbortSignal) => getJSON<StatsView>("/web/stats", signal);
+// Never the bare address: caches may still hold its old answer, the whole list without pages.
+export const getStats = (search: string, signal?: AbortSignal) =>
+  getJSON<StatsView>("/web/stats" + (search || "?page=1"), signal);
 export function getPlaces(names: string[], radius: number, signal?: AbortSignal) {
   const params = new URLSearchParams(names.map((name) => ["place", name]));
   params.set("radius", String(radius));

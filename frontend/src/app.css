@@ -1819,8 +1819,30 @@ dd .link-button {
 .stats-page .table-scroll table {
   min-width: 760px;
 }
+.stats-page[aria-busy="true"] .table-scroll {
+  opacity: 0.5;
+}
 .stats-page details {
   margin-top: 20px;
+}
+.stats-filter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.stats-filter :is(input, select) {
+  background: var(--surface);
+  color: var(--text);
+}
+.stats-filter select {
+  border-right: 12px solid transparent; /* the browser draws the arrow at the very edge */
+}
+.stats-pages {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  font-size: 14px;
 }
 table {
   width: 100%;
@@ -1852,20 +1874,16 @@ thead th {
 .stats-column-sort {
   display: inline-flex;
   gap: 4px;
-  height: auto;
-  padding: 0;
-  background: none;
   color: inherit;
-  font: inherit;
+  text-decoration: none;
 }
 .stats-column-sort:hover {
-  background: none;
   color: var(--text);
 }
-.sort-indicator[data-sort-direction="ascending"]::after {
+[aria-sort="ascending"] .sort-indicator::after {
   content: "↑";
 }
-.sort-indicator[data-sort-direction="descending"]::after {
+[aria-sort="descending"] .sort-indicator::after {
   content: "↓";
 }
 .status {

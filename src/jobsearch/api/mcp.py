@@ -23,6 +23,7 @@ from jobsearch.api.schemas import JobDetail, SearchResponse
 from jobsearch.api.web import AttributeDefinition, StatsView
 from jobsearch.embeddings import InferenceBusy
 from jobsearch.search import SearchFilters, UnknownLocation
+from jobsearch.stats import BoardFilters
 
 SERVER_NAME = "it.jobklick.data/jobs"
 SERVER_VERSION = "0.1.0"
@@ -50,7 +51,7 @@ class McpServices:
     search: Callable[[SearchFilters], object]
     get_job: Callable[[UUID], object]
     get_attributes: Callable[[], object]
-    get_database_stats: Callable[[], object]
+    get_database_stats: Callable[[BoardFilters], object]
 
 
 class _PublicToolFailure(ToolError):
@@ -160,14 +161,17 @@ def build_mcp(
             raise _PublicToolFailure("Merkmalskatalog vorübergehend nicht verfügbar.") from None
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
-    async def get_database_stats() -> StatsView:
+    async def get_database_stats(filters: BoardFilters | None = None) -> StatsView:
         """Get public index counts, embedding coverage and per-board crawl status.
 
+        Lists 50 boards per page, those with the most open jobs first; filters narrow them.
         Source-board counts are not distinct employer counts. Latest-run counts
         are separate from the stored database totals and may describe partial runs.
         """
         try:
-            return StatsView.model_validate(await _invoke(services.get_database_stats))
+            return StatsView.model_validate(
+                await _invoke(services.get_database_stats, filters or BoardFilters())
+            )
         except ValidationError:
             raise _PublicToolFailure("Statistik vorübergehend nicht verfügbar.") from None
 

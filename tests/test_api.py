@@ -629,6 +629,22 @@ def test_stats_recursively_exclude_internal_fields(web):
     assert "description_text" not in response.text
 
 
+def test_the_source_table_is_filtered_and_paged_by_the_address(web):
+    board = web.statistics.return_value["boards"][0]
+    web.statistics.return_value["boards"] = [{**board, "name": f"B{n}"} for n in range(60)]
+    body = web.client.get("/web/stats", params={"q": "b", "page": 2}).json()
+    assert (body["boards_matching"], body["page"], body["pages"]) == (60, 2, 2)
+    assert [row["name"] for row in body["boards"]] == [f"B{n}" for n in range(50, 60)]
+    assert web.client.get("/web/stats?status=failed").json()["boards"] == []
+    assert web.client.get("/web/stats?sort=id").status_code == 422
+
+    accept = {"Accept": "text/markdown"}
+    text = web.client.get("/statistik?q=b", headers=accept).text
+    assert "Quellen: 60, Seite 1 von 2." in text and "/statistik?q=b&page=2)" in text
+    assert "## B49\n" in text and "## B50\n" not in text
+    assert web.client.get("/statistik?page=x", headers=accept).status_code == 422
+
+
 @pytest.mark.parametrize(
     ("path", "accept"),
     [
