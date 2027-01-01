@@ -385,7 +385,8 @@ too, judged by its text because feeds don't state a language. With a workplace i
 `jobdata prepare` applies these rules to stored ads.
 
 Page builder markup that a WordPress site leaves in its JobPosting (`[vc_row …]`,
-`[et_pb_section …]`, `[fusion_text]`) is removed from the description. A plugin's suggestion in
+`[et_pb_section …]`, `[fusion_text]`) is removed from the description; headings in its
+attributes stay, and one that announces a contact still ends the text. A plugin's suggestion in
 the employer field (“optional”, “Musterfirma”) gives way to the board's name.
 `jobdata prepare` cleans stored ads too; run `embed` or `postprocess` after it, because the
 changed ads leave semantic search until they have a new embedding.

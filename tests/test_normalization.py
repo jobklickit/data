@@ -180,6 +180,12 @@ def test_nul_inside_a_word_is_dropped():
             "Maschinen warten",
         ),
         ("[highlight]Aufgaben[/highlight] Kunden beraten", "Aufgaben\nKunden beraten"),
+        # A heading in an attribute stays, a button's label does not.
+        (
+            "[vc_custom_heading text=\"Ihre Aufgaben\" title_color='x'][vc_column_text]Kran führen"
+            '[/vc_column_text][nectar_btn text="Jetzt bewerben!"]',
+            "Ihre Aufgaben\nKran führen",
+        ),
     ],
 )
 def test_page_builder_markup_is_removed(raw, expected):
@@ -200,9 +206,38 @@ def test_brackets_an_employer_wrote_stay(text):
     assert strip_shortcodes(text) == text
 
 
-def test_shortcode_search_stays_linear():
+@pytest.mark.parametrize(
+    "heading",
+    [
+        '[vc_custom_heading text="Ihr Ansprechpartner"]',
+        '[vc_custom_heading text="Kontakt"]',
+        '[vc_tta_section tab_id="1" title="Bei Fragen hilft"]',
+        '[nectar_btn text="Frau Muster anrufen"]',
+        '[team_member subtitle="Dein Kontakt"]',
+    ],
+)
+def test_a_contact_heading_in_a_shortcode_still_ends_the_ad(heading):
+    ad = f"[vc_row][vc_column_text]Kran führen.[/vc_column_text]{heading}"
+    ad += "[vc_column_text]Alex Muster[/vc_column_text][/vc_row]"
+    assert clean_text(ad) == "Kran führen."
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[a b="' + " " * 200_000,
+        "[a" + " " * 200_000,
+        "[a " + "=" * 200_000,
+        '[a b="' * 30_000,
+        "[vc_raw_html]" * 20_000,
+        '[a b="' + "text=“" * 30_000 + '"]',
+        '[a b="' + "text " * 40_000 + '"]',
+    ],
+    ids=range(7),
+)
+def test_shortcode_search_stays_linear(text):
     import time
 
     started = time.perf_counter()
-    strip_shortcodes('[a b="' * 20_000 + "[a " + "=" * 200_000 + "[vc_raw_html]" * 20_000)
-    assert time.perf_counter() - started < 2
+    strip_shortcodes(text)
+    assert time.perf_counter() - started < 1

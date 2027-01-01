@@ -34,14 +34,21 @@ HONORIFIC_CONTACT = re.compile(r"\b(?i:herrn?|frau|mr\.?|ms\.?)\s+[A-ZÄÖÜ][a-
 RAW_BLOCK = re.compile(r"\[(vc_raw_(?:html|js))\b[^\[\]]*\][^\[\]]*\[/\1\]", re.I)
 SHORTCODE = re.compile(
     r"\[(?P<end>/)?(?P<name>[a-z][\w-]*)"
-    r"(?P<attributes>\s[^\[\]=]*=\s*[\"'“”„″][^\[\]]*)?\s*/?\]",
+    r"(?:(?P<attributes>\s[^\[\]=]*=\s*[\"'“”„″][^\[\]]*)|\s*/?)\]",
+    re.I,
+)
+# A builder's heading stands in an attribute: [vc_custom_heading text="Ihre Aufgaben"].
+HEADING = re.compile(
+    r"(?<![\w-])(?:text|title|heading)\s*=\s*"
+    r"(?:\"([^\"]*)\"|'([^']*)'|[“”„″]([^“”„″]*)[“”„″])",
     re.I,
 )
 
 
 def strip_shortcodes(value: str) -> str:
-    """The text without page builder markup. Only a closing tag or quoted attributes prove a
-    shortcode; without one, "[Remote]" and "[all_genders]" are the employer's own words."""
+    """The text without page builder markup, its headings on lines of their own. Only a closing
+    tag or quoted attributes prove a shortcode; without one, "[Remote]" and "[all_genders]" are
+    the employer's own words."""
     if "[" not in value:
         return value
     value = RAW_BLOCK.sub("\n", value)
@@ -52,8 +59,14 @@ def strip_shortcodes(value: str) -> str:
 
     def drop(tag: re.Match) -> str:
         name = tag["name"].lower()
-        markup = tag["end"] or tag["attributes"] or "_" in name or name in closed
-        return "\n" if markup else tag[0]
+        if attributes := tag["attributes"]:
+            # clean_lines() has to cut here as well: the name follows in the next block.
+            if CONTACT.search(attributes) or HONORIFIC_CONTACT.search(attributes):
+                return "\nAnsprechpartner\n"
+            if "btn" in name or "button" in name:
+                return "\n"
+            return "\n".join(["", *("".join(found) for found in HEADING.findall(attributes)), ""])
+        return "\n" if tag["end"] or "_" in name or name in closed else tag[0]
 
     return SHORTCODE.sub(drop, value)
 
@@ -68,8 +81,14 @@ def clean_text(value: str, *, remove_contact_sections: bool = True) -> str:
         node.decompose()
     for node in soup.find_all(["br", "p", "li", "div", "h1", "h2", "h3", "h4"]):
         node.insert_after("\n")
+    text = soup.get_text(" ")
+    return clean_lines(text, remove_contact_sections=remove_contact_sections)
+
+
+def clean_lines(text: str, *, remove_contact_sections: bool = True) -> str:
+    """Plain text up to the contact section, without personal addresses and phone numbers."""
     lines = []
-    for line in soup.get_text(" ").splitlines():
+    for line in text.splitlines():
         line = " ".join(line.split())
         if remove_contact_sections and (CONTACT.search(line) or HONORIFIC_CONTACT.search(line)):
             break

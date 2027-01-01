@@ -25,7 +25,7 @@ from jobsearch.ingestion.normalize import (
     unwanted,
 )
 from jobsearch.ingestion.opportunities import derive_opportunity
-from jobsearch.ingestion.privacy import strip_shortcodes
+from jobsearch.ingestion.privacy import clean_lines, strip_shortcodes
 from jobsearch.ingestion.store import expire_stored_sources, refresh_canonical
 from jobsearch.sources.base import Location
 from jobsearch.sources.schemaorg import PLACEHOLDER_EMPLOYERS
@@ -107,8 +107,7 @@ def texts(db: Session) -> set:
         new = dict(old)
         text_ = strip_shortcodes(old["description_text"])
         if text_ != old["description_text"]:
-            lines = [" ".join(line.split()) for line in text_.splitlines()]
-            new["description_text"] = "\n".join(line for line in lines if line)
+            new["description_text"] = clean_lines(text_)
             new["snippet"] = snippet(new["description_text"])
         if old["company_name"].casefold() in PLACEHOLDER_EMPLOYERS:
             new["company_name"] = board
