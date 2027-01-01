@@ -23,6 +23,10 @@ No observation means **unknown**. Unknown and conflicting observations must not
 match either an affirmative or an explicit-negative filter. For example, absence of
 visa information never means that the employer refuses visa sponsorship.
 
+Education codes are the exception: they are requirements, so “Ohne Studium”
+(`attributes_absent=education.university`) also matches ads that state none. Only ads
+that require the degree, or contradict themselves, are left out.
+
 Multiple attributes can apply simultaneously. “Vollzeit oder Teilzeit” makes both
 working-time options available. In contrast, “Studium oder vergleichbare Erfahrung”
 does not make a university degree a strict requirement. Education attributes mean

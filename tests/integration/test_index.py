@@ -409,7 +409,7 @@ def test_last_seen_sort_and_salary_filters_apply_to_open_retrieval_candidates(db
     assert [hit["id"] for hit in filtered["results"]] == [recent.id]
 
 
-def test_work_model_choices_match_any_selected_mode_and_leave_unknowns_out(db):
+def test_work_model_choices_match_any_selected_mode_and_unknown_counts_as_on_site(db):
     ids = {}
     for mode in ["onsite", "hybrid", "remote", "unknown"]:
         job = add_job(db, source_id=mode)
@@ -419,7 +419,11 @@ def test_work_model_choices_match_any_selected_mode_and_leave_unknowns_out(db):
     matches = search(db, MagicMock(), SearchFilters(remote_modes=["hybrid", "remote"]))
     assert {hit["id"] for hit in matches["results"]} == {ids["hybrid"], ids["remote"]}
     combined = search(db, MagicMock(), SearchFilters(remote="onsite", remote_modes=["remote"]))
-    assert {hit["id"] for hit in combined["results"]} == {ids["onsite"], ids["remote"]}
+    assert {hit["id"] for hit in combined["results"]} == {
+        ids["onsite"],
+        ids["unknown"],
+        ids["remote"],
+    }
 
 
 def add_office(db, job, city, region, lat=None, lon=None):

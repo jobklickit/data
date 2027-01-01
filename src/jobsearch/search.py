@@ -564,7 +564,15 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
         passing &= ix.entry
     modes = {*filters.remote_modes, *([filters.remote] if filters.remote else [])}
     if modes:
-        passing &= np.isin(ix.remote, coded(ix.remotes, modes))
+        chosen = np.isin(ix.remote, coded(ix.remotes, modes))
+        if "onsite" in modes:
+            # Ads name remote and hybrid work but hardly ever the office: silence means on
+            # site, unless the text offers home office or remote work.
+            silent = np.isin(ix.remote, coded(ix.remotes, ["unknown"]))
+            for code in ("flex.homeoffice", "flex.remote"):
+                silent[ix.attributes.get((code, "present"), EMPTY)] = False
+            chosen |= silent
+        passing &= chosen
     employment = {
         *filters.employment_types,
         *([filters.employment_type] if filters.employment_type else []),
@@ -586,7 +594,9 @@ def matching(db: Session, ix: Index, filters: SearchFilters) -> np.ndarray:
         passing &= ~ix.staffing
     for status, codes in (("present", filters.attributes), ("absent", filters.attributes_absent)):
         for code in codes:
-            passing &= ix.flag(ix.attributes.get((code, status), EMPTY))
+            # Education codes are requirements: one the ad doesn't state isn't required.
+            if status == "present" or not code.startswith("education."):
+                passing &= ix.flag(ix.attributes.get((code, status), EMPTY))
             for against in ("absent" if status == "present" else "present", "conflicting"):
                 passing[ix.attributes.get((code, against), EMPTY)] = False
     for required, terms in ((True, filters.required_text), (False, filters.excluded_text)):

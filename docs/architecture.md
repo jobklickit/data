@@ -238,7 +238,9 @@ and no route is calculated.
 
 Offer categories (`offer_types`, up to six), working hours (`employment_types`, up
 to two) and work models (`remote_modes`) each use OR within their selected choices;
-the three groups intersect with AND. An empty group imposes no constraint. Legacy
+the three groups intersect with AND. An empty group imposes no constraint. `onsite` also
+matches ads that name no work model, unless their text offers home office or remote work:
+ads hardly ever state the office. Legacy
 singular `offer_type`, `employment_type` and `remote` values join the corresponding
 plural group's effective union. A chip removes its choice from that effective union,
 clears the legacy scalar and preserves other choices as repeated plural parameters.
@@ -266,7 +268,8 @@ The controlled vocabulary currently has 58 facets: career level, hours, flexibil
 languages, contract, entry requirements, travel/visa and benefit groups. A row records
 `present`, `absent` or `conflicting`, with exact sanitized evidence and provenance.
 No observation means unknown. Positive/explicit-negative filters require the chosen
-status and exclude conflicting/opposing evidence. Multiple chosen filters are combined
+status and exclude conflicting/opposing evidence; an unstated education requirement
+counts as not required. Multiple chosen filters are combined
 with AND. See [the detailed semantics](attributes.md).
 
 Local rules run after cleaning. They intentionally leave unsupported facts unknown:

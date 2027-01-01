@@ -865,6 +865,32 @@ def test_attribute_filters_need_the_status_and_no_contradiction():
     assert passing(db, ix, attributes_absent=[CODE]) == [2]
 
 
+def test_a_degree_the_ad_does_not_state_is_not_required():
+    degree = "education.university"
+    db, ix = an_index(
+        {"attributes": [(degree, "present")]},
+        {"attributes": [(degree, "conflicting")]},
+        {"attributes": [(degree, "absent")]},
+        {},
+    )
+    assert passing(db, ix, attributes_absent=[degree]) == [2, 3]
+
+
+def test_on_site_includes_ads_that_name_no_work_model():
+    db, ix = an_index(
+        {"remote": "onsite"},
+        {"remote": "unknown"},
+        {"remote": "unknown", "attributes": [("flex.homeoffice", "present")]},
+        {"remote": "unknown", "attributes": [("flex.remote", "present")]},
+        {"remote": "unknown", "attributes": [("flex.homeoffice", "absent")]},
+        {"remote": "hybrid"},
+        {"remote": "remote"},
+    )
+    assert passing(db, ix, remote_modes=["onsite"]) == [0, 1, 4]
+    assert passing(db, ix, remote_modes=["onsite", "hybrid"]) == [0, 1, 4, 5]
+    assert passing(db, ix, remote_modes=["remote"]) == [6]
+
+
 def test_sort_orders_put_missing_values_last_and_break_ties_by_id(monkeypatch):
     ids = sorted([uuid4() for _ in range(5)], key=str)
     db, ix = an_index(
