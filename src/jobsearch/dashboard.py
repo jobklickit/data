@@ -50,7 +50,7 @@ QUIET = (
     "never crawled",
     "partial:robots_disallowed",
 )  # every other status is listed board by board
-LISTED = 1000  # ponytail: rows per status on the page; the rest is a query away
+LISTED = 1000
 # No recipient: addresses stay out of the repository, the mail thread is the record.
 # "Wir" throughout, and no closing line: the mail program adds the signature.
 MAIL_SUBJECT = "Dürfen wir Ihre Stellenanzeigen auf jobklick.it verlinken?"

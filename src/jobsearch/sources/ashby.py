@@ -53,8 +53,6 @@ class Ashby:
         base = url.split("?")[0].rstrip("/")
         name, posts = listing((await fetcher.get(base)).content)
         company = name or company
-        # ponytail: one shared host at one request per interval; jobs the listing places
-        # abroad are not fetched. Raise MAX_JOBS if large DACH boards get cut off.
         wanted = [post for post in posts if not abroad(post)]
         complete = len(wanted) <= MAX_JOBS
         jobs: list[SourceJob] = []

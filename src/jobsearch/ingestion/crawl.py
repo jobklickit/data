@@ -54,8 +54,6 @@ logger = logging.getLogger(__name__)
 # portal, not an employer's own postings.
 MAX_EMPLOYERS = 5
 # No single board may keep a crawl from ending; the slowest took 96 minutes (24 Dec 2026).
-# ponytail: what was read by then is lost. Let the generic adapter stop itself and keep it if
-# a site that slow is ever worth it.
 BOARD_LIMIT = 3 * 3600
 # discovery_source of boards nobody looked at (Common Crawl, WDC, a PDF directory, where a
 # listed site redirected to): judged as possible job boards. A link kept by hand (`make add`,
@@ -224,10 +222,6 @@ def lanes(companies: list) -> list[deque]:
     return [own, *shared]
 
 
-# ponytail: a board that crawled fine but holds no open job that may be in Europe is
-# rechecked weekly instead of every crawl; most Greenhouse/Workable boards are foreign and
-# share one rate-limited API host (Anduril: 44 MB, no European job). Jobs with an unknown
-# country or no workplace count as possibly European. Per-board backoff if a week is too slow.
 EMPTY_RECHECK = timedelta(days=7)
 
 
@@ -438,8 +432,6 @@ async def crawl_all() -> list[dict]:
                 if len(report) % 100 == 0 and len(report) < len(companies):
                     progress()
 
-        # ponytail: whole-board workers on top of the client's request limits; HTTP stays
-        # capped by crawl_global_concurrency and per-origin intervals.
         own, *shared = lanes(companies)
         # If a database failure escapes a worker, stop its siblings before closing
         # the shared client. Otherwise they can record shutdown errors against boards.

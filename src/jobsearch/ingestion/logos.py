@@ -23,8 +23,6 @@ logger = logging.getLogger(__name__)
 RECHECK = timedelta(days=30)
 # No image library here to shrink a picture, so a larger one is not shown.
 MAX_BYTES = 150_000
-# ponytail: a shared hosting board (BITE) names hundreds of employers; the rest follow in the
-# next crawls.
 PER_CRAWL = 20
 # The same picture for this many employers on as many boards is a platform's placeholder. One
 # board's subsidiaries, or one employer's boards, may share theirs. Also hides the common logo

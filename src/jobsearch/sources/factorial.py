@@ -26,7 +26,6 @@ logger = logging.getLogger(__name__)
 JOB = re.compile(r"<loc>\s*https://[^/<\s]+(/job_posting/[^<\s?]*?-(\d+))\s*</loc>")
 MAX_JOBS = 200
 PLACE = re.compile(r"(Remote|Hybrid)(?: ?\((.*)\))?")
-# ponytail: German pages only ("2.700 € - 3.300 € Monatlich"); on others the pay stays unknown.
 PAY = re.compile(
     r"([\d.,]+) (€|CHF)(?: - ([\d.,]+) \2)? (Stündlich|Täglich|Wöchentlich|Monatlich|Jährlich)"
 )

@@ -256,9 +256,6 @@ def document_boards(text: str) -> list:
     A link to a supported ATS (sipgate.jobs.personio.de, boards.greenhouse.io/acme) is that
     vendor's board, as in Common Crawl discovery. Any other link is a generic board that
     starts at the page named: a bare host from its sitemap, like a WDC host.
-
-    ponytail: an address broken across lines is cut short; `retype` still finds career
-    hosts that point at a supported ATS.
     """
     from urllib.parse import parse_qsl, urlencode
 
@@ -329,8 +326,6 @@ def career_hosts(found: list) -> list:
         career = domain.split(".")[0] in CAREER_LABELS or JOB_PATH.search(url.path)
         if item.ats_type != "generic" or career:
             return [item]
-        # ponytail: a zone that answers for every name is skipped whole, its answers may
-        # rotate; a career host with its own record there is missed.
         if addresses("zz-no-such-host." + domain):
             return []
         # karriere. and careers. with one answer are one site: the first label stands for it.
@@ -340,7 +335,6 @@ def career_hosts(found: list) -> list:
                 sites.setdefault(tuple(answer), f"{label}.{domain}")
         return [Board("generic", host, f"https://{host}/") for host in sites.values()]
 
-    # ponytail: one resolver call per name on 32 threads, about a minute per 1,000 companies.
     with ThreadPoolExecutor(32) as pool:
         return [item for items in pool.map(beside, found) for item in items]
 
@@ -399,9 +393,6 @@ def extract(
     files come first, so a link kept by hand wins over what discovery makes of its host.
     `files` with `source` reads those instead (a stream that is not stored). Boards and
     sites in data/exclusions.txt leave the list. No database is involved.
-
-    ponytail: "read" means its source has a row, so an input without any new board is
-    read again each time; keep a list of read inputs if that gets slow.
     """
     import subprocess
     from urllib.parse import urlsplit
@@ -454,9 +445,6 @@ def extract(
                     ]
         else:
             if tag.startswith("wdc"):
-                # ponytail: few distinct hiringOrganization names = one employer; job boards
-                # and staffing portals name many. Hosts without names pass; the crawl
-                # filters further.
                 items = [
                     Board("generic", site.host, f"https://{site.host}/")
                     for site in sites(read_lines(paths))

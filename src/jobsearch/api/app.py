@@ -81,7 +81,6 @@ from jobsearch.web.presentation import (
 )
 
 WEB = Path(__file__).parents[1] / "web"
-# ponytail: per-process TTL, no invalidation on crawl; counts lag up to a minute.
 _minute_cache: dict[str, tuple[int, dict]] = {}
 
 
@@ -723,7 +722,6 @@ def web_suggest(
             rows = index.current(db).suggest_companies(prefix)
         return [{"value": name, "label": f"{count} offen"} for name, count in rows]
     else:
-        # ponytail: splits open job titles per request; precompute a word table if jobs reach ~100k.
         word = (
             select(func.regexp_split_to_table(Job.title, r"[^[:alnum:]+#.-]+").label("word"))
             .where(Job.closed_at.is_(None))

@@ -18,7 +18,7 @@ const compiled = compileModule(source, { filename: "bookmarks.svelte.js", genera
     JSON.stringify(import.meta.resolve("svelte/internal/server")),
   )
   .replace(
-    /["']\.\/bookmarks["']/, // ponytail: any quote style, source is oxfmt-formatted
+    /["']\.\/bookmarks["']/,
     JSON.stringify(new URL("../src/lib/bookmarks.ts", import.meta.url).href),
   );
 let sequence = 0;

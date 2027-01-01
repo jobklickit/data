@@ -16,7 +16,7 @@ from jobsearch.title_groups import tokens
 
 TEXTS = text("SELECT id, description_text FROM jobs WHERE id = ANY(:ids) AND closed_at IS NULL")
 # How German (positive) or English (negative) an ad's beginning is, for the query that reads
-# every job anyway. ponytail: these two languages only; French and Italian ads stay apart.
+# every job anyway.
 LANGUAGE = " ".join(
     f"{sign} (strpos(j.snippet, ' {word} ') > 0)::int"
     for sign, words in (

@@ -45,7 +45,6 @@ def region_code(value: str | None) -> str | None:
 
 # Supported workplace countries: names a source may use, and a conservative bounding box
 # (south, north, west, east) that rejects obvious foreign coordinates; not a border test.
-# ponytail: three hand-written boxes; derive them from the places table if Europe grows further.
 COUNTRIES = {
     "DE": (("de", "deu", "deutschland", "germany", "deutschlandweit"), (47.0, 55.2, 5.5, 15.5)),
     "AT": (
@@ -101,8 +100,6 @@ FOREIGN_CODES = {
     "mexico": "MX",
     "israel": "IL",
     "united arab emirates": "AE",
-    # ponytail: hand list of names seen in unresolved feeds (Nov 2026); a GeoNames
-    # countryInfo import if unknown countries stay frequent.
     "slovakia": "SK",
     "slowakei": "SK",
     "hungary": "HU",

@@ -10,7 +10,6 @@ export function findVacancy(results: JobView[], id: string | null) {
 }
 
 // Words that only join, date or frame a title: "zum", "ab August 2027", "Fachrichtung".
-// ponytail: German filler only; an English title differing in "for"/"the" stays apart.
 const FILLER = new Set(
   (
     "zum zur für und der die das den dem des bei als mit von aus ein eine " +

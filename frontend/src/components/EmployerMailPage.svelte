@@ -1,5 +1,4 @@
 <script module lang="ts">
-  // ponytail: no form backend; the email itself is the record (and proves the sender's domain).
   export const CONTACT = "jobklickit@jpkmiller.de"; // also CONTACT_EMAIL in api/app.py
 </script>
 

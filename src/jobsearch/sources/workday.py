@@ -22,8 +22,6 @@ from jobsearch.sources.schemaorg import parse_job_postings
 
 logger = logging.getLogger(__name__)
 PAGE = 20  # Workday refuses more.
-# ponytail: Workday answers 429 after about 100 requests, so a longer list needs a filter
-# by country in its link.
 MAX_JOBS = 200
 
 

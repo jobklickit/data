@@ -4,9 +4,6 @@ without the database.
 The index columns take about 300 bytes a job and its vector 432; any
 combination of filters is a few array operations. PostgreSQL stays the only datastore: it
 answers keyword matches and the rows of the page shown.
-
-ponytail: a reload reads every open job again, so keep_fresh spaces reloads by what they
-cost; load only jobs seen since the last one if that makes new jobs wait too long.
 """
 
 import ctypes
@@ -737,7 +734,6 @@ def cache_key() -> bytes:
 
 
 def from_cache() -> "Index | None":
-    # ponytail: dev only (make dev-prod), serves possibly stale jobs until the next refresh.
     path = settings().dev_index_cache
     if not path:
         return None

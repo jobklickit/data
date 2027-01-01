@@ -181,9 +181,7 @@ class JobSearch(Base):
     never touch the wide jobs rows. A trigger
     on jobs (migration b8e1f4c7a920) writes it when a job's text changes, opens or closes.
     search_vector differs from jobs.search_vector in one weight: the offer type is D, so
-    'C' is the description alone (the text filters); rank with RANK_WEIGHTS for the same order.
-    ponytail: jobs.search_vector and jobs.title_vector are unused; drop them (about 2 GB at
-    440k jobs) once no crawler of a release that selects them runs any more."""
+    'C' is the description alone (the text filters); rank with RANK_WEIGHTS for the same order."""
 
     __tablename__ = "job_search"
     # A small integer instead of the uuid: a broad word matches tens of thousands of jobs,

@@ -99,7 +99,6 @@
       ["Gehalt", known(job.salary_label)],
     ].filter(([label, value]) => value && (!sheet || label === "Orte")),
   );
-  // ponytail: a mailto like the employer pages; add a reports table only if mail volume hurts.
   const reportHref = $derived(
     `mailto:${CONTACT}?${new URLSearchParams({
       subject: `Stelle melden: ${job.title}`,

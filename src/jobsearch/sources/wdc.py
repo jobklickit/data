@@ -40,7 +40,6 @@ def sites(lines: Iterable[str]) -> list[Site]:
     names = defaultdict(set)
     # Blank nodes are scoped to one page, and WDC writes a page's quads together; only
     # that page's state is held, not every place/address name in a multi-GB release.
-    # ponytail: an ungrouped file would lose some names or countries, never memory.
     current = host = None
     job, hiring, countries, node_names = False, [], [], {}
 

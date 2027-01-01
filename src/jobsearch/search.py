@@ -652,8 +652,6 @@ def publisher_groups(ix: Index, rows: list[int]) -> dict:
             parent[find(board)] = find(boards[row])
         else:
             boards[row] = board
-    # ponytail: aliases merge only through jobs among these candidates; a global board-group
-    # table refreshed per crawl would catch aliases that never share a candidate.
     return {row: find(board) for row, board in boards.items()}
 
 
@@ -995,8 +993,6 @@ def by_words(db: Session, ix: Index, query: str, passing: np.ndarray) -> np.ndar
 # it (the model reads "Studium", and every keyword has to occur in the posting). Only words
 # for a kind of offer: "ohne Erfahrung" is what postings themselves say, and dropping it
 # put "Produktionsleiter" first (evaluation queries, Nov 2026).
-# ponytail: the word only stops attracting, nothing is excluded, and an adjective in
-# between ("ohne abgeschlossenes Studium") is not handled.
 NEGATED = re.compile(
     r"\b(?:ohne|kein(?:e[mnrs]?)?)\s+\S*(?:studi|ausbild|praktik|trainee)\S*", re.I
 )

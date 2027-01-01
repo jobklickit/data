@@ -201,7 +201,6 @@ def persist(db: Session, company: Company, run: CrawlRun, result: CrawlResult) -
         accepted = len(fresh) + len(reused)
         # The board's stored sources and its cross-source matches in one query each, not
         # two per job (round trips, see refresh_canonical).
-        # ponytail: plain IN lists; chunk them if a board ever lists over 65k jobs (bind limit).
         sources = {
             source.source_job_id: source
             for source in db.scalars(

@@ -77,9 +77,6 @@ async def resolve(url: str) -> None:
         raise TenantGone(f"Host does not resolve: {urlsplit(url).hostname}") from exc
 
 
-# ponytail: tenants of these platforms share one backend (and Cloudflare, which answered
-# 403 to many softgarden.io tenants crawled in parallel); they share one request slot and
-# interval. Add platforms here when they throttle too.
 SHARED_PLATFORMS = (".softgarden.io",)
 
 

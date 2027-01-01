@@ -1,5 +1,4 @@
 // A handful of stroke icons as path data, for Icon.svelte and hand-built DOM (suggest.ts).
-// ponytail: unknown names render nothing.
 export const ICON_PATHS: Record<string, string> = {
   down: "m5 9 7 7 7-7",
   right: "m9 5 7 7-7 7",

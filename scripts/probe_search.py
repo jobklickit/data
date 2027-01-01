@@ -23,7 +23,6 @@ QUERIES = [
     "Projektmanagerin Teilzeit",
     "Personalreferentin",
 ]
-# ponytail: heuristic for the report only, not a filter: titles/URLs of overview pages.
 LISTING = re.compile(
     r"\bjobs?\b\s*(?:[|&–-]|in\b|$)|stellenangebote|jobbörse|karriere(?:chancen|portal)|"
     r"offene stellen|^stellen bei|/job-(?:kategorie|dauer|art)/|/stellenangebote/[^/]+/?$",
